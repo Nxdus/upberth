@@ -1,0 +1,204 @@
+mod caddy;
+mod config;
+mod deployer;
+mod enroll;
+mod telemetry;
+
+use std::time::Duration;
+
+use chrono::Utc;
+use config::AgentConfig;
+use futures_util::{SinkExt, StreamExt};
+use telemetry::TelemetryCollector;
+use tokio::{sync::mpsc, time::MissedTickBehavior};
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::{client::IntoClientRequest, http::HeaderValue, Message},
+};
+use tracing::{error, info, warn};
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+use upberth_protocol::{
+    AgentHeartbeat, AgentHello, AgentMessage, ServerMessage, PROTOCOL_VERSION,
+};
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "upberth_agent=info".into()),
+        )
+        .with(tracing_subscriber::fmt::layer())
+        .init();
+
+    let mut cfg = AgentConfig::from_env();
+    let mut collector = TelemetryCollector::new();
+    let hostname = collector.hostname();
+
+    if let Err(err) = enroll::maybe_enroll(&mut cfg, &hostname).await {
+        error!(error = %err, "Agent enrollment failed");
+        std::process::exit(1);
+    }
+
+    info!(
+        node_id = %cfg.node_id,
+        node_name = %cfg.node_name,
+        server_url = %cfg.server_url,
+        "Starting upberth-agent"
+    );
+
+    let mut backoff_secs = 2u64;
+
+    loop {
+        match run_session(&cfg, &mut collector).await {
+            Ok(()) => {
+                info!("Agent session ended cleanly");
+                break;
+            }
+            Err(err) => {
+                error!(error = %err, retry_in_secs = backoff_secs, "Agent session error; reconnecting");
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
+                    _ = tokio::signal::ctrl_c() => {
+                        info!("Shutdown signal received during reconnect backoff");
+                        break;
+                    }
+                }
+                backoff_secs = (backoff_secs * 2).min(30);
+            }
+        }
+    }
+}
+
+async fn run_session(
+    cfg: &AgentConfig,
+    collector: &mut TelemetryCollector,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut request = cfg.server_url.as_str().into_client_request()?;
+    request.headers_mut().insert(
+        "Authorization",
+        HeaderValue::from_str(&format!("Bearer {}", cfg.token))?,
+    );
+
+    let (ws_stream, _response) = connect_async(request).await?;
+    let (mut ws_tx, mut ws_rx) = ws_stream.split();
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<AgentMessage>();
+
+    let writer = tokio::spawn(async move {
+        while let Some(msg) = out_rx.recv().await {
+            if let Ok(json) = serde_json::to_string(&msg) {
+                if ws_tx.send(Message::Text(json.into())).await.is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = ws_tx.send(Message::Close(None)).await;
+    });
+
+    let hello = AgentMessage::Hello(AgentHello {
+        protocol_version: PROTOCOL_VERSION,
+        node_id: cfg.node_id,
+        node_name: cfg.node_name.clone(),
+        hostname: collector.hostname(),
+        agent_version: env!("CARGO_PKG_VERSION").into(),
+        os: std::env::consts::OS.into(),
+        arch: std::env::consts::ARCH.into(),
+        capabilities: TelemetryCollector::detect_capabilities(),
+    });
+    out_tx.send(hello)?;
+
+    let mut heartbeat_secs = 5u64;
+    if let Some(first) = ws_rx.next().await {
+        let msg = first?;
+        if let Message::Text(text) = msg {
+            match serde_json::from_str::<ServerMessage>(text.as_str())? {
+                ServerMessage::Welcome(welcome) => {
+                    heartbeat_secs = welcome.heartbeat_interval_secs.max(1);
+                    info!(
+                        server_version = %welcome.server_version,
+                        heartbeat_secs,
+                        "Connected and registered with upberth-server"
+                    );
+                }
+                ServerMessage::Error { code, message } => {
+                    return Err(format!("Server rejected handshake ({code}): {message}").into());
+                }
+                other => {
+                    warn!(?other, "Unexpected first message from server");
+                }
+            }
+        }
+    }
+
+    let mut ticker = tokio::time::interval(Duration::from_secs(heartbeat_secs));
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+    let session_result: Result<(), Box<dyn std::error::Error>> = loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {
+                info!("Shutdown signal received, closing WebSocket");
+                break Ok(());
+            }
+            _ = ticker.tick() => {
+                let hb = AgentMessage::Heartbeat(AgentHeartbeat {
+                    node_id: cfg.node_id,
+                    sent_at: Utc::now(),
+                    metrics: collector.sample(),
+                });
+                if out_tx.send(hb).is_err() {
+                    break Err("Outbound WebSocket writer closed".into());
+                }
+            }
+            incoming = ws_rx.next() => {
+                match incoming {
+                    Some(Ok(Message::Text(text))) => {
+                        match serde_json::from_str::<ServerMessage>(text.as_str()) {
+                            Ok(ServerMessage::HeartbeatAck(_)) => {}
+                            Ok(ServerMessage::ReconcileRoutes(cmd)) => {
+                                info!(routes = cmd.routes.len(), "Received Caddy route reconcile command");
+                                let admin_url = cfg.caddy_admin_url.clone();
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = caddy::reconcile_routes(&admin_url, &cmd.routes).await;
+                                    let _ = tx.send(AgentMessage::ReconcileRoutesAck(res));
+                                });
+                            }
+                            Ok(ServerMessage::Deploy(cmd)) => {
+                                info!(
+                                    deployment_id = %cmd.deployment_id,
+                                    app = %cmd.app_slug,
+                                    strategy = ?cmd.strategy,
+                                    "Received deploy command"
+                                );
+                                deployer::spawn_deployment(
+                                    *cmd,
+                                    cfg.data_dir.clone(),
+                                    cfg.caddy_admin_url.clone(),
+                                    out_tx.clone(),
+                                );
+                            }
+                            Ok(ServerMessage::Error { code, message }) => {
+                                warn!(%code, %message, "Server reported error");
+                            }
+                            Ok(ServerMessage::Welcome(_)) => {}
+                            Err(err) => {
+                                warn!(error = %err, "Failed to parse ServerMessage");
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None => {
+                        break Err("Control Plane closed WebSocket connection".into());
+                    }
+                    Some(Err(err)) => {
+                        break Err(err.into());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    };
+
+    drop(out_tx);
+    let _ = writer.await;
+    session_result
+}
