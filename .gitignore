@@ -13,6 +13,7 @@ apps/web/.turbo/
 .env
 .env.local
 .env.*.local
+.upberth-agent/
 *.pem
 *.key
 

@@ -16,6 +16,9 @@ pub enum AgentMessage {
     DeployLog(DeployLogChunk),
     DeployStatus(DeployStatusUpdate),
     ReconcileRoutesAck(ReconcileRoutesResult),
+    ContainerActionResult(ContainerActionResponse),
+    TerminalOutput(TerminalOutputEvent),
+    TerminalClosed(TerminalClosedEvent),
 }
 
 /// Messages sent from `upberth-server` to a connected `upberth-agent`.
@@ -26,6 +29,10 @@ pub enum ServerMessage {
     HeartbeatAck(HeartbeatAck),
     Deploy(Box<DeployCommand>),
     ReconcileRoutes(ReconcileRoutesCommand),
+    ContainerAction(ContainerActionCommand),
+    TerminalOpen(TerminalOpenCommand),
+    TerminalInput(TerminalInputCommand),
+    TerminalClose(TerminalCloseCommand),
     Error { code: String, message: String },
 }
 
@@ -123,6 +130,10 @@ pub struct DeployCommand {
     pub runtime_env: BTreeMap<String, String>,
     #[serde(default)]
     pub routes: Vec<CaddyRouteSpec>,
+    #[serde(default)]
+    pub previous_container_name: Option<String>,
+    #[serde(default)]
+    pub preview_pr_number: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -209,6 +220,8 @@ pub struct DeployStatusUpdate {
     pub phase: DeploymentPhase,
     pub message: Option<String>,
     pub image_tag: Option<String>,
+    #[serde(default)]
+    pub container_name: Option<String>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -231,6 +244,73 @@ pub struct ReconcileRoutesResult {
     pub success: bool,
     pub applied_routes: usize,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerActionKind {
+    Restart,
+    Stop,
+    Start,
+    Inspect,
+}
+
+impl ContainerActionKind {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "restart" => Some(Self::Restart),
+            "stop" => Some(Self::Stop),
+            "start" => Some(Self::Start),
+            "inspect" => Some(Self::Inspect),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ContainerActionCommand {
+    pub request_id: Uuid,
+    pub container_name: String,
+    pub action: ContainerActionKind,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ContainerActionResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    pub output: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TerminalOpenCommand {
+    pub session_id: Uuid,
+    pub container_name: String,
+    pub shell: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TerminalInputCommand {
+    pub session_id: Uuid,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TerminalCloseCommand {
+    pub session_id: Uuid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TerminalOutputEvent {
+    pub session_id: Uuid,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TerminalClosedEvent {
+    pub session_id: Uuid,
+    pub exit_code: Option<i32>,
+    pub reason: Option<String>,
 }
 
 #[cfg(test)]
@@ -271,7 +351,8 @@ mod tests {
             },
         });
         let hb_json = serde_json::to_string(&hb).expect("serialize Heartbeat");
-        let hb_parsed: AgentMessage = serde_json::from_str(&hb_json).expect("deserialize Heartbeat");
+        let hb_parsed: AgentMessage =
+            serde_json::from_str(&hb_json).expect("deserialize Heartbeat");
         assert_eq!(hb, hb_parsed);
     }
 
@@ -301,6 +382,8 @@ mod tests {
                 upstream: "127.0.0.1:41234".into(),
                 auto_https: true,
             }],
+            previous_container_name: Some("upberth-web-app-old12345".into()),
+            preview_pr_number: Some(42),
         }));
 
         let json = serde_json::to_string(&deploy).expect("serialize DeployCommand");
@@ -313,7 +396,39 @@ mod tests {
             error: None,
         });
         let ack_json = serde_json::to_string(&ack).expect("serialize ReconcileRoutesAck");
-        let ack_parsed: AgentMessage = serde_json::from_str(&ack_json).expect("deserialize ReconcileRoutesAck");
+        let ack_parsed: AgentMessage =
+            serde_json::from_str(&ack_json).expect("deserialize ReconcileRoutesAck");
         assert_eq!(ack, ack_parsed);
+    }
+
+    #[test]
+    fn roundtrip_container_action_and_terminal_messages() {
+        let req_id = Uuid::new_v4();
+        let act = ServerMessage::ContainerAction(ContainerActionCommand {
+            request_id: req_id,
+            container_name: "upberth-api-12345678".into(),
+            action: ContainerActionKind::Restart,
+        });
+        let act_parsed: ServerMessage =
+            serde_json::from_str(&serde_json::to_string(&act).unwrap()).unwrap();
+        assert_eq!(act, act_parsed);
+
+        let sess_id = Uuid::new_v4();
+        let term_open = ServerMessage::TerminalOpen(TerminalOpenCommand {
+            session_id: sess_id,
+            container_name: "upberth-api-12345678".into(),
+            shell: "/bin/sh".into(),
+        });
+        let term_parsed: ServerMessage =
+            serde_json::from_str(&serde_json::to_string(&term_open).unwrap()).unwrap();
+        assert_eq!(term_open, term_parsed);
+
+        let term_out = AgentMessage::TerminalOutput(TerminalOutputEvent {
+            session_id: sess_id,
+            data: "root@container:/#\n".into(),
+        });
+        let out_parsed: AgentMessage =
+            serde_json::from_str(&serde_json::to_string(&term_out).unwrap()).unwrap();
+        assert_eq!(term_out, out_parsed);
     }
 }

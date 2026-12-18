@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::models::{
     ApplicationRecord, AuthenticatedSession, DeploymentLogRecord, DeploymentRecord, EncryptedSecret,
-    EnrolledNode, EnvVarRow, ProjectRecord, RouteRecord, UserAuthRecord, UserSummary,
-    WorkspaceSummary,
+    EnrolledNode, EnvVarRow, PreviewDeploymentRecord, ProjectRecord, ReleaseConfigSnapshot,
+    RouteRecord, UserAuthRecord, UserSummary, WorkspaceSummary,
 };
 
 #[derive(Clone)]
@@ -36,6 +36,7 @@ struct MemoryStore {
     routes: HashMap<Uuid, RouteRecord>,
     deployments: HashMap<Uuid, DeploymentRecord>,
     deployment_logs: HashMap<Uuid, Vec<DeploymentLogRecord>>,
+    previews: HashMap<(Uuid, i32), PreviewDeploymentRecord>,
 }
 
 #[derive(Clone)]
@@ -841,6 +842,7 @@ impl Repository {
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
                             a.image, a.dockerfile_path, a.compose_path, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
+                            a.pr_previews_enabled, a.preview_base_domain,
                             a.active_deployment_id, a.created_at
                      FROM applications a
                      JOIN environments e ON e.id = a.environment_id
@@ -880,6 +882,7 @@ impl Repository {
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
                             a.image, a.dockerfile_path, a.compose_path, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
+                            a.pr_previews_enabled, a.preview_base_domain,
                             a.active_deployment_id, a.created_at
                      FROM applications a
                      JOIN environments e ON e.id = a.environment_id
@@ -915,6 +918,7 @@ impl Repository {
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
                             a.image, a.dockerfile_path, a.compose_path, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
+                            a.pr_previews_enabled, a.preview_base_domain,
                             a.webhook_secret_ciphertext, a.webhook_secret_nonce,
                             a.active_deployment_id, a.created_at
                      FROM applications a
@@ -998,6 +1002,8 @@ impl Repository {
                     healthcheck_path: input.healthcheck_path,
                     container_port: input.container_port,
                     has_webhook_secret: input.webhook_secret.is_some(),
+                    pr_previews_enabled: false,
+                    preview_base_domain: None,
                     active_deployment_id: None,
                     created_at: row.get("created_at"),
                 })
@@ -1021,6 +1027,8 @@ impl Repository {
                     healthcheck_path: input.healthcheck_path,
                     container_port: input.container_port,
                     has_webhook_secret: input.webhook_secret.is_some(),
+                    pr_previews_enabled: false,
+                    preview_base_domain: None,
                     active_deployment_id: None,
                     created_at: Utc::now(),
                 };
@@ -1032,6 +1040,95 @@ impl Repository {
                     },
                 );
                 Ok(record)
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_application(
+        &self,
+        workspace_id: Uuid,
+        app_id: Uuid,
+        node_id: Option<Option<Uuid>>,
+        git_branch: Option<String>,
+        container_port: Option<u16>,
+        healthcheck_path: Option<String>,
+        pr_previews_enabled: Option<bool>,
+        preview_base_domain: Option<Option<String>>,
+    ) -> Result<Option<ApplicationRecord>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let current = self.get_application(workspace_id, app_id).await?;
+                let Some(mut app) = current else {
+                    return Ok(None);
+                };
+                if let Some(nid) = node_id {
+                    app.node_id = nid;
+                }
+                if let Some(br) = git_branch {
+                    app.git_branch = Some(br);
+                }
+                if let Some(p) = container_port {
+                    app.container_port = p.max(1);
+                }
+                if let Some(hc) = healthcheck_path {
+                    app.healthcheck_path = Some(hc);
+                }
+                if let Some(en) = pr_previews_enabled {
+                    app.pr_previews_enabled = en;
+                }
+                if let Some(dom) = preview_base_domain {
+                    app.preview_base_domain = dom;
+                }
+
+                sqlx::query(
+                    "UPDATE applications
+                     SET node_id = $3, git_branch = $4, container_port = $5,
+                         healthcheck_path = $6, pr_previews_enabled = $7,
+                         preview_base_domain = $8, updated_at = now()
+                     WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(app_id)
+                .bind(app.node_id)
+                .bind(&app.git_branch)
+                .bind(i32::from(app.container_port))
+                .bind(&app.healthcheck_path)
+                .bind(app.pr_previews_enabled)
+                .bind(&app.preview_base_domain)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                Ok(Some(app))
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let Some(entry) = guard.applications.get_mut(&app_id) else {
+                    return Ok(None);
+                };
+                if entry.record.workspace_id != workspace_id {
+                    return Ok(None);
+                }
+                if let Some(nid) = node_id {
+                    entry.record.node_id = nid;
+                }
+                if let Some(br) = git_branch {
+                    entry.record.git_branch = Some(br);
+                }
+                if let Some(p) = container_port {
+                    entry.record.container_port = p.max(1);
+                }
+                if let Some(hc) = healthcheck_path {
+                    entry.record.healthcheck_path = Some(hc);
+                }
+                if let Some(en) = pr_previews_enabled {
+                    entry.record.pr_previews_enabled = en;
+                }
+                if let Some(dom) = preview_base_domain {
+                    entry.record.preview_base_domain = dom;
+                }
+                Ok(Some(entry.record.clone()))
             }
         }
     }
@@ -1387,6 +1484,7 @@ impl Repository {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_deployment(
         &self,
         workspace_id: Uuid,
@@ -1395,13 +1493,23 @@ impl Repository {
         triggered_by: Option<Uuid>,
         commit_sha: Option<String>,
         commit_message: Option<String>,
+        config_snapshot: Option<ReleaseConfigSnapshot>,
+        env_keys: Vec<String>,
+        rollback_from_id: Option<Uuid>,
+        preview_pr_number: Option<i32>,
+        preview_domain: Option<String>,
     ) -> Result<DeploymentRecord, String> {
+        let snapshot_json = config_snapshot
+            .as_ref()
+            .and_then(|s| serde_json::to_value(s).ok());
         match &self.backend {
             Backend::Postgres(pool) => {
                 let row = sqlx::query(
                     "INSERT INTO deployments
-                        (workspace_id, application_id, node_id, status, commit_sha, commit_message, triggered_by)
-                     VALUES ($1, $2, $3, 'queued', $4, $5, $6)
+                        (workspace_id, application_id, node_id, status, commit_sha, commit_message,
+                         triggered_by, config_snapshot, env_keys, rollback_from_id,
+                         preview_pr_number, preview_domain)
+                     VALUES ($1, $2, $3, 'queued', $4, $5, $6, $7, $8, $9, $10, $11)
                      RETURNING id, created_at",
                 )
                 .bind(workspace_id)
@@ -1410,6 +1518,11 @@ impl Repository {
                 .bind(&commit_sha)
                 .bind(&commit_message)
                 .bind(triggered_by)
+                .bind(&snapshot_json)
+                .bind(&env_keys)
+                .bind(rollback_from_id)
+                .bind(preview_pr_number)
+                .bind(&preview_domain)
                 .fetch_one(pool)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -1423,6 +1536,12 @@ impl Repository {
                     commit_sha,
                     commit_message,
                     image_tag: None,
+                    container_name: None,
+                    config_snapshot,
+                    env_keys,
+                    rollback_from_id,
+                    preview_pr_number,
+                    preview_domain,
                     started_at: None,
                     finished_at: None,
                     created_at: row.get("created_at"),
@@ -1439,6 +1558,12 @@ impl Repository {
                     commit_sha,
                     commit_message,
                     image_tag: None,
+                    container_name: None,
+                    config_snapshot,
+                    env_keys,
+                    rollback_from_id,
+                    preview_pr_number,
+                    preview_domain,
                     started_at: None,
                     finished_at: None,
                     created_at: Utc::now(),
@@ -1454,6 +1579,7 @@ impl Repository {
         deployment_id: Uuid,
         phase: DeploymentPhase,
         image_tag: Option<&str>,
+        container_name: Option<&str>,
     ) -> Result<(), String> {
         let now = Utc::now();
         match &self.backend {
@@ -1462,13 +1588,15 @@ impl Repository {
                     "UPDATE deployments
                      SET status = $2,
                          image_tag = COALESCE($3, image_tag),
-                         started_at = CASE WHEN started_at IS NULL AND $2 != 'queued' THEN $4 ELSE started_at END,
-                         finished_at = CASE WHEN $5 THEN $4 ELSE finished_at END
+                         container_name = COALESCE($4, container_name),
+                         started_at = CASE WHEN started_at IS NULL AND $2 != 'queued' THEN $5 ELSE started_at END,
+                         finished_at = CASE WHEN $6 THEN $5 ELSE finished_at END
                      WHERE id = $1",
                 )
                 .bind(deployment_id)
                 .bind(phase.as_str())
                 .bind(image_tag)
+                .bind(container_name)
                 .bind(now)
                 .bind(phase.is_terminal())
                 .execute(pool)
@@ -1479,9 +1607,24 @@ impl Repository {
                     sqlx::query(
                         "UPDATE applications
                          SET active_deployment_id = $1, updated_at = now()
-                         WHERE id = (SELECT application_id FROM deployments WHERE id = $1)",
+                         WHERE id = (
+                             SELECT application_id FROM deployments
+                             WHERE id = $1 AND preview_pr_number IS NULL
+                         )",
                     )
                     .bind(deployment_id)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                }
+                if let Some(cname) = container_name {
+                    sqlx::query(
+                        "UPDATE preview_deployments
+                         SET container_name = $2, updated_at = now()
+                         WHERE deployment_id = $1",
+                    )
+                    .bind(deployment_id)
+                    .bind(cname)
                     .execute(pool)
                     .await
                     .map_err(|e| e.to_string())?;
@@ -1496,14 +1639,25 @@ impl Repository {
                     if let Some(tag) = image_tag {
                         dep.image_tag = Some(tag.into());
                     }
+                    if let Some(cname) = container_name {
+                        dep.container_name = Some(cname.into());
+                    }
                     if dep.started_at.is_none() && phase != DeploymentPhase::Queued {
                         dep.started_at = Some(now);
                     }
                     if phase.is_terminal() {
                         dep.finished_at = Some(now);
                     }
-                    if phase == DeploymentPhase::Running {
+                    if phase == DeploymentPhase::Running && dep.preview_pr_number.is_none() {
                         app_id_to_activate = Some(dep.application_id);
+                    }
+                }
+                if let Some(cname) = container_name {
+                    for preview in guard.previews.values_mut() {
+                        if preview.deployment_id == Some(deployment_id) {
+                            preview.container_name = Some(cname.into());
+                            preview.updated_at = now;
+                        }
                     }
                 }
                 if let Some(app_id) = app_id_to_activate {
@@ -1512,6 +1666,182 @@ impl Repository {
                     }
                 }
                 Ok(())
+            }
+        }
+    }
+
+    pub async fn upsert_preview_deployment(
+        &self,
+        workspace_id: Uuid,
+        application_id: Uuid,
+        pr_number: i32,
+        branch: &str,
+        domain: &str,
+        deployment_id: Uuid,
+    ) -> Result<PreviewDeploymentRecord, String> {
+        let now = Utc::now();
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "INSERT INTO preview_deployments
+                        (workspace_id, application_id, pr_number, branch, domain, deployment_id, status)
+                     VALUES ($1, $2, $3, $4, $5, $6, 'active')
+                     ON CONFLICT (application_id, pr_number) DO UPDATE
+                     SET branch = EXCLUDED.branch,
+                         domain = EXCLUDED.domain,
+                         deployment_id = EXCLUDED.deployment_id,
+                         status = 'active',
+                         updated_at = now()
+                     RETURNING id, container_name, created_at, updated_at",
+                )
+                .bind(workspace_id)
+                .bind(application_id)
+                .bind(pr_number)
+                .bind(branch)
+                .bind(domain)
+                .bind(deployment_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                Ok(PreviewDeploymentRecord {
+                    id: row.get("id"),
+                    workspace_id,
+                    application_id,
+                    pr_number,
+                    branch: branch.into(),
+                    domain: domain.into(),
+                    deployment_id: Some(deployment_id),
+                    container_name: row.get("container_name"),
+                    status: "active".into(),
+                    created_at: row.get("created_at"),
+                    updated_at: row.get("updated_at"),
+                })
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let entry = guard
+                    .previews
+                    .entry((application_id, pr_number))
+                    .and_modify(|p| {
+                        p.branch = branch.into();
+                        p.domain = domain.into();
+                        p.deployment_id = Some(deployment_id);
+                        p.status = "active".into();
+                        p.updated_at = now;
+                    })
+                    .or_insert_with(|| PreviewDeploymentRecord {
+                        id: Uuid::new_v4(),
+                        workspace_id,
+                        application_id,
+                        pr_number,
+                        branch: branch.into(),
+                        domain: domain.into(),
+                        deployment_id: Some(deployment_id),
+                        container_name: None,
+                        status: "active".into(),
+                        created_at: now,
+                        updated_at: now,
+                    });
+                Ok(entry.clone())
+            }
+        }
+    }
+
+    pub async fn close_preview_deployment(
+        &self,
+        application_id: Uuid,
+        pr_number: i32,
+    ) -> Result<Option<PreviewDeploymentRecord>, String> {
+        let now = Utc::now();
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "UPDATE preview_deployments
+                     SET status = 'closed', updated_at = now()
+                     WHERE application_id = $1 AND pr_number = $2
+                     RETURNING id, workspace_id, application_id, pr_number, branch, domain,
+                               deployment_id, container_name, status, created_at, updated_at",
+                )
+                .bind(application_id)
+                .bind(pr_number)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                Ok(row.map(|r| PreviewDeploymentRecord {
+                    id: r.get("id"),
+                    workspace_id: r.get("workspace_id"),
+                    application_id: r.get("application_id"),
+                    pr_number: r.get("pr_number"),
+                    branch: r.get("branch"),
+                    domain: r.get("domain"),
+                    deployment_id: r.get("deployment_id"),
+                    container_name: r.get("container_name"),
+                    status: r.get("status"),
+                    created_at: r.get("created_at"),
+                    updated_at: r.get("updated_at"),
+                }))
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                if let Some(p) = guard.previews.get_mut(&(application_id, pr_number)) {
+                    p.status = "closed".into();
+                    p.updated_at = now;
+                    return Ok(Some(p.clone()));
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    pub async fn list_preview_deployments(
+        &self,
+        workspace_id: Uuid,
+        application_id: Uuid,
+    ) -> Result<Vec<PreviewDeploymentRecord>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, application_id, pr_number, branch, domain,
+                            deployment_id, container_name, status, created_at, updated_at
+                     FROM preview_deployments
+                     WHERE workspace_id = $1 AND application_id = $2
+                     ORDER BY updated_at DESC",
+                )
+                .bind(workspace_id)
+                .bind(application_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                Ok(rows
+                    .into_iter()
+                    .map(|r| PreviewDeploymentRecord {
+                        id: r.get("id"),
+                        workspace_id: r.get("workspace_id"),
+                        application_id: r.get("application_id"),
+                        pr_number: r.get("pr_number"),
+                        branch: r.get("branch"),
+                        domain: r.get("domain"),
+                        deployment_id: r.get("deployment_id"),
+                        container_name: r.get("container_name"),
+                        status: r.get("status"),
+                        created_at: r.get("created_at"),
+                        updated_at: r.get("updated_at"),
+                    })
+                    .collect())
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<PreviewDeploymentRecord> = guard
+                    .previews
+                    .values()
+                    .filter(|p| p.workspace_id == workspace_id && p.application_id == application_id)
+                    .cloned()
+                    .collect();
+                list.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
+                Ok(list)
             }
         }
     }
@@ -1525,7 +1855,9 @@ impl Repository {
             Backend::Postgres(pool) => {
                 let rows = sqlx::query(
                     "SELECT id, workspace_id, application_id, node_id, status, commit_sha,
-                            commit_message, image_tag, started_at, finished_at, created_at
+                            commit_message, image_tag, container_name, config_snapshot, env_keys,
+                            rollback_from_id, preview_pr_number, preview_domain,
+                            started_at, finished_at, created_at
                      FROM deployments
                      WHERE workspace_id = $1 AND application_id = $2
                      ORDER BY created_at DESC
@@ -1563,7 +1895,9 @@ impl Repository {
             Backend::Postgres(pool) => {
                 let row = sqlx::query(
                     "SELECT id, workspace_id, application_id, node_id, status, commit_sha,
-                            commit_message, image_tag, started_at, finished_at, created_at
+                            commit_message, image_tag, container_name, config_snapshot, env_keys,
+                            rollback_from_id, preview_pr_number, preview_domain,
+                            started_at, finished_at, created_at
                      FROM deployments
                      WHERE workspace_id = $1 AND id = $2",
                 )
@@ -1673,6 +2007,8 @@ fn row_to_application(r: sqlx::postgres::PgRow) -> ApplicationRecord {
         healthcheck_path: r.get("healthcheck_path"),
         container_port: r.get::<i32, _>("container_port").clamp(1, 65535) as u16,
         has_webhook_secret: r.get("has_webhook_secret"),
+        pr_previews_enabled: r.get("pr_previews_enabled"),
+        preview_base_domain: r.get("preview_base_domain"),
         active_deployment_id: r.get("active_deployment_id"),
         created_at: r.get("created_at"),
     }
@@ -1693,6 +2029,9 @@ fn row_to_route(r: sqlx::postgres::PgRow) -> RouteRecord {
 
 fn row_to_deployment(r: sqlx::postgres::PgRow) -> DeploymentRecord {
     let status_str: String = r.get("status");
+    let config_snapshot = r
+        .get::<Option<serde_json::Value>, _>("config_snapshot")
+        .and_then(|v| serde_json::from_value(v).ok());
     DeploymentRecord {
         id: r.get("id"),
         workspace_id: r.get("workspace_id"),
@@ -1702,6 +2041,12 @@ fn row_to_deployment(r: sqlx::postgres::PgRow) -> DeploymentRecord {
         commit_sha: r.get("commit_sha"),
         commit_message: r.get("commit_message"),
         image_tag: r.get("image_tag"),
+        container_name: r.get("container_name"),
+        config_snapshot,
+        env_keys: r.get::<Vec<String>, _>("env_keys"),
+        rollback_from_id: r.get("rollback_from_id"),
+        preview_pr_number: r.get("preview_pr_number"),
+        preview_domain: r.get("preview_domain"),
         started_at: r.get("started_at"),
         finished_at: r.get("finished_at"),
         created_at: r.get("created_at"),

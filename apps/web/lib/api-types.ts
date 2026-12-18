@@ -47,8 +47,53 @@ export interface ApplicationRecord {
   healthcheck_path: string | null
   container_port: number
   has_webhook_secret: boolean
+  pr_previews_enabled: boolean
+  preview_base_domain: string | null
   active_deployment_id: string | null
   created_at: string
+}
+
+export interface FieldDiff {
+  field: string
+  previous: string | null
+  current: string | null
+}
+
+export interface PreDeployDiffResponse {
+  active_deployment_id: string | null
+  has_changes: boolean
+  changed_fields: FieldDiff[]
+  added_env_keys: string[]
+  removed_env_keys: string[]
+  current_env_count: number
+}
+
+export interface PreviewDeploymentRecord {
+  id: string
+  workspace_id: string
+  application_id: string
+  pr_number: number
+  branch: string
+  domain: string
+  deployment_id: string | null
+  container_name: string | null
+  status: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ContainerActionResponse {
+  request_id: string
+  success: boolean
+  output: string
+  error: string | null
+}
+
+export interface TerminalTicketResponse {
+  ticket: string
+  ws_url: string
+  container_name: string
+  expires_in_secs: number
 }
 
 export interface EnvVarPublic {
@@ -89,6 +134,10 @@ export interface DeploymentRecord {
   commit_sha: string | null
   commit_message: string | null
   image_tag: string | null
+  container_name: string | null
+  rollback_from_id: string | null
+  preview_pr_number: number | null
+  preview_domain: string | null
   started_at: string | null
   finished_at: string | null
   created_at: string

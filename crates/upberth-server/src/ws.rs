@@ -1,22 +1,26 @@
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        State,
+        Path, Query, State,
     },
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use chrono::Utc;
 use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 use upberth_protocol::{
     AgentMessage, DeployLogChunk, HeartbeatAck, LogStream, ServerMessage, ServerWelcome,
-    PROTOCOL_VERSION,
+    TerminalCloseCommand, TerminalInputCommand, TerminalOpenCommand, PROTOCOL_VERSION,
 };
 use uuid::Uuid;
 
-use crate::{crypto::sha256_hex, state::AppState};
+use crate::{
+    crypto::sha256_hex,
+    state::{AppState, TerminalRelayMessage},
+};
 
 pub async fn agent_ws_handler(
     ws: WebSocketUpgrade,
@@ -48,17 +52,14 @@ pub async fn agent_ws_handler(
     ws.on_upgrade(move |socket| handle_agent_socket(socket, state, bound_node_id))
 }
 
-async fn handle_agent_socket(
-    socket: WebSocket,
-    state: AppState,
-    bound_node_id: Option<Uuid>,
-) {
+async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: Option<Uuid>) {
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<ServerMessage>();
 
     let writer = tokio::spawn(async move {
         while let Some(msg) = out_rx.recv().await {
-            let payload = serde_json::to_string(&msg).expect("ServerMessage serialization cannot fail");
+            let payload =
+                serde_json::to_string(&msg).expect("ServerMessage serialization cannot fail");
             if ws_tx.send(Message::Text(payload.into())).await.is_err() {
                 break;
             }
@@ -141,13 +142,15 @@ async fn handle_agent_socket(
                                 status.deployment_id,
                                 status.phase,
                                 status.image_tag.as_deref(),
+                                status.container_name.as_deref(),
                             )
                             .await;
                         if let Some(message) = status.message {
                             state
                                 .publish_deploy_log(DeployLogChunk {
                                     deployment_id: status.deployment_id,
-                                    sequence: 900_000 + (Utc::now().timestamp_millis() as u64 % 99_999),
+                                    sequence: 900_000
+                                        + (Utc::now().timestamp_millis() as u64 % 99_999),
                                     stream: LogStream::System,
                                     line: format!("[{}] {}", status.phase.as_str(), message),
                                     timestamp: status.updated_at,
@@ -161,6 +164,28 @@ async fn handle_agent_socket(
                         } else {
                             warn!(error = ?res.error, "Agent failed to reconcile Caddy routes");
                         }
+                    }
+                    Ok(AgentMessage::ContainerActionResult(resp)) => {
+                        state.resolve_pending_action(resp).await;
+                    }
+                    Ok(AgentMessage::TerminalOutput(ev)) => {
+                        state
+                            .relay_terminal_message(
+                                ev.session_id,
+                                TerminalRelayMessage::Output(ev.data),
+                            )
+                            .await;
+                    }
+                    Ok(AgentMessage::TerminalClosed(ev)) => {
+                        state
+                            .relay_terminal_message(
+                                ev.session_id,
+                                TerminalRelayMessage::Closed {
+                                    exit_code: ev.exit_code,
+                                    reason: ev.reason,
+                                },
+                            )
+                            .await;
                     }
                     Err(err) => {
                         warn!(error = %err, "Failed to decode AgentMessage");
@@ -183,4 +208,124 @@ async fn handle_agent_socket(
         state.mark_node_offline(node_id).await;
         info!(node_id = %node_id, "Agent disconnected");
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TerminalWsQuery {
+    pub ticket: String,
+    #[serde(default = "default_shell")]
+    pub shell: String,
+}
+
+fn default_shell() -> String {
+    "/bin/sh".into()
+}
+
+pub async fn terminal_ws_handler(
+    ws: WebSocketUpgrade,
+    Path(app_id): Path<Uuid>,
+    Query(query): Query<TerminalWsQuery>,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
+    let Some(ticket) = state.consume_terminal_ticket(&query.ticket).await else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if ticket.application_id != app_id {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+
+    let shell = match query.shell.as_str() {
+        "/bin/sh" | "/bin/bash" | "sh" | "bash" => query.shell,
+        _ => "/bin/sh".into(),
+    };
+
+    ws.on_upgrade(move |socket| {
+        handle_browser_terminal(socket, state, ticket.node_id, ticket.container_name, shell)
+    })
+}
+
+async fn handle_browser_terminal(
+    socket: WebSocket,
+    state: AppState,
+    node_id: Uuid,
+    container_name: String,
+    shell: String,
+) {
+    let session_id = Uuid::new_v4();
+    let mut relay_rx = state.register_terminal_session(session_id).await;
+
+    if let Err(err) = state
+        .send_to_node(
+            node_id,
+            ServerMessage::TerminalOpen(TerminalOpenCommand {
+                session_id,
+                container_name,
+                shell,
+            }),
+        )
+        .await
+    {
+        state.remove_terminal_session(session_id).await;
+        let (mut tx, _) = socket.split();
+        let _ = tx
+            .send(Message::Text(
+                format!("[upberth] Unable to open terminal: {err}\r\n").into(),
+            ))
+            .await;
+        return;
+    }
+
+    let (mut browser_tx, mut browser_rx) = socket.split();
+
+    let to_browser = tokio::spawn(async move {
+        while let Some(msg) = relay_rx.recv().await {
+            match msg {
+                TerminalRelayMessage::Output(data) => {
+                    if browser_tx.send(Message::Text(data.into())).await.is_err() {
+                        break;
+                    }
+                }
+                TerminalRelayMessage::Closed { exit_code, reason } => {
+                    let note = match (exit_code, reason) {
+                        (_, Some(r)) => format!("\r\n[session closed: {r}]\r\n"),
+                        (Some(code), None) => format!("\r\n[process exited with code {code}]\r\n"),
+                        _ => "\r\n[session closed]\r\n".into(),
+                    };
+                    let _ = browser_tx.send(Message::Text(note.into())).await;
+                    let _ = browser_tx.send(Message::Close(None)).await;
+                    break;
+                }
+            }
+        }
+    });
+
+    while let Some(incoming) = browser_rx.next().await {
+        match incoming {
+            Ok(Message::Text(text))
+                if state
+                    .send_to_node(
+                        node_id,
+                        ServerMessage::TerminalInput(TerminalInputCommand {
+                            session_id,
+                            data: text.to_string(),
+                        }),
+                    )
+                    .await
+                    .is_err() =>
+            {
+                break;
+            }
+            Ok(Message::Close(_)) | Err(_) => break,
+            _ => {}
+        }
+    }
+
+    let _ = state
+        .send_to_node(
+            node_id,
+            ServerMessage::TerminalClose(TerminalCloseCommand { session_id }),
+        )
+        .await;
+    state.remove_terminal_session(session_id).await;
+    to_browser.abort();
 }

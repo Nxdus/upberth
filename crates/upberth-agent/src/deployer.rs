@@ -38,17 +38,19 @@ pub fn spawn_deployment(
             DeploymentPhase::Building,
             Some("Starting deployment pipeline".into()),
             None,
+            None,
         );
 
         let result = run_pipeline(&cmd, &data_dir, &caddy_admin_url, &out_tx, &seq).await;
         match result {
-            Ok(image_tag) => {
+            Ok((image_tag, container_name)) => {
                 emit_status(
                     &out_tx,
                     deployment_id,
                     DeploymentPhase::Running,
                     Some("Deployment live and healthy".into()),
                     Some(image_tag),
+                    container_name,
                 );
             }
             Err(err) => {
@@ -65,6 +67,7 @@ pub fn spawn_deployment(
                     DeploymentPhase::Failed,
                     Some(err),
                     None,
+                    None,
                 );
             }
         }
@@ -77,7 +80,7 @@ async fn run_pipeline(
     caddy_admin_url: &str,
     out_tx: &mpsc::UnboundedSender<AgentMessage>,
     seq: &Arc<AtomicU64>,
-) -> Result<String, String> {
+) -> Result<(String, Option<String>), String> {
     let build_root = data_dir
         .join("builds")
         .join(&cmd.app_slug)
@@ -89,7 +92,11 @@ async fn run_pipeline(
     write_env_file(&env_file, &cmd.runtime_env)?;
 
     let short_id = &cmd.deployment_id.to_string()[..8];
-    let image_tag = match cmd.strategy {
+    let preview_suffix = cmd
+        .preview_pr_number
+        .map(|n| format!("-pr{n}"))
+        .unwrap_or_default();
+    let result = match cmd.strategy {
         BuildStrategy::Dockerfile => {
             let repo_dir = clone_git_repo(cmd, &build_root, out_tx, seq).await?;
             let tag = format!("upberth/{}:{short_id}", cmd.app_slug);
@@ -110,7 +117,7 @@ async fn run_pipeline(
 
             run_streaming("docker", &args, Some(&repo_dir), cmd.deployment_id, out_tx, seq).await?;
 
-            let container_name = format!("upberth-{}-{short_id}", cmd.app_slug);
+            let container_name = format!("upberth-{}{preview_suffix}-{short_id}", cmd.app_slug);
             start_and_cutover_container(
                 cmd,
                 &tag,
@@ -121,24 +128,26 @@ async fn run_pipeline(
                 seq,
             )
             .await?;
-            tag
+            (tag, Some(container_name))
         }
         BuildStrategy::PrebuiltImage => {
             let image = cmd
                 .image
                 .as_deref()
                 .ok_or_else(|| "Prebuilt image strategy requires `image`".to_string())?;
-            run_streaming(
-                "docker",
-                &["pull".into(), image.into()],
-                None,
-                cmd.deployment_id,
-                out_tx,
-                seq,
-            )
-            .await?;
+            if !image.starts_with("upberth/") {
+                run_streaming(
+                    "docker",
+                    &["pull".into(), image.into()],
+                    None,
+                    cmd.deployment_id,
+                    out_tx,
+                    seq,
+                )
+                .await?;
+            }
 
-            let container_name = format!("upberth-{}-{short_id}", cmd.app_slug);
+            let container_name = format!("upberth-{}{preview_suffix}-{short_id}", cmd.app_slug);
             start_and_cutover_container(
                 cmd,
                 image,
@@ -149,7 +158,7 @@ async fn run_pipeline(
                 seq,
             )
             .await?;
-            image.to_string()
+            (image.to_string(), Some(container_name))
         }
         BuildStrategy::Compose => {
             let repo_dir = clone_git_repo(cmd, &build_root, out_tx, seq).await?;
@@ -157,7 +166,7 @@ async fn run_pipeline(
                 .compose_path
                 .as_deref()
                 .unwrap_or("docker-compose.yml");
-            let project_name = format!("upberth-{}", cmd.app_slug);
+            let project_name = format!("upberth-{}{preview_suffix}", cmd.app_slug);
 
             let args = vec![
                 "compose".to_string(),
@@ -181,6 +190,7 @@ async fn run_pipeline(
                     DeploymentPhase::Switching,
                     Some("Reconciling Caddy routes for Compose stack".into()),
                     None,
+                    None,
                 );
                 let res = reconcile_routes(caddy_admin_url, &cmd.routes).await;
                 if let Some(err) = res.error {
@@ -193,11 +203,11 @@ async fn run_pipeline(
                     );
                 }
             }
-            format!("compose:{project_name}")
+            (format!("compose:{project_name}"), None)
         }
     };
 
-    Ok(image_tag)
+    Ok(result)
 }
 
 async fn clone_git_repo(
@@ -271,6 +281,7 @@ async fn start_and_cutover_container(
             DeploymentPhase::Healthchecking,
             Some(format!("Checking http://127.0.0.1:{host_port}{hc_path}")),
             None,
+            Some(container_name.to_string()),
         );
         wait_for_http_health(host_port, hc_path).await?;
         emit_log(
@@ -289,6 +300,7 @@ async fn start_and_cutover_container(
             DeploymentPhase::Switching,
             Some("Updating Caddy upstream routes".into()),
             None,
+            Some(container_name.to_string()),
         );
         let updated_routes: Vec<CaddyRouteSpec> = cmd
             .routes
@@ -309,6 +321,37 @@ async fn start_and_cutover_container(
                 format!("Caddy warning (container is healthy): {err}"),
             );
         }
+    }
+
+    // Blue/Green graceful drain of previous container (retaining previous image for rollback)
+    if let Some(prev_container) = cmd
+        .previous_container_name
+        .as_deref()
+        .filter(|prev| *prev != container_name)
+    {
+        emit_log(
+            out_tx,
+            cmd.deployment_id,
+            seq,
+            LogStream::System,
+            format!("Draining previous container {prev_container} (3s grace window)..."),
+        );
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let _ = Command::new("docker")
+            .args(["stop", "-t", "10", prev_container])
+            .output()
+            .await;
+        let _ = Command::new("docker")
+            .args(["rm", prev_container])
+            .output()
+            .await;
+        emit_log(
+            out_tx,
+            cmd.deployment_id,
+            seq,
+            LogStream::System,
+            format!("Stopped previous container {prev_container}; image retained for rollback."),
+        );
     }
 
     Ok(())
@@ -464,12 +507,14 @@ fn emit_status(
     phase: DeploymentPhase,
     message: Option<String>,
     image_tag: Option<String>,
+    container_name: Option<String>,
 ) {
     let _ = out_tx.send(AgentMessage::DeployStatus(DeployStatusUpdate {
         deployment_id,
         phase,
         message,
         image_tag,
+        container_name,
         updated_at: Utc::now(),
     }));
 }
