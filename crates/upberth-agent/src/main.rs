@@ -1,8 +1,10 @@
 mod caddy;
 mod config;
+mod container;
 mod deployer;
 mod enroll;
 mod telemetry;
+mod terminal;
 
 use std::time::Duration;
 
@@ -132,6 +134,7 @@ async fn run_session(
 
     let mut ticker = tokio::time::interval(Duration::from_secs(heartbeat_secs));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let terminal_mgr = terminal::TerminalManager::default();
 
     let session_result: Result<(), Box<dyn std::error::Error>> = loop {
         tokio::select! {
@@ -176,6 +179,22 @@ async fn run_session(
                                     cfg.caddy_admin_url.clone(),
                                     out_tx.clone(),
                                 );
+                            }
+                            Ok(ServerMessage::ContainerAction(cmd)) => {
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = container::run_container_action(cmd).await;
+                                    let _ = tx.send(AgentMessage::ContainerActionResult(res));
+                                });
+                            }
+                            Ok(ServerMessage::TerminalOpen(cmd)) => {
+                                terminal_mgr.open(cmd, out_tx.clone()).await;
+                            }
+                            Ok(ServerMessage::TerminalInput(cmd)) => {
+                                terminal_mgr.write_input(cmd.session_id, cmd.data).await;
+                            }
+                            Ok(ServerMessage::TerminalClose(cmd)) => {
+                                terminal_mgr.close(cmd.session_id).await;
                             }
                             Ok(ServerMessage::Error { code, message }) => {
                                 warn!(%code, %message, "Server reported error");

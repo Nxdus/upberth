@@ -12,8 +12,9 @@ use futures_util::{stream, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::BroadcastStream;
 use upberth_protocol::{
-    BuildStrategy, CaddyRouteSpec, DeployCommand, DeployLogChunk, DeploymentPhase, LogStream,
-    NodeCapabilities, ReconcileRoutesCommand, ServerMessage, PROTOCOL_VERSION,
+    BuildStrategy, CaddyRouteSpec, ContainerActionCommand, ContainerActionKind, DeployCommand,
+    DeployLogChunk, DeploymentPhase, LogStream, NodeCapabilities, ReconcileRoutesCommand,
+    ServerMessage, PROTOCOL_VERSION,
 };
 use uuid::Uuid;
 
@@ -698,9 +699,15 @@ pub async fn trigger_deploy(
     let deployment = dispatch_application_deploy(
         &state,
         &app,
-        Some(sess.user.id),
-        req.commit_sha,
-        req.commit_message,
+        DeployDispatchOptions {
+            triggered_by: Some(sess.user.id),
+            commit_sha: req.commit_sha,
+            commit_message: req.commit_message,
+            rollback_from_id: None,
+            preview_pr_number: None,
+            preview_branch: None,
+            preview_domain: None,
+        },
     )
     .await?;
 
@@ -801,6 +808,36 @@ struct GithubCommit {
     message: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct GithubPrPayload {
+    action: Option<String>,
+    number: Option<i32>,
+    pull_request: Option<GithubPullRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubPullRequest {
+    title: Option<String>,
+    head: Option<GithubPrHead>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubPrHead {
+    #[serde(rename = "ref")]
+    branch: Option<String>,
+    sha: Option<String>,
+}
+
+pub struct DeployDispatchOptions {
+    pub triggered_by: Option<Uuid>,
+    pub commit_sha: Option<String>,
+    pub commit_message: Option<String>,
+    pub rollback_from_id: Option<Uuid>,
+    pub preview_pr_number: Option<i32>,
+    pub preview_branch: Option<String>,
+    pub preview_domain: Option<String>,
+}
+
 pub async fn github_webhook(
     Path(app_id): Path<Uuid>,
     headers: HeaderMap,
@@ -847,6 +884,102 @@ pub async fn github_webhook(
     if event == "ping" {
         return Ok((StatusCode::OK, Json(serde_json::json!({ "ok": true, "event": "ping" }))));
     }
+
+    if event == "pull_request" {
+        if !app.pr_previews_enabled {
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(serde_json::json!({ "ignored": true, "reason": "pr_previews_disabled" })),
+            ));
+        }
+        let pr: GithubPrPayload = serde_json::from_slice(&body)
+            .map_err(|_| err_json(StatusCode::BAD_REQUEST, "Invalid GitHub pull_request JSON"))?;
+        let action = pr.action.as_deref().unwrap_or("");
+        let Some(pr_number) = pr.number else {
+            return Err(err_json(StatusCode::BAD_REQUEST, "Missing PR number"));
+        };
+
+        if action == "closed" {
+            if let Ok(Some(closed)) = state.repo.close_preview_deployment(app.id, pr_number).await {
+                if let (Some(node_id), Some(container_name)) = (app.node_id, closed.container_name) {
+                    let _ = state
+                        .send_to_node(
+                            node_id,
+                            ServerMessage::ContainerAction(ContainerActionCommand {
+                                request_id: Uuid::new_v4(),
+                                container_name,
+                                action: ContainerActionKind::Stop,
+                            }),
+                        )
+                        .await;
+                }
+            }
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(serde_json::json!({ "preview_closed": true, "pr_number": pr_number })),
+            ));
+        }
+
+        if !matches!(action, "opened" | "synchronize" | "reopened") {
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(serde_json::json!({ "ignored": true, "action": action })),
+            ));
+        }
+
+        let head = pr.pull_request.as_ref().and_then(|p| p.head.as_ref());
+        let branch = head
+            .and_then(|h| h.branch.clone())
+            .unwrap_or_else(|| format!("pr-{pr_number}"));
+        let commit_sha = head.and_then(|h| h.sha.clone());
+        let title = pr
+            .pull_request
+            .and_then(|p| p.title)
+            .unwrap_or_else(|| format!("PR #{pr_number}"));
+        let base_domain = app
+            .preview_base_domain
+            .as_deref()
+            .filter(|d| !d.trim().is_empty())
+            .unwrap_or("preview.local");
+        let domain = format!("pr-{pr_number}.{}.{base_domain}", app.slug);
+
+        let deployment = dispatch_application_deploy(
+            &state,
+            &app,
+            DeployDispatchOptions {
+                triggered_by: None,
+                commit_sha,
+                commit_message: Some(format!("PR #{pr_number}: {title}")),
+                rollback_from_id: None,
+                preview_pr_number: Some(pr_number),
+                preview_branch: Some(branch.clone()),
+                preview_domain: Some(domain.clone()),
+            },
+        )
+        .await?;
+
+        let _ = state
+            .repo
+            .upsert_preview_deployment(
+                app.workspace_id,
+                app.id,
+                pr_number,
+                &branch,
+                &domain,
+                deployment.id,
+            )
+            .await;
+
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({
+                "deployment_id": deployment.id,
+                "preview_domain": domain,
+                "pr_number": pr_number,
+            })),
+        ));
+    }
+
     if event != "push" {
         return Ok((
             StatusCode::ACCEPTED,
@@ -877,8 +1010,20 @@ pub async fn github_webhook(
         .or(payload.after);
     let commit_message = payload.head_commit.and_then(|c| c.message);
 
-    let deployment =
-        dispatch_application_deploy(&state, &app, None, commit_sha, commit_message).await?;
+    let deployment = dispatch_application_deploy(
+        &state,
+        &app,
+        DeployDispatchOptions {
+            triggered_by: None,
+            commit_sha,
+            commit_message,
+            rollback_from_id: None,
+            preview_pr_number: None,
+            preview_branch: None,
+            preview_domain: None,
+        },
+    )
+    .await?;
 
     Ok((
         StatusCode::ACCEPTED,
@@ -889,22 +1034,44 @@ pub async fn github_webhook(
     ))
 }
 
-async fn dispatch_application_deploy(
+pub async fn dispatch_application_deploy(
     state: &AppState,
     app: &ApplicationRecord,
-    triggered_by: Option<Uuid>,
-    commit_sha: Option<String>,
-    commit_message: Option<String>,
+    opts: DeployDispatchOptions,
 ) -> Result<DeploymentRecord, ApiErr> {
+    let (config_snapshot, env_keys) = crate::phase2::build_config_snapshot(state, app)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let previous_container_name = if opts.preview_pr_number.is_none() {
+        match app.active_deployment_id {
+            Some(prev_id) => state
+                .repo
+                .get_deployment(app.workspace_id, prev_id)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|d| d.container_name),
+            None => None,
+        }
+    } else {
+        None
+    };
+
     let deployment = state
         .repo
         .create_deployment(
             app.workspace_id,
             app.id,
             app.node_id,
-            triggered_by,
-            commit_sha,
-            commit_message,
+            opts.triggered_by,
+            opts.commit_sha,
+            opts.commit_message,
+            Some(config_snapshot),
+            env_keys,
+            opts.rollback_from_id,
+            opts.preview_pr_number,
+            opts.preview_domain.clone(),
         )
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
@@ -929,25 +1096,35 @@ async fn dispatch_application_deploy(
         runtime_env.insert(row.key, value);
     }
 
-    let routes = state
-        .repo
-        .list_routes(app.workspace_id, app.id)
-        .await
-        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
-        .into_iter()
-        .map(|r| CaddyRouteSpec {
-            route_id: r.id,
-            host: r.host,
-            path_prefix: r.path_prefix,
-            upstream: format!("127.0.0.1:{}", r.target_port),
-            auto_https: r.auto_https,
-        })
-        .collect();
+    let routes = if let Some(preview_host) = opts.preview_domain.clone() {
+        vec![CaddyRouteSpec {
+            route_id: deployment.id,
+            host: preview_host,
+            path_prefix: "/".into(),
+            upstream: format!("127.0.0.1:{}", app.container_port),
+            auto_https: true,
+        }]
+    } else {
+        state
+            .repo
+            .list_routes(app.workspace_id, app.id)
+            .await
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+            .into_iter()
+            .map(|r| CaddyRouteSpec {
+                route_id: r.id,
+                host: r.host,
+                path_prefix: r.path_prefix,
+                upstream: format!("127.0.0.1:{}", r.target_port),
+                auto_https: r.auto_https,
+            })
+            .collect()
+    };
 
     let Some(node_id) = app.node_id else {
         let _ = state
             .repo
-            .update_deployment_status(deployment.id, DeploymentPhase::Failed, None)
+            .update_deployment_status(deployment.id, DeploymentPhase::Failed, None, None)
             .await;
         state
             .publish_deploy_log(DeployLogChunk {
@@ -974,7 +1151,7 @@ async fn dispatch_application_deploy(
         app_slug: app.slug.clone(),
         strategy: app.build_strategy,
         git_url: app.git_repository.clone(),
-        git_ref: app.git_branch.clone(),
+        git_ref: opts.preview_branch.or_else(|| app.git_branch.clone()),
         image: app.image.clone(),
         dockerfile_path: app.dockerfile_path.clone(),
         compose_path: app.compose_path.clone(),
@@ -983,6 +1160,8 @@ async fn dispatch_application_deploy(
         build_env,
         runtime_env,
         routes,
+        previous_container_name,
+        preview_pr_number: opts.preview_pr_number.and_then(|n| u32::try_from(n).ok()),
     }));
 
     state
@@ -1003,7 +1182,7 @@ async fn dispatch_application_deploy(
     if let Err(err) = state.send_to_node(node_id, cmd).await {
         let _ = state
             .repo
-            .update_deployment_status(deployment.id, DeploymentPhase::Failed, None)
+            .update_deployment_status(deployment.id, DeploymentPhase::Failed, None, None)
             .await;
         state
             .publish_deploy_log(DeployLogChunk {

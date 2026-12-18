@@ -61,8 +61,40 @@ pub struct ApplicationRecord {
     pub healthcheck_path: Option<String>,
     pub container_port: u16,
     pub has_webhook_secret: bool,
+    pub pr_previews_enabled: bool,
+    pub preview_base_domain: Option<String>,
     pub active_deployment_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReleaseConfigSnapshot {
+    pub build_strategy: String,
+    pub git_repository: Option<String>,
+    pub git_branch: Option<String>,
+    pub image: Option<String>,
+    pub dockerfile_path: Option<String>,
+    pub compose_path: Option<String>,
+    pub healthcheck_path: Option<String>,
+    pub container_port: u16,
+    pub domains: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FieldDiff {
+    pub field: String,
+    pub previous: Option<String>,
+    pub current: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreDeployDiffResponse {
+    pub active_deployment_id: Option<Uuid>,
+    pub has_changes: bool,
+    pub changed_fields: Vec<FieldDiff>,
+    pub added_env_keys: Vec<String>,
+    pub removed_env_keys: Vec<String>,
+    pub current_env_count: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -115,9 +147,30 @@ pub struct DeploymentRecord {
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
     pub image_tag: Option<String>,
+    pub container_name: Option<String>,
+    pub config_snapshot: Option<ReleaseConfigSnapshot>,
+    pub env_keys: Vec<String>,
+    pub rollback_from_id: Option<Uuid>,
+    pub preview_pr_number: Option<i32>,
+    pub preview_domain: Option<String>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreviewDeploymentRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub application_id: Uuid,
+    pub pr_number: i32,
+    pub branch: String,
+    pub domain: String,
+    pub deployment_id: Option<Uuid>,
+    pub container_name: Option<String>,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

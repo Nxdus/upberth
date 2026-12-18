@@ -1,10 +1,11 @@
 use std::{collections::HashMap, sync::Arc};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
-use tokio::sync::{broadcast, mpsc, RwLock};
+use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use upberth_protocol::{
-    AgentHello, DeployLogChunk, HostMetrics, NodeCapabilities, ServerMessage,
+    AgentHello, ContainerActionResponse, DeployLogChunk, HostMetrics, NodeCapabilities,
+    ServerMessage,
 };
 use uuid::Uuid;
 
@@ -32,6 +33,24 @@ pub struct NodeSnapshot {
     pub last_heartbeat_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Debug, Clone)]
+pub enum TerminalRelayMessage {
+    Output(String),
+    Closed {
+        exit_code: Option<i32>,
+        reason: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct TerminalTicket {
+    pub workspace_id: Uuid,
+    pub application_id: Uuid,
+    pub node_id: Uuid,
+    pub container_name: String,
+    pub expires_at: DateTime<Utc>,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<ServerConfig>,
@@ -40,6 +59,9 @@ pub struct AppState {
     pub nodes: Arc<RwLock<HashMap<Uuid, NodeSnapshot>>>,
     pub agent_channels: Arc<RwLock<HashMap<Uuid, mpsc::UnboundedSender<ServerMessage>>>>,
     pub log_streams: Arc<RwLock<HashMap<Uuid, broadcast::Sender<DeployLogChunk>>>>,
+    pub pending_actions: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ContainerActionResponse>>>>,
+    pub terminal_sessions: Arc<RwLock<HashMap<Uuid, mpsc::UnboundedSender<TerminalRelayMessage>>>>,
+    pub terminal_tickets: Arc<RwLock<HashMap<String, TerminalTicket>>>,
 }
 
 impl AppState {
@@ -52,6 +74,9 @@ impl AppState {
             nodes: Arc::new(RwLock::new(HashMap::new())),
             agent_channels: Arc::new(RwLock::new(HashMap::new())),
             log_streams: Arc::new(RwLock::new(HashMap::new())),
+            pending_actions: Arc::new(RwLock::new(HashMap::new())),
+            terminal_sessions: Arc::new(RwLock::new(HashMap::new())),
+            terminal_tickets: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -125,6 +150,81 @@ impl AppState {
         };
         tx.send(msg)
             .map_err(|_| "Failed to enqueue message for target node".into())
+    }
+
+    pub async fn register_pending_action(
+        &self,
+        request_id: Uuid,
+    ) -> oneshot::Receiver<ContainerActionResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_actions.write().await.insert(request_id, tx);
+        rx
+    }
+
+    pub async fn resolve_pending_action(&self, resp: ContainerActionResponse) {
+        if let Some(tx) = self.pending_actions.write().await.remove(&resp.request_id) {
+            let _ = tx.send(resp);
+        }
+    }
+
+    pub async fn create_terminal_ticket(
+        &self,
+        token: String,
+        workspace_id: Uuid,
+        application_id: Uuid,
+        node_id: Uuid,
+        container_name: String,
+    ) {
+        let mut tickets = self.terminal_tickets.write().await;
+        let now = Utc::now();
+        tickets.retain(|_, v| v.expires_at > now);
+        tickets.insert(
+            token,
+            TerminalTicket {
+                workspace_id,
+                application_id,
+                node_id,
+                container_name,
+                expires_at: now + Duration::seconds(60),
+            },
+        );
+    }
+
+    pub async fn consume_terminal_ticket(&self, token: &str) -> Option<TerminalTicket> {
+        let ticket = self.terminal_tickets.write().await.remove(token)?;
+        if ticket.expires_at > Utc::now() {
+            Some(ticket)
+        } else {
+            None
+        }
+    }
+
+    pub async fn register_terminal_session(
+        &self,
+        session_id: Uuid,
+    ) -> mpsc::UnboundedReceiver<TerminalRelayMessage> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.terminal_sessions.write().await.insert(session_id, tx);
+        rx
+    }
+
+    pub async fn relay_terminal_message(&self, session_id: Uuid, msg: TerminalRelayMessage) {
+        let closed = matches!(msg, TerminalRelayMessage::Closed { .. });
+        let tx = {
+            let mut map = self.terminal_sessions.write().await;
+            if closed {
+                map.remove(&session_id)
+            } else {
+                map.get(&session_id).cloned()
+            }
+        };
+        if let Some(tx) = tx {
+            let _ = tx.send(msg);
+        }
+    }
+
+    pub async fn remove_terminal_session(&self, session_id: Uuid) {
+        self.terminal_sessions.write().await.remove(&session_id);
     }
 
     pub async fn publish_deploy_log(&self, chunk: DeployLogChunk) {

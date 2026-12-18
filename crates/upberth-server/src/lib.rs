@@ -2,6 +2,7 @@ pub mod auth;
 pub mod config;
 pub mod crypto;
 pub mod models;
+pub mod phase2;
 pub mod repo;
 pub mod routes;
 pub mod state;
@@ -28,18 +29,48 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/nodes/enroll-token", post(routes::create_enroll_token))
         .route("/api/v1/nodes/enroll", post(routes::enroll_node))
         // Projects & applications
-        .route("/api/v1/projects", get(routes::list_projects).post(routes::create_project))
+        .route(
+            "/api/v1/projects",
+            get(routes::list_projects).post(routes::create_project),
+        )
         .route(
             "/api/v1/applications",
             get(routes::list_applications).post(routes::create_application),
         )
         .route(
             "/api/v1/applications/{id}",
-            get(routes::get_application).delete(routes::delete_application),
+            get(routes::get_application)
+                .patch(phase2::update_application)
+                .delete(routes::delete_application),
         )
         .route(
             "/api/v1/applications/{id}/webhook-secret",
             post(routes::rotate_webhook_secret),
+        )
+        // Phase 2: Pre-deploy diff, rollback, container controls, terminal, PR previews
+        .route(
+            "/api/v1/applications/{id}/diff",
+            get(phase2::pre_deploy_diff),
+        )
+        .route(
+            "/api/v1/applications/{id}/deployments/{dep_id}/rollback",
+            post(phase2::rollback_deployment),
+        )
+        .route(
+            "/api/v1/applications/{id}/container/{action}",
+            post(phase2::container_action),
+        )
+        .route(
+            "/api/v1/applications/{id}/terminal/ticket",
+            post(phase2::create_terminal_ticket),
+        )
+        .route(
+            "/api/v1/applications/{id}/terminal/ws",
+            get(ws::terminal_ws_handler),
+        )
+        .route(
+            "/api/v1/applications/{id}/previews",
+            get(phase2::list_previews),
         )
         // Encrypted env variables
         .route(
@@ -73,8 +104,11 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/deployments/{id}/logs/stream",
             get(routes::stream_deployment_logs),
         )
-        // Signed GitHub webhook
-        .route("/api/v1/webhooks/github/{app_id}", post(routes::github_webhook))
+        // Signed GitHub webhook (push + pull_request previews)
+        .route(
+            "/api/v1/webhooks/github/{app_id}",
+            post(routes::github_webhook),
+        )
         // Agent WebSocket
         .route("/agent/ws", get(ws::agent_ws_handler))
         .layer(CorsLayer::permissive())

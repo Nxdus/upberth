@@ -21,12 +21,12 @@ This roadmap tracks Upberth from initial monorepo foundation to a production-rea
 - [x] Live Build & Runtime Log streaming (Agent → Control Plane → Web UI via SSE)
 
 ## Phase 2 — Superior DX & Deployment Reliability
-- [ ] Healthcheck-gated zero-downtime cutover (candidate container → HTTP healthcheck → Caddy switch)
-- [ ] Pre-deploy Diff view (commit diff, Compose/Dockerfile changes, env key changes)
-- [ ] One-click Rollback to any previous retained release
-- [ ] Interactive Web Terminal (`docker exec` PTY multiplexed over Agent WebSocket)
-- [ ] PR Preview Deployments with automatic cleanup on PR close/merge
-- [ ] Container & Resource quick controls (restart, stop, inspect, env reload)
+- [x] Healthcheck-gated zero-downtime cutover (candidate container → HTTP healthcheck → Caddy switch → graceful drain of previous container)
+- [x] Pre-deploy Diff view (config/domain changes and added/removed env keys vs active release)
+- [x] One-click Rollback to any previous retained release image
+- [x] Interactive Web Terminal (`docker exec` multiplexed over Agent WebSocket with short-lived WS tickets)
+- [x] PR Preview Deployments with automatic container cleanup on PR close via GitHub webhook
+- [x] Container & Resource quick controls (restart, stop, start, inspect)
 
 ## Phase 3 — Operations, Backups & Observability
 - [ ] One-click Managed Services / Databases (PostgreSQL, Redis, S3/SeaweedFS, ClickHouse)

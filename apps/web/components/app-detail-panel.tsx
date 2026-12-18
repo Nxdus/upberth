@@ -5,10 +5,14 @@ import {
   CopyIcon,
   EyeIcon,
   EyeOffIcon,
+  GitPullRequestIcon,
   GlobeIcon,
+  HistoryIcon,
   KeyRoundIcon,
   PlayIcon,
   PlusIcon,
+  RotateCcwIcon,
+  SquareIcon,
   TerminalIcon,
   Trash2Icon,
   WebhookIcon,
@@ -47,11 +51,15 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type {
   ApplicationRecord,
+  ContainerActionResponse,
   DeploymentLogRecord,
   DeploymentRecord,
   EnvVarPublic,
+  PreDeployDiffResponse,
+  PreviewDeploymentRecord,
   RotateWebhookResponse,
   RouteRecord,
+  TerminalTicketResponse,
 } from "@/lib/api-types"
 import { cn } from "@/lib/utils"
 
@@ -77,11 +85,15 @@ export function AppDetailPanel({
     Record<string, DeploymentLogRecord[]>
   >({})
   const logs = selectedDepId ? (logsByDep[selectedDepId] ?? []) : []
+
   const [envVars, setEnvVars] = React.useState<EnvVarPublic[]>([])
   const [revealSecrets, setRevealSecrets] = React.useState(false)
   const [routes, setRoutes] = React.useState<RouteRecord[]>([])
+  const [diff, setDiff] = React.useState<PreDeployDiffResponse | null>(null)
+  const [previews, setPreviews] = React.useState<PreviewDeploymentRecord[]>([])
   const [webhookInfo, setWebhookInfo] =
     React.useState<RotateWebhookResponse | null>(null)
+  const [actionNotice, setActionNotice] = React.useState<string | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [deploying, setDeploying] = React.useState(false)
 
@@ -96,8 +108,20 @@ export function AppDetailPanel({
   const [routePath, setRoutePath] = React.useState("/")
   const [routeAutoHttps, setRouteAutoHttps] = React.useState(true)
 
+  // PR preview settings state
+  const [prEnabled, setPrEnabled] = React.useState(app.pr_previews_enabled)
+  const [previewDomain, setPreviewDomain] = React.useState(
+    app.preview_base_domain ?? ""
+  )
+
+  // Interactive Web Terminal state
+  const [termConnected, setTermConnected] = React.useState(false)
+  const [termOutput, setTermOutput] = React.useState<string[]>([])
+  const [termInput, setTermInput] = React.useState("")
+  const termWsRef = React.useRef<WebSocket | null>(null)
+
   const loadAppData = React.useCallback(async () => {
-    const [depRes, envRes, routeRes] = await Promise.all([
+    const [depRes, envRes, routeRes, diffRes, prevRes] = await Promise.all([
       fetch(`/api/upberth/applications/${app.id}/deployments`, {
         cache: "no-store",
       }),
@@ -106,6 +130,10 @@ export function AppDetailPanel({
         { cache: "no-store" }
       ),
       fetch(`/api/upberth/applications/${app.id}/routes`, {
+        cache: "no-store",
+      }),
+      fetch(`/api/upberth/applications/${app.id}/diff`, { cache: "no-store" }),
+      fetch(`/api/upberth/applications/${app.id}/previews`, {
         cache: "no-store",
       }),
     ])
@@ -123,6 +151,15 @@ export function AppDetailPanel({
       const r = (await routeRes.json()) as { routes: RouteRecord[] }
       setRoutes(r.routes)
     }
+    if (diffRes.ok) {
+      setDiff((await diffRes.json()) as PreDeployDiffResponse)
+    }
+    if (prevRes.ok) {
+      const p = (await prevRes.json()) as {
+        previews: PreviewDeploymentRecord[]
+      }
+      setPreviews(p.previews)
+    }
   }, [app.id, revealSecrets])
 
   React.useEffect(() => {
@@ -134,6 +171,12 @@ export function AppDetailPanel({
       active = false
     }
   }, [loadAppData])
+
+  React.useEffect(() => {
+    return () => {
+      termWsRef.current?.close()
+    }
+  }, [])
 
   // Subscribe to SSE live logs for the selected deployment
   React.useEffect(() => {
@@ -182,6 +225,85 @@ export function AppDetailPanel({
     } finally {
       setDeploying(false)
     }
+  }
+
+  async function triggerRollback(targetDepId: string) {
+    setError(null)
+    setActionNotice(null)
+    const res = await fetch(
+      `/api/upberth/applications/${app.id}/deployments/${targetDepId}/rollback`,
+      { method: "POST" }
+    )
+    const data = await res.json()
+    if (!res.ok) {
+      setError(data.error ?? "Rollback failed")
+      return
+    }
+    const created = data as DeploymentRecord
+    setDeployments((prev) => [created, ...prev])
+    setSelectedDepId(created.id)
+    setActionNotice(
+      `Rollback dispatched from release ${targetDepId.slice(0, 8)}`
+    )
+  }
+
+  async function runContainerAction(action: "restart" | "stop" | "start" | "inspect") {
+    setError(null)
+    setActionNotice(null)
+    const res = await fetch(
+      `/api/upberth/applications/${app.id}/container/${action}`,
+      { method: "POST" }
+    )
+    const data = await res.json()
+    if (!res.ok) {
+      setError(data.error ?? `Container ${action} failed`)
+      return
+    }
+    const result = data as ContainerActionResponse
+    if (result.success) {
+      setActionNotice(result.output)
+    } else {
+      setError(result.error ?? `Container ${action} returned an error`)
+    }
+  }
+
+  async function connectTerminal() {
+    setError(null)
+    const res = await fetch(
+      `/api/upberth/applications/${app.id}/terminal/ticket`,
+      { method: "POST" }
+    )
+    const data = await res.json()
+    if (!res.ok) {
+      setError(data.error ?? "Unable to mint terminal ticket")
+      return
+    }
+    const ticket = data as TerminalTicketResponse
+    termWsRef.current?.close()
+    const ws = new WebSocket(ticket.ws_url)
+    termWsRef.current = ws
+    setTermOutput([
+      `Connecting to container ${ticket.container_name} (/bin/sh)...`,
+    ])
+    ws.onopen = () => setTermConnected(true)
+    ws.onmessage = (ev) => {
+      setTermOutput((prev) => [...prev, String(ev.data)])
+    }
+    ws.onclose = () => {
+      setTermConnected(false)
+      setTermOutput((prev) => [...prev, "[disconnected]"])
+    }
+  }
+
+  function sendTerminalCommand(e: React.FormEvent) {
+    e.preventDefault()
+    if (!termWsRef.current || termWsRef.current.readyState !== WebSocket.OPEN) {
+      return
+    }
+    const line = `${termInput}\n`
+    setTermOutput((prev) => [...prev, `$ ${termInput}`])
+    termWsRef.current.send(line)
+    setTermInput("")
   }
 
   async function saveEnv(e: React.FormEvent) {
@@ -244,6 +366,26 @@ export function AppDetailPanel({
     await loadAppData()
   }
 
+  async function savePreviewSettings(e: React.FormEvent) {
+    e.preventDefault()
+    setError(null)
+    const res = await fetch(`/api/upberth/applications/${app.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pr_previews_enabled: prEnabled,
+        preview_base_domain: previewDomain.trim() || null,
+      }),
+    })
+    if (!res.ok) {
+      const data = await res.json()
+      setError(data.error ?? "Failed to update PR preview settings")
+      return
+    }
+    setActionNotice("PR preview settings saved.")
+    await loadAppData()
+  }
+
   async function rotateWebhook() {
     setError(null)
     const res = await fetch(
@@ -278,10 +420,26 @@ export function AppDetailPanel({
             ? `${app.git_repository} (${app.git_branch ?? "main"})`
             : (app.image ?? "No source configured")}
         </CardDescription>
-        <CardAction className="flex items-center gap-2">
+        <CardAction className="flex flex-wrap items-center gap-1.5">
           <Button size="sm" onClick={triggerDeploy} disabled={deploying}>
             <PlayIcon data-icon="inline-start" />
             {deploying ? "Deploying..." : "Deploy"}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => runContainerAction("restart")}
+          >
+            <RotateCcwIcon data-icon="inline-start" />
+            Restart
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => runContainerAction("stop")}
+          >
+            <SquareIcon data-icon="inline-start" />
+            Stop
           </Button>
           <Button
             size="sm"
@@ -302,19 +460,68 @@ export function AppDetailPanel({
           </Alert>
         )}
 
+        {actionNotice && (
+          <Alert>
+            <AlertTitle>Result</AlertTitle>
+            <AlertDescription className="font-mono text-xs break-all">
+              {actionNotice}
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {diff && diff.has_changes && (
+          <div className="flex flex-col gap-2 border p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-heading text-xs font-medium">
+                Pre-Deploy Diff vs Active Release
+              </span>
+              <Badge variant="outline">
+                {diff.changed_fields.length} config ·{" "}
+                +{diff.added_env_keys.length} / -{diff.removed_env_keys.length}{" "}
+                env
+              </Badge>
+            </div>
+            <div className="flex flex-wrap gap-1.5 font-mono text-xs">
+              {diff.changed_fields.map((f) => (
+                <Badge key={f.field} variant="secondary">
+                  {f.field}: {f.previous ?? "∅"} → {f.current ?? "∅"}
+                </Badge>
+              ))}
+              {diff.added_env_keys.map((k) => (
+                <Badge key={`+${k}`} variant="outline">
+                  +{k}
+                </Badge>
+              ))}
+              {diff.removed_env_keys.map((k) => (
+                <Badge key={`-${k}`} variant="destructive">
+                  -{k}
+                </Badge>
+              ))}
+            </div>
+          </div>
+        )}
+
         <Tabs defaultValue="deployments">
-          <TabsList>
+          <TabsList className="flex-wrap">
             <TabsTrigger value="deployments">
               <TerminalIcon data-icon="inline-start" />
-              Deployments &amp; Logs
+              Deployments
             </TabsTrigger>
             <TabsTrigger value="env">
               <KeyRoundIcon data-icon="inline-start" />
-              Env &amp; Secrets ({envVars.length})
+              Env ({envVars.length})
             </TabsTrigger>
             <TabsTrigger value="domains">
               <GlobeIcon data-icon="inline-start" />
-              Domains &amp; Caddy ({routes.length})
+              Domains ({routes.length})
+            </TabsTrigger>
+            <TabsTrigger value="terminal">
+              <TerminalIcon data-icon="inline-start" />
+              Web Terminal
+            </TabsTrigger>
+            <TabsTrigger value="previews">
+              <GitPullRequestIcon data-icon="inline-start" />
+              PR Previews ({previews.length})
             </TabsTrigger>
           </TabsList>
 
@@ -322,12 +529,12 @@ export function AppDetailPanel({
             <div className="flex flex-wrap items-center justify-between gap-2 border p-3">
               <div className="flex flex-col gap-0.5">
                 <span className="text-xs font-medium">
-                  GitHub Push Webhook Auto-Deploy
+                  GitHub Webhook (Push &amp; PR Previews)
                 </span>
                 <span className="text-xs text-muted-foreground">
                   {app.has_webhook_secret || webhookInfo
-                    ? "Signed HMAC-SHA256 webhook is enabled for branch pushes."
-                    : "Generate a signing secret to connect GitHub push webhooks."}
+                    ? "Signed HMAC-SHA256 webhook enabled."
+                    : "Generate a signing secret to connect GitHub webhooks."}
                 </span>
               </div>
               <Button size="sm" variant="outline" onClick={rotateWebhook}>
@@ -381,8 +588,8 @@ export function AppDetailPanel({
                   </EmptyMedia>
                   <EmptyTitle>No deployments yet</EmptyTitle>
                   <EmptyDescription>
-                    Click Deploy to dispatch a build and stream live logs from
-                    the target agent.
+                    Click Deploy to dispatch a blue/green build and stream live
+                    logs.
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>
@@ -394,6 +601,7 @@ export function AppDetailPanel({
                       <TableRow>
                         <TableHead>Release</TableHead>
                         <TableHead>Status</TableHead>
+                        <TableHead className="w-16" />
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -409,9 +617,14 @@ export function AppDetailPanel({
                           <TableCell className="font-mono text-xs">
                             <div className="flex flex-col">
                               <span>{dep.id.slice(0, 8)}</span>
-                              {dep.commit_sha && (
+                              {dep.rollback_from_id && (
                                 <span className="text-muted-foreground">
-                                  {dep.commit_sha.slice(0, 7)}
+                                  rollback
+                                </span>
+                              )}
+                              {dep.preview_pr_number && (
+                                <span className="text-muted-foreground">
+                                  PR #{dep.preview_pr_number}
                                 </span>
                               )}
                             </div>
@@ -420,6 +633,22 @@ export function AppDetailPanel({
                             <Badge variant={deploymentBadgeVariant(dep.status)}>
                               {dep.status}
                             </Badge>
+                          </TableCell>
+                          <TableCell>
+                            {dep.image_tag &&
+                              !dep.image_tag.startsWith("compose:") && (
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={(ev) => {
+                                    ev.stopPropagation()
+                                    void triggerRollback(dep.id)
+                                  }}
+                                  title="Rollback to this image"
+                                >
+                                  <HistoryIcon />
+                                </Button>
+                              )}
                           </TableCell>
                         </TableRow>
                       ))}
@@ -465,10 +694,7 @@ export function AppDetailPanel({
           </TabsContent>
 
           <TabsContent value="env" className="flex flex-col gap-4 pt-3">
-            <form
-              onSubmit={saveEnv}
-              className="flex flex-col gap-3 border p-3"
-            >
+            <form onSubmit={saveEnv} className="flex flex-col gap-3 border p-3">
               <FieldGroup className="grid gap-3 sm:grid-cols-2">
                 <Field>
                   <FieldLabel htmlFor="env-key">Key</FieldLabel>
@@ -654,6 +880,138 @@ export function AppDetailPanel({
                         >
                           <Trash2Icon />
                         </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </TabsContent>
+
+          <TabsContent value="terminal" className="flex flex-col gap-3 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-muted-foreground">
+                Interactive shell (`docker exec -i /bin/sh`) multiplexed over
+                the agent WebSocket.
+              </span>
+              <div className="flex items-center gap-2">
+                <Badge variant={termConnected ? "default" : "secondary"}>
+                  {termConnected ? "Connected" : "Disconnected"}
+                </Badge>
+                {termConnected ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => termWsRef.current?.close()}
+                  >
+                    Disconnect
+                  </Button>
+                ) : (
+                  <Button size="sm" onClick={connectTerminal}>
+                    <TerminalIcon data-icon="inline-start" />
+                    Connect Shell
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <ScrollArea className="h-64 border bg-muted/40 p-3 font-mono text-xs">
+              {termOutput.length === 0 ? (
+                <span className="text-muted-foreground">
+                  Click Connect Shell to attach to the active running container.
+                </span>
+              ) : (
+                <pre className="break-all whitespace-pre-wrap">
+                  {termOutput.join("\n")}
+                </pre>
+              )}
+            </ScrollArea>
+
+            <form onSubmit={sendTerminalCommand} className="flex gap-2">
+              <Input
+                placeholder="Type a shell command (e.g. ls -la, env, uname -a)..."
+                className="font-mono"
+                disabled={!termConnected}
+                value={termInput}
+                onChange={(e) => setTermInput(e.target.value)}
+              />
+              <Button type="submit" size="sm" disabled={!termConnected}>
+                Send
+              </Button>
+            </form>
+          </TabsContent>
+
+          <TabsContent value="previews" className="flex flex-col gap-4 pt-3">
+            <form
+              onSubmit={savePreviewSettings}
+              className="flex flex-col gap-3 border p-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="flex items-center gap-2 text-xs">
+                  <Switch checked={prEnabled} onCheckedChange={setPrEnabled} />
+                  Enable automatic PR Preview deployments via GitHub webhook
+                </label>
+                <Button type="submit" size="sm">
+                  Save Preview Config
+                </Button>
+              </div>
+              <Field>
+                <FieldLabel htmlFor="preview-base">
+                  Wildcard Base Domain
+                </FieldLabel>
+                <Input
+                  id="preview-base"
+                  placeholder="preview.example.com (generates pr-<num>.<slug>.preview.example.com)"
+                  className="font-mono"
+                  value={previewDomain}
+                  onChange={(e) => setPreviewDomain(e.target.value)}
+                />
+              </Field>
+            </form>
+
+            {previews.length === 0 ? (
+              <Empty className="border">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <GitPullRequestIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No PR previews yet</EmptyTitle>
+                  <EmptyDescription>
+                    Enable PR previews above and send GitHub pull_request
+                    events to the application webhook.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>PR</TableHead>
+                    <TableHead>Branch</TableHead>
+                    <TableHead>Preview Domain</TableHead>
+                    <TableHead>Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {previews.map((p) => (
+                    <TableRow key={p.id}>
+                      <TableCell className="font-mono text-xs">
+                        #{p.pr_number}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs">
+                        {p.branch}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs">
+                        {p.domain}
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            p.status === "active" ? "default" : "secondary"
+                          }
+                        >
+                          {p.status}
+                        </Badge>
                       </TableCell>
                     </TableRow>
                   ))}
