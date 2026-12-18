@@ -9,7 +9,13 @@ use upberth_protocol::{
 };
 use uuid::Uuid;
 
-use crate::{config::ServerConfig, crypto::SecretBox, ops_store::OpsStore, repo::Repository};
+use crate::{
+    config::ServerConfig,
+    crypto::SecretBox,
+    ops_store::OpsStore,
+    repo::Repository,
+    team_store::{AuditLogRecord, TeamStore},
+};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -56,6 +62,7 @@ pub struct AppState {
     pub config: Arc<ServerConfig>,
     pub repo: Repository,
     pub ops: OpsStore,
+    pub team: TeamStore,
     pub secrets: SecretBox,
     pub nodes: Arc<RwLock<HashMap<Uuid, NodeSnapshot>>>,
     pub agent_channels: Arc<RwLock<HashMap<Uuid, mpsc::UnboundedSender<ServerMessage>>>>,
@@ -70,10 +77,12 @@ impl AppState {
     pub fn new(config: ServerConfig, repo: Repository) -> Self {
         let secrets = SecretBox::from_master_key(&config.master_key);
         let ops = OpsStore::from_pool(repo.pg_pool());
+        let team = TeamStore::from_pool(repo.pg_pool());
         Self {
             config: Arc::new(config),
             repo,
             ops,
+            team,
             secrets,
             nodes: Arc::new(RwLock::new(HashMap::new())),
             agent_channels: Arc::new(RwLock::new(HashMap::new())),
@@ -300,5 +309,29 @@ impl AppState {
             .values()
             .filter(|n| n.status == NodeStatus::Online)
             .count()
+    }
+
+    pub async fn record_audit(
+        &self,
+        workspace_id: Uuid,
+        actor_user_id: Option<Uuid>,
+        action: &str,
+        target_type: &str,
+        target_id: String,
+        metadata: serde_json::Value,
+    ) {
+        let _ = self
+            .team
+            .write_audit_log(AuditLogRecord {
+                id: Uuid::new_v4(),
+                workspace_id,
+                actor_user_id,
+                action: action.into(),
+                target_type: target_type.into(),
+                target_id,
+                metadata,
+                created_at: Utc::now(),
+            })
+            .await;
     }
 }

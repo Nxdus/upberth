@@ -4,6 +4,7 @@ members = [
   "crates/upberth-protocol",
   "crates/upberth-server",
   "crates/upberth-agent",
+  "crates/upberth-cli",
 ]
 
 [workspace.package]

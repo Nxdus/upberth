@@ -15,6 +15,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   ServerIcon,
+  SettingsIcon,
   TerminalIcon,
   Trash2Icon,
 } from "lucide-react"
@@ -26,6 +27,7 @@ import {
   ObservabilityPanel,
   ServicesPanel,
 } from "@/components/ops-panels"
+import { SettingsPanel } from "@/components/settings-panel"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -80,6 +82,7 @@ import type {
   BuildStrategy,
   EnrollTokenResponse,
   ProjectRecord,
+  WorkspaceSummary,
 } from "@/lib/api-types"
 import type { ControlPlaneOverview, NodeSnapshot } from "@/lib/control-plane"
 import { cn } from "@/lib/utils"
@@ -112,6 +115,9 @@ export function DashboardShell({
   )
   const [projects, setProjects] = React.useState<ProjectRecord[]>([])
   const [apps, setApps] = React.useState<ApplicationRecord[]>([])
+  const [workspaces, setWorkspaces] = React.useState<WorkspaceSummary[]>([])
+  const [newWsOpen, setNewWsOpen] = React.useState(false)
+  const [newWsName, setNewWsName] = React.useState("")
   const [selectedAppId, setSelectedAppId] = React.useState<string | null>(null)
   const [refreshing, setRefreshing] = React.useState(false)
 
@@ -137,11 +143,12 @@ export function DashboardShell({
   const [appPort, setAppPort] = React.useState("3000")
 
   const fetchWorkspaceData = React.useCallback(async () => {
-    const [ovRes, nodesRes, projRes, appsRes] = await Promise.all([
+    const [ovRes, nodesRes, projRes, appsRes, wsRes] = await Promise.all([
       fetch("/api/overview", { cache: "no-store" }),
       fetch("/api/upberth/workspace/nodes", { cache: "no-store" }),
       fetch("/api/upberth/projects", { cache: "no-store" }),
       fetch("/api/upberth/applications", { cache: "no-store" }),
+      fetch("/api/upberth/workspaces", { cache: "no-store" }),
     ])
 
     if (ovRes.ok) {
@@ -163,6 +170,10 @@ export function DashboardShell({
       }
       setApps(a.applications)
       setSelectedAppId((prev) => prev ?? a.applications[0]?.id ?? null)
+    }
+    if (wsRes.ok) {
+      const w = (await wsRes.json()) as { workspaces: WorkspaceSummary[] }
+      setWorkspaces(w.workspaces)
     }
   }, [])
 
@@ -218,6 +229,33 @@ export function DashboardShell({
   async function handleLogout() {
     await fetch("/api/upberth/auth/logout", { method: "POST" })
     setAuth({ initialized: true, user: null, workspace: null })
+  }
+
+  async function handleSwitchWorkspace(workspaceId: string) {
+    const res = await fetch(`/api/upberth/workspaces/${workspaceId}/switch`, {
+      method: "POST",
+    })
+    if (res.ok) {
+      const nextAuth = (await res.json()) as AuthState
+      setAuth(nextAuth)
+      setSelectedAppId(null)
+      await fetchWorkspaceData()
+    }
+  }
+
+  async function handleCreateWorkspace(e: React.FormEvent) {
+    e.preventDefault()
+    const res = await fetch("/api/upberth/workspaces", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: newWsName.trim() }),
+    })
+    if (res.ok) {
+      const created = (await res.json()) as WorkspaceSummary
+      setNewWsName("")
+      setNewWsOpen(false)
+      await handleSwitchWorkspace(created.id)
+    }
   }
 
   async function handleCreateEnrollToken(e: React.FormEvent) {
@@ -304,7 +342,71 @@ export function DashboardShell({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {workspaces.length > 0 && (
+            <Select
+              value={auth.workspace?.id ?? ""}
+              onValueChange={(v) => {
+                if (v && v !== auth.workspace?.id) {
+                  void handleSwitchWorkspace(v)
+                }
+              }}
+            >
+              <SelectTrigger size="sm" className="w-44">
+                <SelectValue placeholder="Workspace" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {workspaces.map((w) => (
+                    <SelectItem key={w.id} value={w.id}>
+                      {w.name} ({w.role})
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          )}
+          <Dialog open={newWsOpen} onOpenChange={setNewWsOpen}>
+            <DialogTrigger
+              render={
+                <Button variant="outline" size="sm">
+                  <PlusIcon data-icon="inline-start" />
+                  Workspace
+                </Button>
+              }
+            />
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Create Team Workspace</DialogTitle>
+                <DialogDescription>
+                  Isolate nodes, projects, secrets, and RBAC members per
+                  workspace.
+                </DialogDescription>
+              </DialogHeader>
+              <form
+                onSubmit={handleCreateWorkspace}
+                className="flex flex-col gap-4"
+              >
+                <FieldGroup>
+                  <Field>
+                    <FieldLabel htmlFor="ws-name">Workspace Name</FieldLabel>
+                    <Input
+                      id="ws-name"
+                      required
+                      placeholder="Production Team"
+                      value={newWsName}
+                      onChange={(e) => setNewWsName(e.target.value)}
+                    />
+                  </Field>
+                </FieldGroup>
+                <DialogFooter>
+                  <Button type="submit" size="sm">
+                    Create Workspace
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
           <Button
             variant="outline"
             size="sm"
@@ -395,6 +497,10 @@ export function DashboardShell({
           <TabsTrigger value="observability">
             <BellIcon data-icon="inline-start" />
             Observability &amp; Alerts
+          </TabsTrigger>
+          <TabsTrigger value="settings">
+            <SettingsIcon data-icon="inline-start" />
+            Settings
           </TabsTrigger>
         </TabsList>
 
@@ -893,6 +999,10 @@ export function DashboardShell({
 
         <TabsContent value="observability" className="pt-3">
           <ObservabilityPanel nodes={nodes} />
+        </TabsContent>
+
+        <TabsContent value="settings" className="pt-3">
+          <SettingsPanel key={auth.workspace?.id ?? "default"} />
         </TabsContent>
       </Tabs>
     </div>

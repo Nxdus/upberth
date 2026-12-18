@@ -17,13 +17,16 @@ upberth/
 ├── Cargo.toml                  # Rust workspace
 ├── crates/
 │   ├── upberth-protocol/       # Shared versioned WS protocol (Control Plane <-> Agent)
-│   ├── upberth-server/         # Rust Control Plane (Axum, Tokio, SQLx/Postgres, WS)
-│   └── upberth-agent/          # Rust Node Agent (Docker, Caddy Admin API, telemetry, WS)
+│   ├── upberth-server/         # Rust Control Plane (Axum, Tokio, SQLx/Postgres, WS, SSE)
+│   ├── upberth-agent/          # Rust Node Agent (Docker, Caddy Admin API, Terminal, Backups, WS)
+│   └── upberth-cli/            # Rust CLI (`upberth`) for CI/CD deploys, rollbacks, and logs
 ├── apps/
-│   └── web/                    # Next.js + React + Tailwind + shadcn/ui dashboard
+│   └── web/                    # Next.js + React + Tailwind + shadcn/ui (`base-lyra`) dashboard
+├── deploy/                     # Production Dockerfiles & Linux systemd agent installer
 ├── docs/
 │   ├── ARCHITECTURE.md         # System design, security, protocol, and data model
 │   └── ROADMAP.md              # Phased delivery plan (Phase 0 -> Phase 4)
+├── docker-compose.yml          # Production self-host stack (Postgres + Server + Web)
 └── docker-compose.dev.yml      # Local PostgreSQL for development
 ```
 
@@ -70,6 +73,22 @@ bun run dev
 ```
 
 Open `http://localhost:3000`.
+
+### 5. Production Self-Host (Docker Compose + Linux Agent)
+
+```bash
+cp .env.production.example .env
+# Edit .env with strong POSTGRES_PASSWORD, UPBERTH_MASTER_KEY, and UPBERTH_AGENT_TOKEN
+docker compose up -d --build
+```
+
+Install the agent on remote Linux nodes with `deploy/install-agent.sh` after minting an enrollment token in **Nodes → Enroll Node**.
+
+### 6. CLI (`upberth`)
+
+```bash
+UPBERTH_URL=http://127.0.0.1:8080 UPBERTH_API_KEY=ub_pat_... cargo run -p upberth-cli -- apps
+```
 
 ## Documentation
 

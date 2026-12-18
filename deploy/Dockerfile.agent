@@ -1,0 +1,12 @@
+FROM rust:1.95-bookworm AS builder
+WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN cargo build --release -p upberth-agent
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git docker.io && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /app/target/release/upberth-agent /usr/local/bin/upberth-agent
+ENV UPBERTH_DATA_DIR=/var/lib/upberth-agent
+VOLUME ["/var/lib/upberth-agent"]
+ENTRYPOINT ["/usr/local/bin/upberth-agent"]
