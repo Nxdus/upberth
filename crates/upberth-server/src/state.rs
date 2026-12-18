@@ -4,12 +4,12 @@ use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use upberth_protocol::{
-    AgentHello, ContainerActionResponse, DeployLogChunk, HostMetrics, NodeCapabilities,
-    ServerMessage,
+    AgentHello, ContainerActionResponse, DeployLogChunk, DockerPruneResponse, HostMetrics,
+    NodeCapabilities, ServerMessage,
 };
 use uuid::Uuid;
 
-use crate::{config::ServerConfig, crypto::SecretBox, repo::Repository};
+use crate::{config::ServerConfig, crypto::SecretBox, ops_store::OpsStore, repo::Repository};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -55,11 +55,13 @@ pub struct TerminalTicket {
 pub struct AppState {
     pub config: Arc<ServerConfig>,
     pub repo: Repository,
+    pub ops: OpsStore,
     pub secrets: SecretBox,
     pub nodes: Arc<RwLock<HashMap<Uuid, NodeSnapshot>>>,
     pub agent_channels: Arc<RwLock<HashMap<Uuid, mpsc::UnboundedSender<ServerMessage>>>>,
     pub log_streams: Arc<RwLock<HashMap<Uuid, broadcast::Sender<DeployLogChunk>>>>,
     pub pending_actions: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ContainerActionResponse>>>>,
+    pub pending_prunes: Arc<RwLock<HashMap<Uuid, oneshot::Sender<DockerPruneResponse>>>>,
     pub terminal_sessions: Arc<RwLock<HashMap<Uuid, mpsc::UnboundedSender<TerminalRelayMessage>>>>,
     pub terminal_tickets: Arc<RwLock<HashMap<String, TerminalTicket>>>,
 }
@@ -67,14 +69,17 @@ pub struct AppState {
 impl AppState {
     pub fn new(config: ServerConfig, repo: Repository) -> Self {
         let secrets = SecretBox::from_master_key(&config.master_key);
+        let ops = OpsStore::from_pool(repo.pg_pool());
         Self {
             config: Arc::new(config),
             repo,
+            ops,
             secrets,
             nodes: Arc::new(RwLock::new(HashMap::new())),
             agent_channels: Arc::new(RwLock::new(HashMap::new())),
             log_streams: Arc::new(RwLock::new(HashMap::new())),
             pending_actions: Arc::new(RwLock::new(HashMap::new())),
+            pending_prunes: Arc::new(RwLock::new(HashMap::new())),
             terminal_sessions: Arc::new(RwLock::new(HashMap::new())),
             terminal_tickets: Arc::new(RwLock::new(HashMap::new())),
         }
@@ -122,13 +127,21 @@ impl AppState {
             .repo
             .update_node_runtime_status(node_id, "online", None, None, None, None)
             .await;
+        let _ = self.ops.record_metric_sample(node_id, &metrics).await;
 
-        let mut nodes = self.nodes.write().await;
-        if let Some(node) = nodes.get_mut(&node_id) {
-            node.status = NodeStatus::Online;
-            node.metrics = Some(metrics);
-            node.last_heartbeat_at = Some(Utc::now());
-        }
+        let node_name = {
+            let mut nodes = self.nodes.write().await;
+            if let Some(node) = nodes.get_mut(&node_id) {
+                node.status = NodeStatus::Online;
+                node.metrics = Some(metrics.clone());
+                node.last_heartbeat_at = Some(Utc::now());
+                node.node_name.clone()
+            } else {
+                node_id.to_string()
+            }
+        };
+
+        crate::phase3::evaluate_metrics_alerts(self, node_id, &node_name, &metrics).await;
     }
 
     pub async fn mark_node_offline(&self, node_id: Uuid) {
@@ -163,6 +176,21 @@ impl AppState {
 
     pub async fn resolve_pending_action(&self, resp: ContainerActionResponse) {
         if let Some(tx) = self.pending_actions.write().await.remove(&resp.request_id) {
+            let _ = tx.send(resp);
+        }
+    }
+
+    pub async fn register_pending_prune(
+        &self,
+        request_id: Uuid,
+    ) -> oneshot::Receiver<DockerPruneResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_prunes.write().await.insert(request_id, tx);
+        rx
+    }
+
+    pub async fn resolve_pending_prune(&self, resp: DockerPruneResponse) {
+        if let Some(tx) = self.pending_prunes.write().await.remove(&resp.request_id) {
             let _ = tx.send(resp);
         }
     }

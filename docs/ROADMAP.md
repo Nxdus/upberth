@@ -29,11 +29,11 @@ This roadmap tracks Upberth from initial monorepo foundation to a production-rea
 - [x] Container & Resource quick controls (restart, stop, start, inspect)
 
 ## Phase 3 — Operations, Backups & Observability
-- [ ] One-click Managed Services / Databases (PostgreSQL, Redis, S3/SeaweedFS, ClickHouse)
-- [ ] Scheduled Database & Volume Backups to S3-compatible storage + retention policy + one-click restore
-- [ ] Host & Container Metrics history (CPU, RAM, Disk, Network) + threshold alerts
-- [ ] Outbound Notifications & Webhooks (Discord, Slack, Email/SMTP, signed generic HTTP webhooks)
-- [ ] Disk cleanup / Docker image & build cache pruning schedules
+- [x] One-click Managed Services / Databases (PostgreSQL 17, Redis 7, SeaweedFS S3 with encrypted connection URIs & persistent volumes)
+- [x] Scheduled Database & Volume Backups to S3-compatible storage + retention policy + one-click restore
+- [x] Host & Container Metrics history (CPU, RAM time-series samples) + threshold alert rules & event log
+- [x] Outbound Notifications & Webhooks (Discord, Slack, signed generic HTTP webhooks with `X-Upberth-Signature-256`)
+- [x] Disk cleanup / Docker image & build cache pruning (`POST /api/v1/nodes/{id}/prune`)
 
 ## Phase 4 — Teams, RBAC & Hosted-Ready OSS
 - [ ] Multi-workspace switcher, team invitations, and granular RBAC (`owner`, `admin`, `developer`, `viewer`)

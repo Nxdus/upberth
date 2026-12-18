@@ -19,6 +19,10 @@ pub enum AgentMessage {
     ContainerActionResult(ContainerActionResponse),
     TerminalOutput(TerminalOutputEvent),
     TerminalClosed(TerminalClosedEvent),
+    ProvisionServiceResult(ProvisionServiceResponse),
+    BackupResult(BackupRunResponse),
+    BackupRestoreResult(BackupRestoreResponse),
+    DockerPruneResult(DockerPruneResponse),
 }
 
 /// Messages sent from `upberth-server` to a connected `upberth-agent`.
@@ -33,6 +37,10 @@ pub enum ServerMessage {
     TerminalOpen(TerminalOpenCommand),
     TerminalInput(TerminalInputCommand),
     TerminalClose(TerminalCloseCommand),
+    ProvisionService(Box<ProvisionServiceCommand>),
+    RunBackup(Box<BackupRunCommand>),
+    RestoreBackup(Box<BackupRestoreCommand>),
+    DockerPrune(DockerPruneCommand),
     Error { code: String, message: String },
 }
 
@@ -313,6 +321,126 @@ pub struct TerminalClosedEvent {
     pub reason: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagedServiceKind {
+    Postgres,
+    Redis,
+    Seaweedfs,
+}
+
+impl ManagedServiceKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+            Self::Redis => "redis",
+            Self::Seaweedfs => "seaweedfs",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "postgres" => Some(Self::Postgres),
+            "redis" => Some(Self::Redis),
+            "seaweedfs" => Some(Self::Seaweedfs),
+            _ => None,
+        }
+    }
+
+    pub fn default_port(&self) -> u16 {
+        match self {
+            Self::Postgres => 5432,
+            Self::Redis => 6379,
+            Self::Seaweedfs => 8333,
+        }
+    }
+
+    pub fn default_image(&self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres:17-alpine",
+            Self::Redis => "redis:7-alpine",
+            Self::Seaweedfs => "chrislusf/seaweedfs:latest",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProvisionServiceCommand {
+    pub request_id: Uuid,
+    pub service_id: Uuid,
+    pub kind: ManagedServiceKind,
+    pub slug: String,
+    pub image: String,
+    pub host_port: u16,
+    pub username: String,
+    pub password: String,
+    pub database_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProvisionServiceResponse {
+    pub request_id: Uuid,
+    pub service_id: Uuid,
+    pub success: bool,
+    pub container_name: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BackupRunCommand {
+    pub run_id: Uuid,
+    pub service_kind: ManagedServiceKind,
+    pub container_name: String,
+    pub username: String,
+    pub database_name: String,
+    pub object_key: String,
+    pub upload_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BackupRunResponse {
+    pub run_id: Uuid,
+    pub success: bool,
+    pub size_bytes: u64,
+    pub sha256: Option<String>,
+    pub local_path: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BackupRestoreCommand {
+    pub request_id: Uuid,
+    pub run_id: Uuid,
+    pub service_kind: ManagedServiceKind,
+    pub container_name: String,
+    pub username: String,
+    pub database_name: String,
+    pub local_path: Option<String>,
+    pub download_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BackupRestoreResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    pub output: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DockerPruneCommand {
+    pub request_id: Uuid,
+    pub include_build_cache: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DockerPruneResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    pub output: String,
+    pub error: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,5 +558,31 @@ mod tests {
         let out_parsed: AgentMessage =
             serde_json::from_str(&serde_json::to_string(&term_out).unwrap()).unwrap();
         assert_eq!(term_out, out_parsed);
+    }
+
+    #[test]
+    fn roundtrip_phase3_ops_messages() {
+        let prov = ServerMessage::ProvisionService(Box::new(ProvisionServiceCommand {
+            request_id: Uuid::new_v4(),
+            service_id: Uuid::new_v4(),
+            kind: ManagedServiceKind::Postgres,
+            slug: "main-db".into(),
+            image: "postgres:17-alpine".into(),
+            host_port: 15432,
+            username: "upberth".into(),
+            password: "secret".into(),
+            database_name: "appdb".into(),
+        }));
+        let parsed: ServerMessage =
+            serde_json::from_str(&serde_json::to_string(&prov).unwrap()).unwrap();
+        assert_eq!(prov, parsed);
+
+        let prune = ServerMessage::DockerPrune(DockerPruneCommand {
+            request_id: Uuid::new_v4(),
+            include_build_cache: true,
+        });
+        let prune_parsed: ServerMessage =
+            serde_json::from_str(&serde_json::to_string(&prune).unwrap()).unwrap();
+        assert_eq!(prune, prune_parsed);
     }
 }

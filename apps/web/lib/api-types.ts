@@ -161,3 +161,94 @@ export interface RotateWebhookResponse {
   webhook_url: string
   secret: string
 }
+
+export type ManagedServiceKind = "postgres" | "redis" | "seaweedfs"
+
+export interface ManagedServiceRecord {
+  id: string
+  workspace_id: string
+  project_id: string | null
+  node_id: string | null
+  kind: ManagedServiceKind
+  slug: string
+  name: string
+  image: string
+  container_name: string
+  host_port: number
+  status: string
+  username: string
+  database_name: string
+  created_at: string
+}
+
+export interface BackupPolicyRecord {
+  id: string
+  workspace_id: string
+  service_id: string
+  name: string
+  schedule_cron: string
+  retention_count: number
+  s3_endpoint: string | null
+  s3_bucket: string
+  s3_prefix: string
+  enabled: boolean
+  created_at: string
+}
+
+export interface BackupRunRecord {
+  id: string
+  workspace_id: string
+  policy_id: string
+  service_id: string
+  status: string
+  object_key: string
+  local_path: string | null
+  size_bytes: number
+  sha256: string | null
+  error_message: string | null
+  started_at: string
+  finished_at: string | null
+}
+
+export interface MetricSampleRecord {
+  node_id: string
+  cpu_usage_percent: number
+  memory_used_bytes: number
+  memory_total_bytes: number
+  uptime_secs: number
+  running_containers: number
+  recorded_at: string
+}
+
+export interface AlertRuleRecord {
+  id: string
+  workspace_id: string
+  name: string
+  metric: string
+  threshold: number
+  enabled: boolean
+  created_at: string
+}
+
+export interface AlertEventRecord {
+  id: string
+  workspace_id: string
+  rule_id: string | null
+  node_id: string
+  node_name: string
+  metric: string
+  value: number
+  threshold: number
+  message: string
+  created_at: string
+}
+
+export interface NotificationChannelPublic {
+  id: string
+  workspace_id: string
+  name: string
+  kind: string
+  enabled: boolean
+  has_signing_secret: boolean
+  created_at: string
+}

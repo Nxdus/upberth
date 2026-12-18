@@ -187,6 +187,29 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                             )
                             .await;
                     }
+                    Ok(AgentMessage::ProvisionServiceResult(res)) => {
+                        let status = if res.success { "running" } else { "failed" };
+                        let _ = state.ops.update_service_status(res.service_id, status).await;
+                    }
+                    Ok(AgentMessage::BackupResult(res)) => {
+                        let _ = state
+                            .ops
+                            .finish_backup_run(
+                                res.run_id,
+                                res.success,
+                                res.size_bytes,
+                                res.sha256.as_deref(),
+                                res.local_path.as_deref(),
+                                res.error.as_deref(),
+                            )
+                            .await;
+                    }
+                    Ok(AgentMessage::BackupRestoreResult(res)) => {
+                        info!(request_id = %res.request_id, success = res.success, "Backup restore finished");
+                    }
+                    Ok(AgentMessage::DockerPruneResult(res)) => {
+                        state.resolve_pending_prune(res).await;
+                    }
                     Err(err) => {
                         warn!(error = %err, "Failed to decode AgentMessage");
                         let _ = out_tx.send(ServerMessage::Error {
