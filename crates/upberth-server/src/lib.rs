@@ -6,13 +6,15 @@ pub mod notifier;
 pub mod ops_store;
 pub mod phase2;
 pub mod phase3;
+pub mod phase4;
 pub mod repo;
 pub mod routes;
 pub mod state;
+pub mod team_store;
 pub mod ws;
 
 use axum::{
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Router,
 };
 use state::AppState;
@@ -171,6 +173,36 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/notifications/channels/{id}/test",
             post(phase3::test_notification_channel),
         )
+        // Phase 4: Multi-workspace, team invitations, RBAC, API keys, audit logs, version
+        .route(
+            "/api/v1/workspaces",
+            get(phase4::list_workspaces).post(phase4::create_workspace),
+        )
+        .route(
+            "/api/v1/workspaces/{id}/switch",
+            post(phase4::switch_workspace),
+        )
+        .route("/api/v1/workspace/members", get(phase4::list_members))
+        .route(
+            "/api/v1/workspace/members/{user_id}",
+            patch(phase4::update_member_role).delete(phase4::remove_member),
+        )
+        .route(
+            "/api/v1/workspace/invitations",
+            get(phase4::list_invitations).post(phase4::create_invitation),
+        )
+        .route(
+            "/api/v1/invitations/accept",
+            post(phase4::accept_invitation),
+        )
+        .route(
+            "/api/v1/api-keys",
+            get(phase4::list_api_keys).post(phase4::create_api_key),
+        )
+        .route("/api/v1/api-keys/{id}", delete(phase4::revoke_api_key))
+        .route("/api/v1/audit-logs", get(phase4::list_audit_logs))
+        .route("/api/v1/audit-logs/export", get(phase4::export_audit_logs))
+        .route("/api/v1/system/version", get(phase4::system_version))
         // Agent WebSocket
         .route("/agent/ws", get(ws::agent_ws_handler))
         .layer(CorsLayer::permissive())

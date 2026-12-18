@@ -252,3 +252,57 @@ export interface NotificationChannelPublic {
   has_signing_secret: boolean
   created_at: string
 }
+
+export interface WorkspaceMemberRecord {
+  workspace_id: string
+  user_id: string
+  email: string
+  display_name: string
+  role: string
+  joined_at: string
+}
+
+export interface InvitationRecord {
+  id: string
+  workspace_id: string
+  email: string
+  role: string
+  expires_at: string
+  accepted_at: string | null
+  created_at: string
+}
+
+export interface ApiKeyPublic {
+  id: string
+  workspace_id: string
+  user_id: string
+  name: string
+  key_prefix: string
+  role: string
+  last_used_at: string | null
+  revoked_at: string | null
+  created_at: string
+}
+
+export interface AuditLogRecord {
+  id: string
+  workspace_id: string
+  actor_user_id: string | null
+  action: string
+  target_type: string
+  target_id: string
+  metadata: Record<string, unknown>
+  created_at: string
+}
+
+export interface SystemVersionInfo {
+  server_version: string
+  protocol_version: number
+  license: string
+  agents: Array<{
+    node_id: string
+    node_name: string
+    agent_version: string
+    status: string
+  }>
+}

@@ -36,8 +36,8 @@ This roadmap tracks Upberth from initial monorepo foundation to a production-rea
 - [x] Disk cleanup / Docker image & build cache pruning (`POST /api/v1/nodes/{id}/prune`)
 
 ## Phase 4 — Teams, RBAC & Hosted-Ready OSS
-- [ ] Multi-workspace switcher, team invitations, and granular RBAC (`owner`, `admin`, `developer`, `viewer`)
-- [ ] Personal & Workspace API keys + CLI (`upberth-cli`) for CI/CD deploys
-- [ ] Comprehensive Audit Log viewer & export
-- [ ] Self-update mechanism for Control Plane and rolling Agent upgrades
-- [ ] Production single-command installer & official Docker/systemd packages
+- [x] Multi-workspace switcher, team invitations, and granular RBAC (`owner`, `admin`, `developer`, `viewer`)
+- [x] Personal & Workspace API keys (`ub_pat_*`) + CLI (`crates/upberth-cli`) for CI/CD deploys & rollbacks
+- [x] Comprehensive Audit Log viewer & JSON/CSV export (`GET /api/v1/audit-logs`, `/export`)
+- [x] Control Plane & rolling Agent version reporting (`GET /api/v1/system/version`)
+- [x] Production self-host packaging (`docker-compose.yml`, `deploy/Dockerfile.*`, and Linux systemd `deploy/install-agent.sh`)

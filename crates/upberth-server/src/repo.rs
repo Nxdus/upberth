@@ -403,9 +403,16 @@ impl Repository {
                 let Some(u) = guard.users.iter().find(|u| u.id == sess.user_id) else {
                     return Ok(None);
                 };
-                let Some(w) = guard.workspaces.iter().find(|w| w.id == sess.workspace_id) else {
-                    return Ok(None);
-                };
+                let w = guard
+                    .workspaces
+                    .iter()
+                    .find(|w| w.id == sess.workspace_id)
+                    .cloned()
+                    .unwrap_or(MemoryWorkspace {
+                        id: sess.workspace_id,
+                        slug: "workspace".into(),
+                        name: "Workspace".into(),
+                    });
                 Ok(Some(AuthenticatedSession {
                     user: UserSummary {
                         id: u.id,
@@ -415,8 +422,8 @@ impl Repository {
                     },
                     workspace: WorkspaceSummary {
                         id: w.id,
-                        slug: w.slug.clone(),
-                        name: w.name.clone(),
+                        slug: w.slug,
+                        name: w.name,
                         role: u.role.clone(),
                     },
                 }))
@@ -437,6 +444,71 @@ impl Repository {
             Backend::Memory(mem) => {
                 mem.write().await.sessions.remove(token_hash);
                 Ok(())
+            }
+        }
+    }
+
+    pub async fn update_session_workspace(
+        &self,
+        token_hash: &str,
+        workspace_id: Uuid,
+    ) -> Result<(), String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                sqlx::query("UPDATE sessions SET workspace_id = $2 WHERE token_hash = $1")
+                    .bind(token_hash)
+                    .bind(workspace_id)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            Backend::Memory(mem) => {
+                if let Some(sess) = mem.write().await.sessions.get_mut(token_hash) {
+                    sess.workspace_id = workspace_id;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn register_memory_workspace(&self, ws: &WorkspaceSummary) {
+        if let Backend::Memory(mem) = &self.backend {
+            let mut guard = mem.write().await;
+            if !guard.workspaces.iter().any(|w| w.id == ws.id) {
+                guard.workspaces.push(MemoryWorkspace {
+                    id: ws.id,
+                    slug: ws.slug.clone(),
+                    name: ws.name.clone(),
+                });
+            }
+        }
+    }
+
+    pub async fn register_memory_invited_user(
+        &self,
+        sess: &AuthenticatedSession,
+        password_hash: &str,
+    ) {
+        if let Backend::Memory(mem) = &self.backend {
+            let mut guard = mem.write().await;
+            if !guard.workspaces.iter().any(|w| w.id == sess.workspace.id) {
+                guard.workspaces.push(MemoryWorkspace {
+                    id: sess.workspace.id,
+                    slug: sess.workspace.slug.clone(),
+                    name: sess.workspace.name.clone(),
+                });
+            }
+            if !guard.users.iter().any(|u| u.id == sess.user.id) {
+                guard.users.push(MemoryUser {
+                    id: sess.user.id,
+                    email: sess.user.email.clone(),
+                    display_name: sess.user.display_name.clone(),
+                    password_hash: password_hash.into(),
+                    is_instance_admin: sess.user.is_instance_admin,
+                    workspace_id: sess.workspace.id,
+                    role: sess.workspace.role.clone(),
+                });
             }
         }
     }

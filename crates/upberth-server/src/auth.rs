@@ -44,8 +44,31 @@ impl FromRequestParts<AppState> for AuthUser {
         };
 
         let token_hash = sha256_hex(&token);
+        if token.starts_with("ub_pat_") {
+            return match state.team.authenticate_api_key(&token_hash).await {
+                Ok(Some(session)) => Ok(AuthUser(session)),
+                Ok(None) => Err((
+                    StatusCode::UNAUTHORIZED,
+                    Json(serde_json::json!({ "error": "invalid or revoked API key" })),
+                )),
+                Err(err) => Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": err })),
+                )),
+            };
+        }
+
         match state.repo.get_session(&token_hash).await {
-            Ok(Some(session)) => Ok(AuthUser(session)),
+            Ok(Some(mut session)) => {
+                if let Ok(Some(member_ws)) = state
+                    .team
+                    .get_membership(session.workspace.id, session.user.id)
+                    .await
+                {
+                    session.workspace = member_ws;
+                }
+                Ok(AuthUser(session))
+            }
             Ok(None) => Err((
                 StatusCode::UNAUTHORIZED,
                 Json(serde_json::json!({ "error": "invalid or expired session" })),
