@@ -1,0 +1,79 @@
+import { NextRequest, NextResponse } from "next/server"
+
+export const dynamic = "force-dynamic"
+
+const DEFAULT_API_URL = "http://127.0.0.1:8080"
+
+async function proxy(
+  req: NextRequest,
+  context: { params: Promise<{ path: string[] }> }
+) {
+  const { path } = await context.params
+  const baseUrl = (process.env.UPBERTH_API_URL ?? DEFAULT_API_URL).replace(
+    /\/+$/,
+    ""
+  )
+  const targetUrl = new URL(`${baseUrl}/api/v1/${path.join("/")}`)
+  req.nextUrl.searchParams.forEach((value, key) => {
+    targetUrl.searchParams.append(key, value)
+  })
+
+  const headers = new Headers()
+  const cookie = req.headers.get("cookie")
+  if (cookie) headers.set("cookie", cookie)
+  const contentType = req.headers.get("content-type")
+  if (contentType) headers.set("content-type", contentType)
+  const accept = req.headers.get("accept")
+  if (accept) headers.set("accept", accept)
+
+  const method = req.method
+  const hasBody = method !== "GET" && method !== "HEAD"
+  const body = hasBody ? await req.arrayBuffer() : undefined
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      method,
+      headers,
+      body,
+      cache: "no-store",
+    })
+
+    const responseHeaders = new Headers()
+    const upstreamType = upstream.headers.get("content-type")
+    if (upstreamType) responseHeaders.set("content-type", upstreamType)
+
+    if (upstreamType?.includes("text/event-stream")) {
+      responseHeaders.set("cache-control", "no-cache, no-transform")
+      responseHeaders.set("connection", "keep-alive")
+    }
+
+    const setCookies =
+      typeof upstream.headers.getSetCookie === "function"
+        ? upstream.headers.getSetCookie()
+        : []
+    for (const sc of setCookies) {
+      responseHeaders.append("set-cookie", sc)
+    }
+
+    return new NextResponse(upstream.body, {
+      status: upstream.status,
+      headers: responseHeaders,
+    })
+  } catch (err) {
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Control plane unreachable",
+      },
+      { status: 502 }
+    )
+  }
+}
+
+export const GET = proxy
+export const POST = proxy
+export const PUT = proxy
+export const PATCH = proxy
+export const DELETE = proxy

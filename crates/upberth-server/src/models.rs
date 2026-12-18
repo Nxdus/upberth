@@ -1,0 +1,143 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use upberth_protocol::{BuildStrategy, DeploymentPhase, LogStream};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserSummary {
+    pub id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub is_instance_admin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceSummary {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub role: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthenticatedSession {
+    pub user: UserSummary,
+    pub workspace: WorkspaceSummary,
+}
+
+#[derive(Debug, Clone)]
+pub struct UserAuthRecord {
+    pub user: UserSummary,
+    pub password_hash: String,
+    pub workspace: WorkspaceSummary,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub default_environment_id: Uuid,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApplicationRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub project_id: Uuid,
+    pub environment_id: Uuid,
+    pub node_id: Option<Uuid>,
+    pub slug: String,
+    pub name: String,
+    pub build_strategy: BuildStrategy,
+    pub git_repository: Option<String>,
+    pub git_branch: Option<String>,
+    pub image: Option<String>,
+    pub dockerfile_path: Option<String>,
+    pub compose_path: Option<String>,
+    pub healthcheck_path: Option<String>,
+    pub container_port: u16,
+    pub has_webhook_secret: bool,
+    pub active_deployment_id: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EncryptedSecret {
+    pub ciphertext: Vec<u8>,
+    pub nonce: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnvVarRow {
+    pub id: Uuid,
+    pub application_id: Uuid,
+    pub key: String,
+    pub ciphertext: Vec<u8>,
+    pub nonce: Vec<u8>,
+    pub is_build_time: bool,
+    pub is_secret: bool,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvVarPublic {
+    pub id: Uuid,
+    pub key: String,
+    pub value: Option<String>,
+    pub is_build_time: bool,
+    pub is_secret: bool,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouteRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub application_id: Uuid,
+    pub host: String,
+    pub path_prefix: String,
+    pub target_port: u16,
+    pub auto_https: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeploymentRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub application_id: Uuid,
+    pub node_id: Option<Uuid>,
+    pub status: DeploymentPhase,
+    pub commit_sha: Option<String>,
+    pub commit_message: Option<String>,
+    pub image_tag: Option<String>,
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeploymentLogRecord {
+    pub deployment_id: Uuid,
+    pub sequence: u64,
+    pub stream: LogStream,
+    pub line: String,
+    pub timestamp: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnrolledNode {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub name: String,
+    pub hostname: String,
+    pub status: String,
+    pub agent_version: String,
+    pub os: String,
+    pub arch: String,
+    pub last_heartbeat_at: Option<DateTime<Utc>>,
+}

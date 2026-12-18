@@ -1,0 +1,43 @@
+# Upberth Product Roadmap
+
+This roadmap tracks Upberth from initial monorepo foundation to a production-ready open-source PaaS.
+
+## Phase 0 — Foundation & Monorepo Scaffold (Current)
+- [x] Architecture spec (`docs/ARCHITECTURE.md`) & Roadmap (`docs/ROADMAP.md`)
+- [x] AGPL-3.0 license and repository structure
+- [x] Rust Cargo workspace (`upberth-protocol`, `upberth-server`, `upberth-agent`)
+- [x] Initial PostgreSQL schema migration (`0001_init.sql`)
+- [x] Agent ↔ Control Plane WebSocket handshake, heartbeat, and host telemetry loop
+- [x] Next.js + Tailwind v4 + shadcn/ui dashboard shell displaying live connected nodes
+
+## Phase 1 — Core PaaS MVP (End-to-End Deploy Loop)
+- [x] PostgreSQL persistence wired into `upberth-server` (`sqlx`) + automatic migrations on startup (`0001_init.sql`, `0002_phase1_core.sql`, plus in-memory dev fallback)
+- [x] Authentication (Email/Password Argon2id + HttpOnly session cookies) & default Workspace bootstrap on first run
+- [x] Secure Node Enrollment flow (15-min one-time enrollment tokens, persistent per-node credentials & token auth)
+- [x] GitHub Push Webhook integration (branch tracking, constant-time HMAC-SHA256 `X-Hub-Signature-256` auto-deploy)
+- [x] Agent Docker & Compose deployer (`Dockerfile`, `docker compose`, and prebuilt image pipelines with HTTP healthcheck gate)
+- [x] Encrypted Environment Variables & Secrets (`AES-256-GCM` + HKDF + AAD) with build vs runtime separation
+- [x] Caddy Admin API driver on Agent (declarative routes + automatic Let's Encrypt HTTPS)
+- [x] Live Build & Runtime Log streaming (Agent → Control Plane → Web UI via SSE)
+
+## Phase 2 — Superior DX & Deployment Reliability
+- [ ] Healthcheck-gated zero-downtime cutover (candidate container → HTTP healthcheck → Caddy switch)
+- [ ] Pre-deploy Diff view (commit diff, Compose/Dockerfile changes, env key changes)
+- [ ] One-click Rollback to any previous retained release
+- [ ] Interactive Web Terminal (`docker exec` PTY multiplexed over Agent WebSocket)
+- [ ] PR Preview Deployments with automatic cleanup on PR close/merge
+- [ ] Container & Resource quick controls (restart, stop, inspect, env reload)
+
+## Phase 3 — Operations, Backups & Observability
+- [ ] One-click Managed Services / Databases (PostgreSQL, Redis, S3/SeaweedFS, ClickHouse)
+- [ ] Scheduled Database & Volume Backups to S3-compatible storage + retention policy + one-click restore
+- [ ] Host & Container Metrics history (CPU, RAM, Disk, Network) + threshold alerts
+- [ ] Outbound Notifications & Webhooks (Discord, Slack, Email/SMTP, signed generic HTTP webhooks)
+- [ ] Disk cleanup / Docker image & build cache pruning schedules
+
+## Phase 4 — Teams, RBAC & Hosted-Ready OSS
+- [ ] Multi-workspace switcher, team invitations, and granular RBAC (`owner`, `admin`, `developer`, `viewer`)
+- [ ] Personal & Workspace API keys + CLI (`upberth-cli`) for CI/CD deploys
+- [ ] Comprehensive Audit Log viewer & export
+- [ ] Self-update mechanism for Control Plane and rolling Agent upgrades
+- [ ] Production single-command installer & official Docker/systemd packages

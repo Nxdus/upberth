@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: upberth-dev-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: upberth
+      POSTGRES_PASSWORD: upberth_dev_password
+      POSTGRES_DB: upberth
+    ports:
+      - "5432:5432"
+    volumes:
+      - upberth_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U upberth -d upberth"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  upberth_pg_data:
