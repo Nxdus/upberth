@@ -3,21 +3,29 @@
 import * as React from "react"
 import {
   ActivityIcon,
+  BellIcon,
   BoxIcon,
   CopyIcon,
   CpuIcon,
   DatabaseIcon,
   FolderPlusIcon,
   GlobeIcon,
+  HardDriveIcon,
   LogOutIcon,
   PlusIcon,
   RefreshCwIcon,
   ServerIcon,
   TerminalIcon,
+  Trash2Icon,
 } from "lucide-react"
 
 import { AppDetailPanel } from "@/components/app-detail-panel"
 import { AuthScreen } from "@/components/auth-screen"
+import {
+  BackupsPanel,
+  ObservabilityPanel,
+  ServicesPanel,
+} from "@/components/ops-panels"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -367,7 +375,7 @@ export function DashboardShell({
       </section>
 
       <Tabs defaultValue="applications">
-        <TabsList>
+        <TabsList className="flex-wrap">
           <TabsTrigger value="applications">
             <BoxIcon data-icon="inline-start" />
             Applications ({apps.length})
@@ -375,6 +383,18 @@ export function DashboardShell({
           <TabsTrigger value="nodes">
             <ServerIcon data-icon="inline-start" />
             Nodes ({nodes.length})
+          </TabsTrigger>
+          <TabsTrigger value="services">
+            <DatabaseIcon data-icon="inline-start" />
+            Services
+          </TabsTrigger>
+          <TabsTrigger value="backups">
+            <HardDriveIcon data-icon="inline-start" />
+            Backups
+          </TabsTrigger>
+          <TabsTrigger value="observability">
+            <BellIcon data-icon="inline-start" />
+            Observability &amp; Alerts
           </TabsTrigger>
         </TabsList>
 
@@ -769,6 +789,7 @@ export function DashboardShell({
                       <TableHead>CPU</TableHead>
                       <TableHead>Memory</TableHead>
                       <TableHead>Uptime</TableHead>
+                      <TableHead className="w-24" />
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -829,6 +850,30 @@ export function DashboardShell({
                             ? formatUptime(node.metrics.uptime_secs)
                             : "—"}
                         </TableCell>
+                        <TableCell>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={node.status !== "online"}
+                            onClick={async () => {
+                              await fetch(
+                                `/api/upberth/nodes/${node.node_id}/prune`,
+                                {
+                                  method: "POST",
+                                  headers: {
+                                    "Content-Type": "application/json",
+                                  },
+                                  body: JSON.stringify({
+                                    include_build_cache: true,
+                                  }),
+                                }
+                              )
+                            }}
+                          >
+                            <Trash2Icon data-icon="inline-start" />
+                            Prune
+                          </Button>
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -836,6 +881,18 @@ export function DashboardShell({
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="services" className="pt-3">
+          <ServicesPanel nodes={nodes} />
+        </TabsContent>
+
+        <TabsContent value="backups" className="pt-3">
+          <BackupsPanel />
+        </TabsContent>
+
+        <TabsContent value="observability" className="pt-3">
+          <ObservabilityPanel nodes={nodes} />
         </TabsContent>
       </Tabs>
     </div>

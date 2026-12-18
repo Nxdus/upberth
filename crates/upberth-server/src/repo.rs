@@ -119,6 +119,13 @@ impl Repository {
         matches!(self.backend, Backend::Postgres(_))
     }
 
+    pub fn pg_pool(&self) -> Option<PgPool> {
+        match &self.backend {
+            Backend::Postgres(pool) => Some(pool.clone()),
+            Backend::Memory(_) => None,
+        }
+    }
+
     pub async fn count_users(&self) -> Result<i64, String> {
         match &self.backend {
             Backend::Postgres(pool) => {

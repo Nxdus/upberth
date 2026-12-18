@@ -2,7 +2,10 @@ pub mod auth;
 pub mod config;
 pub mod crypto;
 pub mod models;
+pub mod notifier;
+pub mod ops_store;
 pub mod phase2;
+pub mod phase3;
 pub mod repo;
 pub mod routes;
 pub mod state;
@@ -108,6 +111,65 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/webhooks/github/{app_id}",
             post(routes::github_webhook),
+        )
+        // Phase 3: Managed services, S3 backups, metrics, alerts, notifications, prune
+        .route(
+            "/api/v1/services",
+            get(phase3::list_services).post(phase3::create_service),
+        )
+        .route(
+            "/api/v1/services/{id}",
+            delete(phase3::delete_service),
+        )
+        .route(
+            "/api/v1/services/{id}/connection",
+            get(phase3::get_service_connection),
+        )
+        .route(
+            "/api/v1/backups/policies",
+            get(phase3::list_backup_policies).post(phase3::create_backup_policy),
+        )
+        .route(
+            "/api/v1/backups/policies/{id}",
+            delete(phase3::delete_backup_policy),
+        )
+        .route(
+            "/api/v1/backups/policies/{id}/run",
+            post(phase3::trigger_backup_policy),
+        )
+        .route("/api/v1/backups/runs", get(phase3::list_backup_runs))
+        .route(
+            "/api/v1/backups/runs/{id}/restore",
+            post(phase3::restore_backup_run),
+        )
+        .route(
+            "/api/v1/nodes/{id}/metrics",
+            get(phase3::get_node_metrics),
+        )
+        .route(
+            "/api/v1/nodes/{id}/prune",
+            post(phase3::prune_node_docker),
+        )
+        .route(
+            "/api/v1/alerts/rules",
+            get(phase3::list_alert_rules).post(phase3::create_alert_rule),
+        )
+        .route(
+            "/api/v1/alerts/rules/{id}",
+            delete(phase3::delete_alert_rule),
+        )
+        .route("/api/v1/alerts/events", get(phase3::list_alert_events))
+        .route(
+            "/api/v1/notifications/channels",
+            get(phase3::list_notification_channels).post(phase3::create_notification_channel),
+        )
+        .route(
+            "/api/v1/notifications/channels/{id}",
+            delete(phase3::delete_notification_channel),
+        )
+        .route(
+            "/api/v1/notifications/channels/{id}/test",
+            post(phase3::test_notification_channel),
         )
         // Agent WebSocket
         .route("/agent/ws", get(ws::agent_ws_handler))

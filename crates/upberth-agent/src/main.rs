@@ -3,6 +3,7 @@ mod config;
 mod container;
 mod deployer;
 mod enroll;
+mod ops;
 mod telemetry;
 mod terminal;
 
@@ -195,6 +196,35 @@ async fn run_session(
                             }
                             Ok(ServerMessage::TerminalClose(cmd)) => {
                                 terminal_mgr.close(cmd.session_id).await;
+                            }
+                            Ok(ServerMessage::ProvisionService(cmd)) => {
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = ops::provision_service(*cmd).await;
+                                    let _ = tx.send(AgentMessage::ProvisionServiceResult(res));
+                                });
+                            }
+                            Ok(ServerMessage::RunBackup(cmd)) => {
+                                let tx = out_tx.clone();
+                                let dir = cfg.data_dir.clone();
+                                tokio::spawn(async move {
+                                    let res = ops::run_backup(*cmd, &dir).await;
+                                    let _ = tx.send(AgentMessage::BackupResult(res));
+                                });
+                            }
+                            Ok(ServerMessage::RestoreBackup(cmd)) => {
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = ops::restore_backup(*cmd).await;
+                                    let _ = tx.send(AgentMessage::BackupRestoreResult(res));
+                                });
+                            }
+                            Ok(ServerMessage::DockerPrune(cmd)) => {
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = ops::run_docker_prune(cmd).await;
+                                    let _ = tx.send(AgentMessage::DockerPruneResult(res));
+                                });
                             }
                             Ok(ServerMessage::Error { code, message }) => {
                                 warn!(%code, %message, "Server reported error");

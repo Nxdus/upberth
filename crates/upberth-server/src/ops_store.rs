@@ -1,0 +1,1083 @@
+use std::{collections::HashMap, sync::Arc};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, Row};
+use tokio::sync::RwLock;
+use upberth_protocol::{HostMetrics, ManagedServiceKind};
+use uuid::Uuid;
+
+use crate::models::EncryptedSecret;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManagedServiceRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub project_id: Option<Uuid>,
+    pub node_id: Option<Uuid>,
+    pub kind: ManagedServiceKind,
+    pub slug: String,
+    pub name: String,
+    pub image: String,
+    pub container_name: String,
+    pub host_port: u16,
+    pub status: String,
+    pub username: String,
+    pub database_name: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ManagedServiceWithSecrets {
+    pub record: ManagedServiceRecord,
+    pub credentials: EncryptedSecret,
+    pub connection_uri: EncryptedSecret,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupPolicyRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub service_id: Uuid,
+    pub name: String,
+    pub schedule_cron: String,
+    pub retention_count: i32,
+    pub s3_endpoint: Option<String>,
+    pub s3_bucket: String,
+    pub s3_prefix: String,
+    pub enabled: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupRunRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub policy_id: Uuid,
+    pub service_id: Uuid,
+    pub status: String,
+    pub object_key: String,
+    pub local_path: Option<String>,
+    pub size_bytes: u64,
+    pub sha256: Option<String>,
+    pub error_message: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetricSampleRecord {
+    pub node_id: Uuid,
+    pub cpu_usage_percent: f32,
+    pub memory_used_bytes: u64,
+    pub memory_total_bytes: u64,
+    pub uptime_secs: u64,
+    pub running_containers: u32,
+    pub recorded_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlertRuleRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub name: String,
+    pub metric: String,
+    pub threshold: f32,
+    pub enabled: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlertEventRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub rule_id: Option<Uuid>,
+    pub node_id: Uuid,
+    pub node_name: String,
+    pub metric: String,
+    pub value: f32,
+    pub threshold: f32,
+    pub message: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotificationChannelPublic {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub name: String,
+    pub kind: String,
+    pub enabled: bool,
+    pub has_signing_secret: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NotificationChannelRow {
+    pub public: NotificationChannelPublic,
+    pub target_url: EncryptedSecret,
+    pub signing_secret: Option<EncryptedSecret>,
+}
+
+#[derive(Clone)]
+pub struct OpsStore {
+    backend: OpsBackend,
+}
+
+#[derive(Clone)]
+enum OpsBackend {
+    Postgres(PgPool),
+    Memory(Arc<RwLock<MemoryOps>>),
+}
+
+#[derive(Default)]
+struct MemoryOps {
+    services: HashMap<Uuid, ManagedServiceWithSecrets>,
+    policies: HashMap<Uuid, BackupPolicyRecord>,
+    runs: HashMap<Uuid, BackupRunRecord>,
+    metrics: HashMap<Uuid, Vec<MetricSampleRecord>>,
+    alert_rules: HashMap<Uuid, AlertRuleRecord>,
+    alert_events: Vec<AlertEventRecord>,
+    channels: HashMap<Uuid, NotificationChannelRow>,
+}
+
+impl OpsStore {
+    pub fn from_pool(pool: Option<PgPool>) -> Self {
+        match pool {
+            Some(p) => Self {
+                backend: OpsBackend::Postgres(p),
+            },
+            None => Self {
+                backend: OpsBackend::Memory(Arc::new(RwLock::new(MemoryOps::default()))),
+            },
+        }
+    }
+
+    pub async fn create_service(
+        &self,
+        record: ManagedServiceRecord,
+        credentials: EncryptedSecret,
+        connection_uri: EncryptedSecret,
+    ) -> Result<ManagedServiceRecord, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO managed_services (
+                        id, workspace_id, project_id, node_id, kind, slug, name, image,
+                        container_name, host_port, status, username, database_name,
+                        credentials_ciphertext, credentials_nonce,
+                        connection_uri_ciphertext, connection_uri_nonce
+                     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
+                )
+                .bind(record.id)
+                .bind(record.workspace_id)
+                .bind(record.project_id)
+                .bind(record.node_id)
+                .bind(record.kind.as_str())
+                .bind(&record.slug)
+                .bind(&record.name)
+                .bind(&record.image)
+                .bind(&record.container_name)
+                .bind(i32::from(record.host_port))
+                .bind(&record.status)
+                .bind(&record.username)
+                .bind(&record.database_name)
+                .bind(&credentials.ciphertext)
+                .bind(&credentials.nonce)
+                .bind(&connection_uri.ciphertext)
+                .bind(&connection_uri.nonce)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(record)
+            }
+            OpsBackend::Memory(mem) => {
+                mem.write().await.services.insert(
+                    record.id,
+                    ManagedServiceWithSecrets {
+                        record: record.clone(),
+                        credentials,
+                        connection_uri,
+                    },
+                );
+                Ok(record)
+            }
+        }
+    }
+
+    pub async fn update_service_status(&self, service_id: Uuid, status: &str) -> Result<(), String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                sqlx::query(
+                    "UPDATE managed_services SET status = $2, updated_at = now() WHERE id = $1",
+                )
+                .bind(service_id)
+                .bind(status)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            OpsBackend::Memory(mem) => {
+                if let Some(svc) = mem.write().await.services.get_mut(&service_id) {
+                    svc.record.status = status.into();
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn list_services(&self, workspace_id: Uuid) -> Result<Vec<ManagedServiceRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, project_id, node_id, kind, slug, name, image,
+                            container_name, host_port, status, username, database_name, created_at
+                     FROM managed_services
+                     WHERE workspace_id = $1
+                     ORDER BY created_at DESC",
+                )
+                .bind(workspace_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(row_to_service).collect())
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<ManagedServiceRecord> = guard
+                    .services
+                    .values()
+                    .filter(|s| s.record.workspace_id == workspace_id)
+                    .map(|s| s.record.clone())
+                    .collect();
+                list.sort_by_key(|s| std::cmp::Reverse(s.created_at));
+                Ok(list)
+            }
+        }
+    }
+
+    pub async fn get_service_with_secrets(
+        &self,
+        workspace_id: Uuid,
+        service_id: Uuid,
+    ) -> Result<Option<ManagedServiceWithSecrets>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT id, workspace_id, project_id, node_id, kind, slug, name, image,
+                            container_name, host_port, status, username, database_name, created_at,
+                            credentials_ciphertext, credentials_nonce,
+                            connection_uri_ciphertext, connection_uri_nonce
+                     FROM managed_services
+                     WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(service_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                Ok(row.map(|r| {
+                    let credentials = EncryptedSecret {
+                        ciphertext: r.get("credentials_ciphertext"),
+                        nonce: r.get("credentials_nonce"),
+                    };
+                    let connection_uri = EncryptedSecret {
+                        ciphertext: r.get("connection_uri_ciphertext"),
+                        nonce: r.get("connection_uri_nonce"),
+                    };
+                    ManagedServiceWithSecrets {
+                        record: row_to_service(r),
+                        credentials,
+                        connection_uri,
+                    }
+                }))
+            }
+            OpsBackend::Memory(mem) => Ok(mem
+                .read()
+                .await
+                .services
+                .get(&service_id)
+                .filter(|s| s.record.workspace_id == workspace_id)
+                .cloned()),
+        }
+    }
+
+    pub async fn delete_service(&self, workspace_id: Uuid, service_id: Uuid) -> Result<bool, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let res = sqlx::query(
+                    "DELETE FROM managed_services WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(service_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected() > 0)
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let belongs = guard
+                    .services
+                    .get(&service_id)
+                    .map(|s| s.record.workspace_id == workspace_id)
+                    .unwrap_or(false);
+                if belongs {
+                    guard.services.remove(&service_id);
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    pub async fn create_backup_policy(
+        &self,
+        policy: BackupPolicyRecord,
+        s3_creds: Option<EncryptedSecret>,
+    ) -> Result<BackupPolicyRecord, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO backup_policies (
+                        id, workspace_id, service_id, name, schedule_cron, retention_count,
+                        s3_endpoint, s3_bucket, s3_prefix, s3_credentials_ciphertext,
+                        s3_credentials_nonce, enabled
+                     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+                )
+                .bind(policy.id)
+                .bind(policy.workspace_id)
+                .bind(policy.service_id)
+                .bind(&policy.name)
+                .bind(&policy.schedule_cron)
+                .bind(policy.retention_count)
+                .bind(&policy.s3_endpoint)
+                .bind(&policy.s3_bucket)
+                .bind(&policy.s3_prefix)
+                .bind(s3_creds.as_ref().map(|c| c.ciphertext.clone()))
+                .bind(s3_creds.as_ref().map(|c| c.nonce.clone()))
+                .bind(policy.enabled)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(policy)
+            }
+            OpsBackend::Memory(mem) => {
+                mem.write().await.policies.insert(policy.id, policy.clone());
+                Ok(policy)
+            }
+        }
+    }
+
+    pub async fn list_backup_policies(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<Vec<BackupPolicyRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, service_id, name, schedule_cron, retention_count,
+                            s3_endpoint, s3_bucket, s3_prefix, enabled, created_at
+                     FROM backup_policies
+                     WHERE workspace_id = $1
+                     ORDER BY created_at DESC",
+                )
+                .bind(workspace_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(row_to_policy).collect())
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<BackupPolicyRecord> = guard
+                    .policies
+                    .values()
+                    .filter(|p| p.workspace_id == workspace_id)
+                    .cloned()
+                    .collect();
+                list.sort_by_key(|p| std::cmp::Reverse(p.created_at));
+                Ok(list)
+            }
+        }
+    }
+
+    pub async fn get_backup_policy(
+        &self,
+        workspace_id: Uuid,
+        policy_id: Uuid,
+    ) -> Result<Option<BackupPolicyRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT id, workspace_id, service_id, name, schedule_cron, retention_count,
+                            s3_endpoint, s3_bucket, s3_prefix, enabled, created_at
+                     FROM backup_policies
+                     WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(policy_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.map(row_to_policy))
+            }
+            OpsBackend::Memory(mem) => Ok(mem
+                .read()
+                .await
+                .policies
+                .get(&policy_id)
+                .filter(|p| p.workspace_id == workspace_id)
+                .cloned()),
+        }
+    }
+
+    pub async fn delete_backup_policy(
+        &self,
+        workspace_id: Uuid,
+        policy_id: Uuid,
+    ) -> Result<bool, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let res = sqlx::query(
+                    "DELETE FROM backup_policies WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(policy_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected() > 0)
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let belongs = guard
+                    .policies
+                    .get(&policy_id)
+                    .map(|p| p.workspace_id == workspace_id)
+                    .unwrap_or(false);
+                if belongs {
+                    guard.policies.remove(&policy_id);
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    pub async fn create_backup_run(&self, run: BackupRunRecord) -> Result<BackupRunRecord, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO backup_runs (id, workspace_id, policy_id, service_id, status, object_key, started_at)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                )
+                .bind(run.id)
+                .bind(run.workspace_id)
+                .bind(run.policy_id)
+                .bind(run.service_id)
+                .bind(&run.status)
+                .bind(&run.object_key)
+                .bind(run.started_at)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(run)
+            }
+            OpsBackend::Memory(mem) => {
+                mem.write().await.runs.insert(run.id, run.clone());
+                Ok(run)
+            }
+        }
+    }
+
+    pub async fn finish_backup_run(
+        &self,
+        run_id: Uuid,
+        success: bool,
+        size_bytes: u64,
+        sha256: Option<&str>,
+        local_path: Option<&str>,
+        error_message: Option<&str>,
+    ) -> Result<(), String> {
+        let status = if success { "succeeded" } else { "failed" };
+        let now = Utc::now();
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                sqlx::query(
+                    "UPDATE backup_runs
+                     SET status = $2, size_bytes = $3, sha256 = $4, local_path = $5,
+                         error_message = $6, finished_at = $7
+                     WHERE id = $1",
+                )
+                .bind(run_id)
+                .bind(status)
+                .bind(size_bytes as i64)
+                .bind(sha256)
+                .bind(local_path)
+                .bind(error_message)
+                .bind(now)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            OpsBackend::Memory(mem) => {
+                if let Some(run) = mem.write().await.runs.get_mut(&run_id) {
+                    run.status = status.into();
+                    run.size_bytes = size_bytes;
+                    run.sha256 = sha256.map(Into::into);
+                    run.local_path = local_path.map(Into::into);
+                    run.error_message = error_message.map(Into::into);
+                    run.finished_at = Some(now);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn list_backup_runs(&self, workspace_id: Uuid) -> Result<Vec<BackupRunRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, policy_id, service_id, status, object_key,
+                            local_path, size_bytes, sha256, error_message, started_at, finished_at
+                     FROM backup_runs
+                     WHERE workspace_id = $1
+                     ORDER BY started_at DESC
+                     LIMIT 100",
+                )
+                .bind(workspace_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(row_to_run).collect())
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<BackupRunRecord> = guard
+                    .runs
+                    .values()
+                    .filter(|r| r.workspace_id == workspace_id)
+                    .cloned()
+                    .collect();
+                list.sort_by_key(|r| std::cmp::Reverse(r.started_at));
+                list.truncate(100);
+                Ok(list)
+            }
+        }
+    }
+
+    pub async fn get_backup_run(
+        &self,
+        workspace_id: Uuid,
+        run_id: Uuid,
+    ) -> Result<Option<BackupRunRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT id, workspace_id, policy_id, service_id, status, object_key,
+                            local_path, size_bytes, sha256, error_message, started_at, finished_at
+                     FROM backup_runs
+                     WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(run_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.map(row_to_run))
+            }
+            OpsBackend::Memory(mem) => Ok(mem
+                .read()
+                .await
+                .runs
+                .get(&run_id)
+                .filter(|r| r.workspace_id == workspace_id)
+                .cloned()),
+        }
+    }
+
+    pub async fn record_metric_sample(
+        &self,
+        node_id: Uuid,
+        metrics: &HostMetrics,
+    ) -> Result<(), String> {
+        let now = Utc::now();
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO node_metrics_samples
+                        (node_id, cpu_usage_percent, memory_used_bytes, memory_total_bytes, uptime_secs, running_containers, recorded_at)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                )
+                .bind(node_id)
+                .bind(metrics.cpu_usage_percent)
+                .bind(metrics.memory_used_bytes as i64)
+                .bind(metrics.memory_total_bytes as i64)
+                .bind(metrics.uptime_secs as i64)
+                .bind(metrics.running_containers as i32)
+                .bind(now)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let samples = guard.metrics.entry(node_id).or_default();
+                samples.push(MetricSampleRecord {
+                    node_id,
+                    cpu_usage_percent: metrics.cpu_usage_percent,
+                    memory_used_bytes: metrics.memory_used_bytes,
+                    memory_total_bytes: metrics.memory_total_bytes,
+                    uptime_secs: metrics.uptime_secs,
+                    running_containers: metrics.running_containers,
+                    recorded_at: now,
+                });
+                if samples.len() > 240 {
+                    let drain = samples.len() - 240;
+                    samples.drain(0..drain);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn list_metric_samples(
+        &self,
+        node_id: Uuid,
+        limit: usize,
+    ) -> Result<Vec<MetricSampleRecord>, String> {
+        let limit = limit.clamp(1, 240);
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT node_id, cpu_usage_percent, memory_used_bytes, memory_total_bytes,
+                            uptime_secs, running_containers, recorded_at
+                     FROM node_metrics_samples
+                     WHERE node_id = $1
+                     ORDER BY recorded_at DESC
+                     LIMIT $2",
+                )
+                .bind(node_id)
+                .bind(limit as i64)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                let mut out: Vec<MetricSampleRecord> = rows
+                    .into_iter()
+                    .map(|r| MetricSampleRecord {
+                        node_id: r.get("node_id"),
+                        cpu_usage_percent: r.get("cpu_usage_percent"),
+                        memory_used_bytes: r.get::<i64, _>("memory_used_bytes").max(0) as u64,
+                        memory_total_bytes: r.get::<i64, _>("memory_total_bytes").max(0) as u64,
+                        uptime_secs: r.get::<i64, _>("uptime_secs").max(0) as u64,
+                        running_containers: r.get::<i32, _>("running_containers").max(0) as u32,
+                        recorded_at: r.get("recorded_at"),
+                    })
+                    .collect();
+                out.reverse();
+                Ok(out)
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                let samples = guard.metrics.get(&node_id).cloned().unwrap_or_default();
+                let start = samples.len().saturating_sub(limit);
+                Ok(samples[start..].to_vec())
+            }
+        }
+    }
+
+    pub async fn create_alert_rule(&self, rule: AlertRuleRecord) -> Result<AlertRuleRecord, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO alert_rules (id, workspace_id, name, metric, threshold, enabled)
+                     VALUES ($1,$2,$3,$4,$5,$6)",
+                )
+                .bind(rule.id)
+                .bind(rule.workspace_id)
+                .bind(&rule.name)
+                .bind(&rule.metric)
+                .bind(rule.threshold)
+                .bind(rule.enabled)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rule)
+            }
+            OpsBackend::Memory(mem) => {
+                mem.write().await.alert_rules.insert(rule.id, rule.clone());
+                Ok(rule)
+            }
+        }
+    }
+
+    pub async fn list_alert_rules(&self, workspace_id: Uuid) -> Result<Vec<AlertRuleRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, name, metric, threshold, enabled, created_at
+                     FROM alert_rules
+                     WHERE workspace_id = $1
+                     ORDER BY created_at DESC",
+                )
+                .bind(workspace_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(row_to_alert_rule).collect())
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<AlertRuleRecord> = guard
+                    .alert_rules
+                    .values()
+                    .filter(|r| r.workspace_id == workspace_id)
+                    .cloned()
+                    .collect();
+                list.sort_by_key(|r| std::cmp::Reverse(r.created_at));
+                Ok(list)
+            }
+        }
+    }
+
+    pub async fn list_all_enabled_alert_rules(&self) -> Result<Vec<AlertRuleRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, name, metric, threshold, enabled, created_at
+                     FROM alert_rules
+                     WHERE enabled = TRUE",
+                )
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(row_to_alert_rule).collect())
+            }
+            OpsBackend::Memory(mem) => Ok(mem
+                .read()
+                .await
+                .alert_rules
+                .values()
+                .filter(|r| r.enabled)
+                .cloned()
+                .collect()),
+        }
+    }
+
+    pub async fn delete_alert_rule(
+        &self,
+        workspace_id: Uuid,
+        rule_id: Uuid,
+    ) -> Result<bool, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let res =
+                    sqlx::query("DELETE FROM alert_rules WHERE workspace_id = $1 AND id = $2")
+                        .bind(workspace_id)
+                        .bind(rule_id)
+                        .execute(pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected() > 0)
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let belongs = guard
+                    .alert_rules
+                    .get(&rule_id)
+                    .map(|r| r.workspace_id == workspace_id)
+                    .unwrap_or(false);
+                if belongs {
+                    guard.alert_rules.remove(&rule_id);
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    pub async fn record_alert_event(&self, event: AlertEventRecord) -> Result<(), String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO alert_events
+                        (id, workspace_id, rule_id, node_id, node_name, metric, value, threshold, message, created_at)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+                )
+                .bind(event.id)
+                .bind(event.workspace_id)
+                .bind(event.rule_id)
+                .bind(event.node_id)
+                .bind(&event.node_name)
+                .bind(&event.metric)
+                .bind(event.value)
+                .bind(event.threshold)
+                .bind(&event.message)
+                .bind(event.created_at)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                guard.alert_events.push(event);
+                if guard.alert_events.len() > 200 {
+                    let drain = guard.alert_events.len() - 200;
+                    guard.alert_events.drain(0..drain);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn list_alert_events(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<Vec<AlertEventRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, rule_id, node_id, node_name, metric, value, threshold, message, created_at
+                     FROM alert_events
+                     WHERE workspace_id = $1
+                     ORDER BY created_at DESC
+                     LIMIT 100",
+                )
+                .bind(workspace_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                Ok(rows
+                    .into_iter()
+                    .map(|r| AlertEventRecord {
+                        id: r.get("id"),
+                        workspace_id: r.get("workspace_id"),
+                        rule_id: r.get("rule_id"),
+                        node_id: r.get("node_id"),
+                        node_name: r.get("node_name"),
+                        metric: r.get("metric"),
+                        value: r.get("value"),
+                        threshold: r.get("threshold"),
+                        message: r.get("message"),
+                        created_at: r.get("created_at"),
+                    })
+                    .collect())
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<AlertEventRecord> = guard
+                    .alert_events
+                    .iter()
+                    .filter(|e| e.workspace_id == workspace_id)
+                    .cloned()
+                    .collect();
+                list.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+                list.truncate(100);
+                Ok(list)
+            }
+        }
+    }
+
+    pub async fn create_notification_channel(
+        &self,
+        row: NotificationChannelRow,
+    ) -> Result<NotificationChannelPublic, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO notification_channels (
+                        id, workspace_id, name, kind, target_url_ciphertext, target_url_nonce,
+                        signing_secret_ciphertext, signing_secret_nonce, enabled
+                     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                )
+                .bind(row.public.id)
+                .bind(row.public.workspace_id)
+                .bind(&row.public.name)
+                .bind(&row.public.kind)
+                .bind(&row.target_url.ciphertext)
+                .bind(&row.target_url.nonce)
+                .bind(row.signing_secret.as_ref().map(|s| s.ciphertext.clone()))
+                .bind(row.signing_secret.as_ref().map(|s| s.nonce.clone()))
+                .bind(row.public.enabled)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.public)
+            }
+            OpsBackend::Memory(mem) => {
+                let pub_rec = row.public.clone();
+                mem.write().await.channels.insert(pub_rec.id, row);
+                Ok(pub_rec)
+            }
+        }
+    }
+
+    pub async fn list_notification_channels(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<Vec<NotificationChannelRow>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, name, kind, enabled, created_at,
+                            target_url_ciphertext, target_url_nonce,
+                            signing_secret_ciphertext, signing_secret_nonce
+                     FROM notification_channels
+                     WHERE workspace_id = $1
+                     ORDER BY created_at DESC",
+                )
+                .bind(workspace_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                Ok(rows
+                    .into_iter()
+                    .map(|r| {
+                        let sig_ct: Option<Vec<u8>> = r.get("signing_secret_ciphertext");
+                        let sig_nonce: Option<Vec<u8>> = r.get("signing_secret_nonce");
+                        let signing_secret = match (sig_ct, sig_nonce) {
+                            (Some(ciphertext), Some(nonce)) => {
+                                Some(EncryptedSecret { ciphertext, nonce })
+                            }
+                            _ => None,
+                        };
+                        NotificationChannelRow {
+                            public: NotificationChannelPublic {
+                                id: r.get("id"),
+                                workspace_id: r.get("workspace_id"),
+                                name: r.get("name"),
+                                kind: r.get("kind"),
+                                enabled: r.get("enabled"),
+                                has_signing_secret: signing_secret.is_some(),
+                                created_at: r.get("created_at"),
+                            },
+                            target_url: EncryptedSecret {
+                                ciphertext: r.get("target_url_ciphertext"),
+                                nonce: r.get("target_url_nonce"),
+                            },
+                            signing_secret,
+                        }
+                    })
+                    .collect())
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<NotificationChannelRow> = guard
+                    .channels
+                    .values()
+                    .filter(|c| c.public.workspace_id == workspace_id)
+                    .cloned()
+                    .collect();
+                list.sort_by_key(|c| std::cmp::Reverse(c.public.created_at));
+                Ok(list)
+            }
+        }
+    }
+
+    pub async fn delete_notification_channel(
+        &self,
+        workspace_id: Uuid,
+        channel_id: Uuid,
+    ) -> Result<bool, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let res = sqlx::query(
+                    "DELETE FROM notification_channels WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(channel_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected() > 0)
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let belongs = guard
+                    .channels
+                    .get(&channel_id)
+                    .map(|c| c.public.workspace_id == workspace_id)
+                    .unwrap_or(false);
+                if belongs {
+                    guard.channels.remove(&channel_id);
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+        }
+    }
+}
+
+fn row_to_service(r: sqlx::postgres::PgRow) -> ManagedServiceRecord {
+    let kind_str: String = r.get("kind");
+    ManagedServiceRecord {
+        id: r.get("id"),
+        workspace_id: r.get("workspace_id"),
+        project_id: r.get("project_id"),
+        node_id: r.get("node_id"),
+        kind: ManagedServiceKind::parse(&kind_str).unwrap_or(ManagedServiceKind::Postgres),
+        slug: r.get("slug"),
+        name: r.get("name"),
+        image: r.get("image"),
+        container_name: r.get("container_name"),
+        host_port: r.get::<i32, _>("host_port").clamp(1, 65535) as u16,
+        status: r.get("status"),
+        username: r.get("username"),
+        database_name: r.get("database_name"),
+        created_at: r.get("created_at"),
+    }
+}
+
+fn row_to_policy(r: sqlx::postgres::PgRow) -> BackupPolicyRecord {
+    BackupPolicyRecord {
+        id: r.get("id"),
+        workspace_id: r.get("workspace_id"),
+        service_id: r.get("service_id"),
+        name: r.get("name"),
+        schedule_cron: r.get("schedule_cron"),
+        retention_count: r.get("retention_count"),
+        s3_endpoint: r.get("s3_endpoint"),
+        s3_bucket: r.get("s3_bucket"),
+        s3_prefix: r.get("s3_prefix"),
+        enabled: r.get("enabled"),
+        created_at: r.get("created_at"),
+    }
+}
+
+fn row_to_run(r: sqlx::postgres::PgRow) -> BackupRunRecord {
+    BackupRunRecord {
+        id: r.get("id"),
+        workspace_id: r.get("workspace_id"),
+        policy_id: r.get("policy_id"),
+        service_id: r.get("service_id"),
+        status: r.get("status"),
+        object_key: r.get("object_key"),
+        local_path: r.get("local_path"),
+        size_bytes: r.get::<i64, _>("size_bytes").max(0) as u64,
+        sha256: r.get("sha256"),
+        error_message: r.get("error_message"),
+        started_at: r.get("started_at"),
+        finished_at: r.get("finished_at"),
+    }
+}
+
+fn row_to_alert_rule(r: sqlx::postgres::PgRow) -> AlertRuleRecord {
+    AlertRuleRecord {
+        id: r.get("id"),
+        workspace_id: r.get("workspace_id"),
+        name: r.get("name"),
+        metric: r.get("metric"),
+        threshold: r.get("threshold"),
+        enabled: r.get("enabled"),
+        created_at: r.get("created_at"),
+    }
+}
