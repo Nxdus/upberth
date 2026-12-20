@@ -278,7 +278,7 @@ mod imp {
                     };
                 }
 
-                let result: Result<(), String> = match mode {
+                let result: Result<(), String> = (|| match mode {
                     FanControlMode::Auto => {
                         if let Some(enable_path) = &target.enable_path {
                             fs::write(enable_path, "2")
@@ -309,7 +309,7 @@ mod imp {
                         info!(fan_id = %fan_id, duty_percent = pct, pwm = pwm_val, "Updated manual fan speed");
                         Ok(())
                     }
-                };
+                })();
 
                 match result {
                     Ok(()) => FanControlResponse {
