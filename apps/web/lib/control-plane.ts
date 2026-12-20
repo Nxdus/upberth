@@ -13,12 +13,39 @@ export interface NodeCapabilities {
   caddy: boolean
 }
 
+export interface TemperatureSensor {
+  label: string
+  temperature_celsius: number
+  max_celsius?: number | null
+  critical_celsius?: number | null
+}
+
+export interface TailscaleStatus {
+  installed: boolean
+  connected: boolean
+  backend_state?: string | null
+  tailscale_ip?: string | null
+  dns_name?: string | null
+  tailnet_name?: string | null
+}
+
 export interface HostMetrics {
   cpu_usage_percent: number
   memory_used_bytes: number
   memory_total_bytes: number
+  disk_used_bytes: number
+  disk_total_bytes: number
+  network_rx_bytes_per_sec: number
+  network_tx_bytes_per_sec: number
+  load_avg_1m: number
+  load_avg_5m: number
+  load_avg_15m: number
   uptime_secs: number
   running_containers: number
+  max_temperature_celsius?: number | null
+  temperatures?: TemperatureSensor[]
+  lan_ips?: string[]
+  tailscale?: TailscaleStatus | null
 }
 
 export interface NodeSnapshot {

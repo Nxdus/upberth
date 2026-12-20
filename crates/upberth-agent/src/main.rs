@@ -1,9 +1,14 @@
 mod caddy;
 mod config;
+mod compose;
 mod container;
 mod deployer;
 mod enroll;
+mod fan;
+mod lan_proxy;
+mod mdns;
 mod ops;
+mod tailscale;
 mod telemetry;
 mod terminal;
 
@@ -147,7 +152,7 @@ async fn run_session(
                 let hb = AgentMessage::Heartbeat(AgentHeartbeat {
                     node_id: cfg.node_id,
                     sent_at: Utc::now(),
-                    metrics: collector.sample(),
+                    metrics: collector.sample().await,
                 });
                 if out_tx.send(hb).is_err() {
                     break Err("Outbound WebSocket writer closed".into());
@@ -163,8 +168,26 @@ async fn run_session(
                                 let admin_url = cfg.caddy_admin_url.clone();
                                 let tx = out_tx.clone();
                                 tokio::spawn(async move {
-                                    let res = caddy::reconcile_routes(&admin_url, &cmd.routes).await;
+                                    let mut res = caddy::reconcile_routes(&admin_url, &cmd.routes).await;
+                                    res.request_id = cmd.request_id;
                                     let _ = tx.send(AgentMessage::ReconcileRoutesAck(res));
+                                });
+                            }
+                            Ok(ServerMessage::ProxyControl(cmd)) => {
+                                info!(action = ?cmd.action, "Received Caddy proxy control command");
+                                let admin_url = cfg.caddy_admin_url.clone();
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = caddy::control_proxy(&admin_url, cmd).await;
+                                    let _ = tx.send(AgentMessage::ProxyControlResult(res));
+                                });
+                            }
+                            Ok(ServerMessage::FanControl(cmd)) => {
+                                info!(action = ?cmd.action, "Received fan control command");
+                                let tx = out_tx.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    let res = fan::control_fans(cmd);
+                                    let _ = tx.send(AgentMessage::FanControlResult(res));
                                 });
                             }
                             Ok(ServerMessage::Deploy(cmd)) => {
@@ -180,6 +203,20 @@ async fn run_session(
                                     cfg.caddy_admin_url.clone(),
                                     out_tx.clone(),
                                 );
+                            }
+                            Ok(ServerMessage::DetectComposeServices { request_id, project, include_stopped }) => {
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let result = compose::detect_services(&project, include_stopped).await;
+                                    let _ = tx.send(AgentMessage::ContainerActionResult(
+                                        upberth_protocol::ContainerActionResponse {
+                                            request_id,
+                                            success: result.is_ok(),
+                                            output: result.as_ref().cloned().unwrap_or_default(),
+                                            error: result.err(),
+                                        },
+                                    ));
+                                });
                             }
                             Ok(ServerMessage::ContainerAction(cmd)) => {
                                 let tx = out_tx.clone();

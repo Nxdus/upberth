@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::Utc;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
@@ -81,7 +82,8 @@ async fn run_pipeline(
     out_tx: &mpsc::UnboundedSender<AgentMessage>,
     seq: &Arc<AtomicU64>,
 ) -> Result<(String, Option<String>), String> {
-    let build_root = data_dir
+    let build_root = std::path::absolute(data_dir)
+        .map_err(|e| format!("Failed to resolve agent data directory: {e}"))?
         .join("builds")
         .join(&cmd.app_slug)
         .join(cmd.deployment_id.to_string());
@@ -109,6 +111,9 @@ async fn run_pipeline(
                 "-f".to_string(),
                 dockerfile.to_string(),
             ];
+            if cmd.no_cache {
+                args.push("--no-cache".into());
+            }
             for (k, v) in &cmd.build_env {
                 args.push("--build-arg".into());
                 args.push(format!("{k}={v}"));
@@ -117,7 +122,7 @@ async fn run_pipeline(
 
             run_streaming("docker", &args, Some(&repo_dir), cmd.deployment_id, out_tx, seq).await?;
 
-            let container_name = format!("upberth-{}{preview_suffix}-{short_id}", cmd.app_slug);
+            let container_name = format!("{}{preview_suffix}-{short_id}", cmd.app_slug);
             start_and_cutover_container(
                 cmd,
                 &tag,
@@ -147,7 +152,7 @@ async fn run_pipeline(
                 .await?;
             }
 
-            let container_name = format!("upberth-{}{preview_suffix}-{short_id}", cmd.app_slug);
+            let container_name = format!("{}{preview_suffix}-{short_id}", cmd.app_slug);
             start_and_cutover_container(
                 cmd,
                 image,
@@ -166,9 +171,11 @@ async fn run_pipeline(
                 .compose_path
                 .as_deref()
                 .unwrap_or("docker-compose.yml");
-            let project_name = format!("upberth-{}{preview_suffix}", cmd.app_slug);
+            let project_name = cmd.compose_project.as_ref()
+                .map(|project| project.name.clone())
+                .unwrap_or_else(|| format!("{}{preview_suffix}", cmd.app_slug));
 
-            let args = vec![
+            let base_args = vec![
                 "compose".to_string(),
                 "-p".to_string(),
                 project_name.clone(),
@@ -176,12 +183,32 @@ async fn run_pipeline(
                 compose_file.to_string(),
                 "--env-file".to_string(),
                 env_file.to_string_lossy().to_string(),
+            ];
+            if cmd.no_cache {
+                let mut build_args = base_args.clone();
+                build_args.extend(["build".to_string(), "--no-cache".to_string()]);
+                run_streaming(
+                    "docker",
+                    &build_args,
+                    Some(&repo_dir),
+                    cmd.deployment_id,
+                    out_tx,
+                    seq,
+                )
+                .await?;
+            }
+            let mut up_args = base_args;
+            up_args.extend([
                 "up".to_string(),
                 "-d".to_string(),
-                "--build".to_string(),
+                if cmd.no_cache {
+                    "--no-build".to_string()
+                } else {
+                    "--build".to_string()
+                },
                 "--remove-orphans".to_string(),
-            ];
-            run_streaming("docker", &args, Some(&repo_dir), cmd.deployment_id, out_tx, seq).await?;
+            ]);
+            run_streaming("docker", &up_args, Some(&repo_dir), cmd.deployment_id, out_tx, seq).await?;
 
             if !cmd.routes.is_empty() {
                 emit_status(
@@ -232,7 +259,39 @@ async fn clone_git_repo(
         git_url.to_string(),
         repo_dir.to_string_lossy().to_string(),
     ];
-    run_streaming("git", &args, None, cmd.deployment_id, out_tx, seq).await?;
+
+    let mut extra_env: Vec<(String, String)> = vec![("GIT_TERMINAL_PROMPT".into(), "0".into())];
+    let mut redact: Vec<String> = Vec::new();
+    if let Some(token) = cmd.git_token.as_deref().filter(|t| !t.trim().is_empty()) {
+        let encoded = BASE64.encode(format!("x-access-token:{token}"));
+        extra_env.push(("GIT_CONFIG_COUNT".into(), "1".into()));
+        extra_env.push(("GIT_CONFIG_KEY_0".into(), "http.extraheader".into()));
+        extra_env.push((
+            "GIT_CONFIG_VALUE_0".into(),
+            format!("AUTHORIZATION: basic {encoded}"),
+        ));
+        redact.push(token.to_string());
+        redact.push(encoded);
+        emit_log(
+            out_tx,
+            cmd.deployment_id,
+            seq,
+            LogStream::System,
+            "Authenticating Git clone with linked GitHub credentials".into(),
+        );
+    }
+
+    run_streaming_with_env(
+        "git",
+        &args,
+        None,
+        &extra_env,
+        &redact,
+        cmd.deployment_id,
+        out_tx,
+        seq,
+    )
+    .await?;
     Ok(repo_dir)
 }
 
@@ -307,7 +366,9 @@ async fn start_and_cutover_container(
             .iter()
             .cloned()
             .map(|mut r| {
-                r.upstream = format!("127.0.0.1:{host_port}");
+                if r.upstream.starts_with("127.0.0.1:") && r.compose_target.is_none() {
+                    r.upstream = format!("127.0.0.1:{host_port}");
+                }
                 r
             })
             .collect();
@@ -413,6 +474,20 @@ async fn run_streaming(
     out_tx: &mpsc::UnboundedSender<AgentMessage>,
     seq: &Arc<AtomicU64>,
 ) -> Result<(), String> {
+    run_streaming_with_env(program, args, cwd, &[], &[], deployment_id, out_tx, seq).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_streaming_with_env(
+    program: &str,
+    args: &[String],
+    cwd: Option<&Path>,
+    extra_env: &[(String, String)],
+    redact: &[String],
+    deployment_id: Uuid,
+    out_tx: &mpsc::UnboundedSender<AgentMessage>,
+    seq: &Arc<AtomicU64>,
+) -> Result<(), String> {
     emit_log(
         out_tx,
         deployment_id,
@@ -429,6 +504,9 @@ async fn run_streaming(
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }
+    for (k, v) in extra_env {
+        command.env(k, v);
+    }
 
     let mut child = command
         .spawn()
@@ -439,22 +517,36 @@ async fn run_streaming(
 
     let tx_out = out_tx.clone();
     let seq_out = seq.clone();
+    let redact_out = redact.to_vec();
     let stdout_task = tokio::spawn(async move {
         if let Some(stream) = stdout {
             let mut lines = BufReader::new(stream).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                emit_log(&tx_out, deployment_id, &seq_out, LogStream::Stdout, line);
+                emit_log(
+                    &tx_out,
+                    deployment_id,
+                    &seq_out,
+                    LogStream::Stdout,
+                    redact_line(line, &redact_out),
+                );
             }
         }
     });
 
     let tx_err = out_tx.clone();
     let seq_err = seq.clone();
+    let redact_err = redact.to_vec();
     let stderr_task = tokio::spawn(async move {
         if let Some(stream) = stderr {
             let mut lines = BufReader::new(stream).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                emit_log(&tx_err, deployment_id, &seq_err, LogStream::Stderr, line);
+                emit_log(
+                    &tx_err,
+                    deployment_id,
+                    &seq_err,
+                    LogStream::Stderr,
+                    redact_line(line, &redact_err),
+                );
             }
         }
     });
@@ -470,6 +562,15 @@ async fn run_streaming(
         return Err(format!("`{program}` exited with status {status}"));
     }
     Ok(())
+}
+
+fn redact_line(mut line: String, secrets: &[String]) -> String {
+    for s in secrets {
+        if !s.is_empty() && line.contains(s) {
+            line = line.replace(s, "***");
+        }
+    }
+    line
 }
 
 fn write_env_file(

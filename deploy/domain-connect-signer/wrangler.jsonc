@@ -1,0 +1,21 @@
+{
+  "name": "upberth-domain-connect",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "domainconnect.upberth.nxdus.com", "custom_domain": true }
+  ],
+  "vars": {
+    "UPBERTH_DOMAIN_CONNECT_KEY_ID": "_dcpubkeyv1"
+  },
+  "ratelimits": [
+    {
+      "name": "SIGN_REQUESTS",
+      "namespace_id": "19731",
+      "simple": { "limit": 12, "period": 60 }
+    }
+  ]
+}

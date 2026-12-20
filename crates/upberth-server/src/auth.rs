@@ -100,6 +100,7 @@ pub struct AuthMeResponse {
     pub initialized: bool,
     pub user: Option<UserSummary>,
     pub workspace: Option<WorkspaceSummary>,
+    pub onboarding_completed: bool,
 }
 
 pub async fn auth_me(
@@ -116,16 +117,23 @@ pub async fn auth_me(
             initialized: false,
             user: None,
             workspace: None,
+            onboarding_completed: false,
         }));
     }
 
     if let Some(cookie) = jar.get(SESSION_COOKIE_NAME) {
         let hash = sha256_hex(cookie.value());
         if let Ok(Some(sess)) = state.repo.get_session(&hash).await {
+            let onboarding_completed = state
+                .team
+                .onboarding_completed(sess.workspace.id)
+                .await
+                .map_err(internal_err)?;
             return Ok(Json(AuthMeResponse {
                 initialized: true,
                 user: Some(sess.user),
                 workspace: Some(sess.workspace),
+                onboarding_completed,
             }));
         }
     }
@@ -134,6 +142,7 @@ pub async fn auth_me(
         initialized: true,
         user: None,
         workspace: None,
+        onboarding_completed: false,
     }))
 }
 
@@ -192,6 +201,7 @@ pub async fn setup(
             initialized: true,
             user: Some(sess.user),
             workspace: Some(sess.workspace),
+            onboarding_completed: false,
         }),
     ))
 }
@@ -221,6 +231,12 @@ pub async fn login(
         ));
     }
 
+    let onboarding_completed = state
+        .team
+        .onboarding_completed(record.workspace.id)
+        .await
+        .map_err(internal_err)?;
+
     let raw_token = generate_token("ub_sess");
     state
         .repo
@@ -240,6 +256,7 @@ pub async fn login(
             initialized: true,
             user: Some(record.user),
             workspace: Some(record.workspace),
+            onboarding_completed,
         }),
     ))
 }

@@ -1,32 +1,50 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import {
   ActivityIcon,
+  AlertTriangleIcon,
   BellIcon,
-  CopyIcon,
+  ClockIcon,
   DatabaseIcon,
   HardDriveIcon,
-  KeyRoundIcon,
+  HistoryIcon,
   PlayIcon,
   PlusIcon,
+  RefreshCwIcon,
   RotateCcwIcon,
   SendIcon,
+  ShieldAlertIcon,
   Trash2Icon,
+  WebhookIcon,
 } from "lucide-react"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { NodeMetricsGrid } from "@/components/node-metrics-chart"
+import { StatusIndicator } from "@/components/status-indicator"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -50,307 +68,102 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { toast } from "@/components/ui/toast"
 import type {
   AlertEventRecord,
   AlertRuleRecord,
   BackupPolicyRecord,
   BackupRunRecord,
-  ManagedServiceKind,
   ManagedServiceRecord,
   MetricSampleRecord,
   NotificationChannelPublic,
 } from "@/lib/api-types"
 import type { NodeSnapshot } from "@/lib/control-plane"
 
-export function ServicesPanel({ nodes }: { nodes: NodeSnapshot[] }) {
-  const [services, setServices] = React.useState<ManagedServiceRecord[]>([])
-  const [name, setName] = React.useState("")
-  const [kind, setKind] = React.useState<ManagedServiceKind>("postgres")
-  const [nodeId, setNodeId] = React.useState("none")
-  const [port, setPort] = React.useState("15432")
-  const [revealedUri, setRevealedUri] = React.useState<string | null>(null)
-  const [error, setError] = React.useState<string | null>(null)
+export { ServicesPanel } from "@/components/services-panel"
 
-  const loadServices = React.useCallback(async () => {
-    const res = await fetch("/api/upberth/services", { cache: "no-store" })
-    if (res.ok) {
-      const data = (await res.json()) as { services: ManagedServiceRecord[] }
-      setServices(data.services)
-    }
-  }, [])
-
-  React.useEffect(() => {
-    let active = true
-    ;(async () => {
-      if (active) await loadServices()
-    })()
-    return () => {
-      active = false
-    }
-  }, [loadServices])
-
-  async function createService(e: React.FormEvent) {
-    e.preventDefault()
-    setError(null)
-    const res = await fetch("/api/upberth/services", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: name.trim(),
-        kind,
-        node_id: nodeId === "none" ? null : nodeId,
-        host_port: Number(port) || undefined,
-      }),
-    })
-    const data = await res.json()
-    if (!res.ok) {
-      setError(data.error ?? "Failed to provision managed service")
-      return
-    }
-    setName("")
-    await loadServices()
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`
   }
-
-  async function revealConnection(id: string) {
-    const res = await fetch(`/api/upberth/services/${id}/connection`, {
-      cache: "no-store",
-    })
-    if (res.ok) {
-      const data = (await res.json()) as { connection_uri: string }
-      setRevealedUri(data.connection_uri)
-    }
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
   }
-
-  async function deleteService(id: string) {
-    await fetch(`/api/upberth/services/${id}`, { method: "DELETE" })
-    await loadServices()
-  }
-
-  return (
-    <div className="flex flex-col gap-4">
-      {error && (
-        <Alert variant="destructive">
-          <AlertTitle>Error</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-
-      {revealedUri && (
-        <Alert>
-          <KeyRoundIcon />
-          <AlertTitle>Decrypted Connection URI</AlertTitle>
-          <AlertDescription className="flex items-center justify-between gap-2 pt-1 font-mono text-xs">
-            <span className="truncate">{revealedUri}</span>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => navigator.clipboard.writeText(revealedUri)}
-            >
-              <CopyIcon data-icon="inline-start" />
-              Copy
-            </Button>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Provision Managed Service</CardTitle>
-          <CardDescription>
-            One-click PostgreSQL 17, Redis 7, or SeaweedFS S3 with encrypted
-            credentials and persistent Docker volumes.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={createService} className="flex flex-col gap-3">
-            <FieldGroup className="grid gap-3 sm:grid-cols-4">
-              <Field>
-                <FieldLabel htmlFor="svc-name">Service Name</FieldLabel>
-                <Input
-                  id="svc-name"
-                  required
-                  placeholder="primary-db"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </Field>
-              <Field>
-                <FieldLabel>Engine</FieldLabel>
-                <Select
-                  value={kind}
-                  onValueChange={(v) => {
-                    const next = (v as ManagedServiceKind) ?? "postgres"
-                    setKind(next)
-                    setPort(
-                      next === "postgres"
-                        ? "15432"
-                        : next === "redis"
-                          ? "16379"
-                          : "18333"
-                    )
-                  }}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="postgres">PostgreSQL 17</SelectItem>
-                      <SelectItem value="redis">Redis 7</SelectItem>
-                      <SelectItem value="seaweedfs">SeaweedFS S3</SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field>
-                <FieldLabel>Target Node</FieldLabel>
-                <Select
-                  value={nodeId}
-                  onValueChange={(v) => setNodeId(v ?? "none")}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Unassigned" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="none">Unassigned</SelectItem>
-                      {nodes.map((n) => (
-                        <SelectItem key={n.node_id} value={n.node_id}>
-                          {n.node_name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="svc-port">Host Port</FieldLabel>
-                <Input
-                  id="svc-port"
-                  type="number"
-                  value={port}
-                  onChange={(e) => setPort(e.target.value)}
-                />
-              </Field>
-            </FieldGroup>
-            <div className="flex justify-end">
-              <Button type="submit" size="sm">
-                <PlusIcon data-icon="inline-start" />
-                Provision Service
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Managed Services ({services.length})</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {services.length === 0 ? (
-            <Empty className="border">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <DatabaseIcon />
-                </EmptyMedia>
-                <EmptyTitle>No managed services yet</EmptyTitle>
-                <EmptyDescription>
-                  Provision PostgreSQL, Redis, or SeaweedFS above.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Service</TableHead>
-                  <TableHead>Engine</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Port</TableHead>
-                  <TableHead className="w-36" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {services.map((svc) => (
-                  <TableRow key={svc.id}>
-                    <TableCell>
-                      <div className="flex flex-col">
-                        <span className="font-medium">{svc.name}</span>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {svc.container_name}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{svc.kind}</Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={
-                          svc.status === "running"
-                            ? "default"
-                            : svc.status === "failed"
-                              ? "destructive"
-                              : "secondary"
-                        }
-                      >
-                        {svc.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      :{svc.host_port}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => revealConnection(svc.id)}
-                        >
-                          URI
-                        </Button>
-                        <Button
-                          size="icon-xs"
-                          variant="ghost"
-                          onClick={() => deleteService(svc.id)}
-                        >
-                          <Trash2Icon />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
-    </div>
-  )
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`
+  return `${bytes} B`
 }
 
-export function BackupsPanel() {
-  const [services, setServices] = React.useState<ManagedServiceRecord[]>([])
+function formatShortTime(iso: string | null): string {
+  if (!iso) return "Never"
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return "—"
+  return d.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  })
+}
+
+const BACKUP_CRON_PRESETS = [
+  { value: "0 * * * *", label: "Hourly (UTC)" },
+  { value: "0 */6 * * *", label: "Every 6 hours (UTC)" },
+  { value: "0 2 * * *", label: "Daily at 02:00 UTC" },
+  { value: "0 2 * * 0", label: "Weekly · Sun 02:00 UTC" },
+] as const
+
+const BACKUP_PRESET_SET = new Set<string>(
+  BACKUP_CRON_PRESETS.map((p) => p.value)
+)
+
+const METRIC_LABELS: Record<string, string> = {
+  cpu_percent: "CPU %",
+  memory_percent: "Memory %",
+  temperature_celsius: "Temperature (°C)",
+}
+
+const CHANNEL_LABELS: Record<string, string> = {
+  discord: "Discord",
+  slack: "Slack",
+  webhook: "Signed Webhook",
+}
+
+export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServices }: {
+  services: ManagedServiceRecord[]
+  servicesStatus: "loading" | "ready" | "error"
+  refreshing: boolean
+  onRetryServices: () => void
+}) {
   const [policies, setPolicies] = React.useState<BackupPolicyRecord[]>([])
   const [runs, setRuns] = React.useState<BackupRunRecord[]>([])
+
+  // Create policy modal
+  const [createOpen, setCreateOpen] = React.useState(false)
   const [serviceId, setServiceId] = React.useState("")
   const [name, setName] = React.useState("")
-  const [bucket, setBucket] = React.useState("")
+  const [bucket, setBucket] = React.useState("upberth-backups")
+  const [endpoint, setEndpoint] = React.useState("")
   const [cron, setCron] = React.useState("0 2 * * *")
-  const [notice, setNotice] = React.useState<string | null>(null)
+  const [retention, setRetention] = React.useState("7")
+  const [creating, setCreating] = React.useState(false)
+
+  // Confirmations
+  const [deletePolicyTarget, setDeletePolicyTarget] =
+    React.useState<BackupPolicyRecord | null>(null)
+  const [restoreTarget, setRestoreTarget] =
+    React.useState<BackupRunRecord | null>(null)
+
+  const serviceById = React.useMemo(
+    () => new Map(services.map((s) => [s.id, s])),
+    [services]
+  )
 
   const loadData = React.useCallback(async () => {
-    const [svcRes, polRes, runRes] = await Promise.all([
-      fetch("/api/upberth/services", { cache: "no-store" }),
+    const [polRes, runRes] = await Promise.all([
       fetch("/api/upberth/backups/policies", { cache: "no-store" }),
       fetch("/api/upberth/backups/runs", { cache: "no-store" }),
     ])
-    if (svcRes.ok) {
-      const s = (await svcRes.json()) as { services: ManagedServiceRecord[] }
-      setServices(s.services)
-      setServiceId((prev) => prev || s.services[0]?.id || "")
-    }
     if (polRes.ok) {
       const p = (await polRes.json()) as { policies: BackupPolicyRecord[] }
       setPolicies(p.policies)
@@ -363,30 +176,83 @@ export function BackupsPanel() {
 
   React.useEffect(() => {
     let active = true
-    ;(async () => {
-      if (active) await loadData()
-    })()
+    let inFlight = false
+    const tick = async () => {
+      if (!active || inFlight || document.hidden) return
+      inFlight = true
+      try {
+        await loadData()
+      } finally {
+        inFlight = false
+      }
+    }
+    void tick()
+    const timer = window.setInterval(() => {
+      void tick()
+    }, 5_000)
     return () => {
       active = false
+      window.clearInterval(timer)
     }
   }, [loadData])
 
+  function openCreateModal() {
+    setServiceId((prev) => services.some((service) => service.id === prev) ? prev : services[0]?.id ?? "")
+    setName("")
+    setCreateOpen(true)
+  }
+
   async function createPolicy(e: React.FormEvent) {
     e.preventDefault()
-    const res = await fetch("/api/upberth/backups/policies", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        service_id: serviceId,
-        name: name.trim(),
-        s3_bucket: bucket.trim(),
-        schedule_cron: cron.trim(),
-      }),
-    })
+    setCreating(true)
+    try {
+      const res = await fetch("/api/upberth/backups/policies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          service_id: serviceId,
+          name: name.trim(),
+          s3_bucket: bucket.trim(),
+          s3_endpoint: endpoint.trim() || null,
+          schedule_cron: cron.trim(),
+          retention_count: Number(retention) || 7,
+        }),
+      })
+      if (res.ok) {
+        setCreateOpen(false)
+        setName("")
+        toast.add({ type: "success", title: "Backup policy created" })
+        await loadData()
+      } else {
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        toast.add({
+          type: "error",
+          title: "Failed to create backup policy",
+          description: data.error,
+        })
+      }
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  async function deletePolicy() {
+    if (!deletePolicyTarget) return
+    const res = await fetch(
+      `/api/upberth/backups/policies/${deletePolicyTarget.id}`,
+      { method: "DELETE" }
+    )
     if (res.ok) {
-      setName("")
-      setBucket("")
+      const deletedName = deletePolicyTarget.name
+      setDeletePolicyTarget(null)
+      toast.add({
+        type: "success",
+        title: "Backup policy deleted",
+        description: deletedName,
+      })
       await loadData()
+    } else {
+      toast.add({ type: "error", title: "Failed to delete backup policy" })
     }
   }
 
@@ -395,256 +261,575 @@ export function BackupsPanel() {
       method: "POST",
     })
     if (res.ok) {
-      setNotice("Backup run dispatched to target node.")
+      toast.add({
+        type: "success",
+        title: "Backup run dispatched",
+        description: "Sent to target node.",
+      })
       await loadData()
+    } else {
+      toast.add({ type: "error", title: "Failed to dispatch backup" })
     }
   }
 
-  async function restoreRun(runId: string) {
-    const res = await fetch(`/api/upberth/backups/runs/${runId}/restore`, {
+  async function confirmRestore() {
+    if (!restoreTarget) return
+    const target = restoreTarget
+    setRestoreTarget(null)
+    const res = await fetch(`/api/upberth/backups/runs/${target.id}/restore`, {
       method: "POST",
     })
-    const data = await res.json()
-    setNotice(
-      res.ok
-        ? `Restore dispatched (run ${runId.slice(0, 8)}).`
-        : (data.error ?? "Restore failed")
-    )
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
+    if (res.ok) {
+      toast.add({
+        type: "success",
+        title: "Restore dispatched",
+        description: `Run ${target.id.slice(0, 8)}`,
+      })
+    } else {
+      toast.add({
+        type: "error",
+        title: "Restore failed",
+        description: data.error,
+      })
+    }
   }
 
+  const succeededRuns = runs.filter((r) => r.status === "succeeded").length
+  const latestRun = runs[0] ?? null
+  const selectedService = serviceById.get(serviceId)
+  const cronPreset = BACKUP_PRESET_SET.has(cron.trim()) ? cron.trim() : "custom"
+  const cronPresetLabel =
+    BACKUP_CRON_PRESETS.find((p) => p.value === cronPreset)?.label ??
+    "Custom cron"
+
   return (
-    <div className="flex flex-col gap-4">
-      {notice && (
-        <Alert>
-          <HardDriveIcon />
-          <AlertTitle>Backup status</AlertTitle>
-          <AlertDescription>{notice}</AlertDescription>
-        </Alert>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="font-heading text-lg font-semibold tracking-tight">
+          Backups
+        </h1>
+        <Button
+          size="sm"
+          disabled={servicesStatus !== "ready" || services.length === 0}
+          onClick={openCreateModal}
+        >
+          <PlusIcon data-icon="inline-start" />
+          New Policy
+        </Button>
+      </div>
+
+      {servicesStatus !== "ready" ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" role="status">
+          {servicesStatus === "loading" ? "Loading managed services?" : "Unable to load managed services. Backup policies need a target service."}
+          {servicesStatus === "error" && (
+            <Button size="sm" variant="outline" disabled={refreshing} onClick={onRetryServices}>Retry loading services</Button>
+          )}
+        </div>
+      ) : services.length === 0 && (
+        <p className="text-xs text-muted-foreground">A managed service is required to create a backup policy.</p>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Create S3 Backup Policy</CardTitle>
-          <CardDescription>
-            Schedule automated database &amp; volume dumps with retention and
-            one-click restore.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={createPolicy} className="flex flex-col gap-3">
-            <FieldGroup className="grid gap-3 sm:grid-cols-4">
-              <Field>
-                <FieldLabel>Managed Service</FieldLabel>
-                <Select
-                  value={serviceId}
-                  onValueChange={(v) => setServiceId(v ?? "")}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Select service" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {services.map((s) => (
-                        <SelectItem key={s.id} value={s.id}>
-                          {s.name} ({s.kind})
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="bp-name">Policy Name</FieldLabel>
-                <Input
-                  id="bp-name"
-                  required
-                  placeholder="Nightly Postgres"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="bp-bucket">S3 Bucket</FieldLabel>
-                <Input
-                  id="bp-bucket"
-                  required
-                  placeholder="upberth-backups"
-                  className="font-mono"
-                  value={bucket}
-                  onChange={(e) => setBucket(e.target.value)}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="bp-cron">Cron Schedule</FieldLabel>
-                <Input
-                  id="bp-cron"
-                  value={cron}
-                  className="font-mono"
-                  onChange={(e) => setCron(e.target.value)}
-                />
-              </Field>
-            </FieldGroup>
-            <div className="flex justify-end">
-              <Button
-                type="submit"
-                size="sm"
-                disabled={services.length === 0 || !serviceId}
-              >
-                <PlusIcon data-icon="inline-start" />
-                Save Policy
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+      {/* 3-column summary strip */}
+      <section className="grid grid-cols-1 gap-px border bg-border sm:grid-cols-3">
+        <div className="flex flex-col justify-between gap-2 bg-card p-4">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>Backup Policies</span>
+            <HardDriveIcon className="size-3.5" />
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <span className="font-heading text-xl font-semibold tabular-nums">
+              {policies.length}
+            </span>
+            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+              {servicesStatus === "ready" && `across ${services.length} service${services.length === 1 ? "" : "s"}`}
+            </span>
+          </div>
+        </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Backup Policies ({policies.length})</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {policies.length === 0 ? (
-              <Empty className="border">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <HardDriveIcon />
-                  </EmptyMedia>
-                  <EmptyTitle>No backup policies</EmptyTitle>
-                  <EmptyDescription>
-                    Create a managed service first, then attach an S3 policy.
-                  </EmptyDescription>
-                </EmptyHeader>
-              </Empty>
-            ) : (
+        <div className="flex flex-col justify-between gap-2 bg-card p-4">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>Backup Runs</span>
+            <HistoryIcon className="size-3.5" />
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <span className="font-heading text-xl font-semibold tabular-nums">
+              {runs.length}
+            </span>
+            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+              {succeededRuns} succeeded
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-col justify-between gap-2 bg-card p-4">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>Last Backup</span>
+            <ClockIcon className="size-3.5" />
+          </div>
+          <div className="flex flex-col gap-1">
+            <StatusIndicator
+              status={latestRun?.status ?? "idle"}
+              label={latestRun?.status ?? "Never run"}
+            />
+            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+              {formatShortTime(latestRun?.started_at ?? null)}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <Tabs defaultValue="policies" className="gap-4">
+        <div className="border-b">
+          <TabsList variant="line" className="h-9 gap-2 p-0">
+            <TabsTrigger value="policies" className="px-2">
+              <HardDriveIcon data-icon="inline-start" />
+              Policies
+            </TabsTrigger>
+            <TabsTrigger value="history" className="px-2">
+              <HistoryIcon data-icon="inline-start" />
+              History
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        <TabsContent value="policies">
+          {policies.length === 0 ? (
+            <Empty className="border bg-card py-12">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <HardDriveIcon />
+                </EmptyMedia>
+                <EmptyTitle>No backup policies yet</EmptyTitle>
+                <EmptyDescription>
+                  {servicesStatus !== "ready"
+                    ? "Choose a managed service once the service list is available."
+                    : services.length === 0
+                    ? "Provision a managed service first, then attach an S3 backup schedule."
+                    : "Schedule automated encrypted dumps to S3-compatible storage."}
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                {servicesStatus !== "ready" ? null : services.length === 0 ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    render={<Link href="/services" />}
+                  >
+                    <DatabaseIcon data-icon="inline-start" />
+                    Provision a service
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={openCreateModal}
+                  >
+                    <PlusIcon data-icon="inline-start" />
+                    New Policy
+                  </Button>
+                )}
+              </EmptyContent>
+            </Empty>
+          ) : (
+            <div className="border bg-card">
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Policy</TableHead>
+                    <TableHead>Service</TableHead>
                     <TableHead>Schedule</TableHead>
-                    <TableHead className="w-24" />
+                    <TableHead>Destination</TableHead>
+                    <TableHead>Retention</TableHead>
+                    <TableHead className="w-28" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {policies.map((p) => (
-                    <TableRow key={p.id}>
-                      <TableCell>
-                        <div className="flex flex-col">
-                          <span className="font-medium">{p.name}</span>
-                          <span className="font-mono text-xs text-muted-foreground">
-                            s3://{p.s3_bucket}/{p.s3_prefix}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {p.schedule_cron}
-                      </TableCell>
-                      <TableCell>
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => runNow(p.id)}
-                        >
-                          <PlayIcon data-icon="inline-start" />
-                          Run
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {policies.map((p) => {
+                    const svc = serviceById.get(p.service_id)
+                    return (
+                      <TableRow key={p.id}>
+                        <TableCell className="font-medium">{p.name}</TableCell>
+                        <TableCell>
+                          {svc ? (
+                            <Link
+                              href={`/services/${svc.id}`}
+                              className="hover:underline"
+                            >
+                              {svc.name}
+                            </Link>
+                          ) : (
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {p.service_id.slice(0, 8)}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">
+                          {p.schedule_cron}
+                        </TableCell>
+                        <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
+                          s3://{p.s3_bucket}/{p.s3_prefix}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                          {p.retention_count} copies
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => void runNow(p.id)}
+                            >
+                              <PlayIcon data-icon="inline-start" />
+                              Run
+                            </Button>
+                            <Button
+                              size="icon-xs"
+                              variant="ghost"
+                              aria-label={`Delete ${p.name}`}
+                              onClick={() => setDeletePolicyTarget(p)}
+                            >
+                              <Trash2Icon />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
                 </TableBody>
               </Table>
-            )}
-          </CardContent>
-        </Card>
+            </div>
+          )}
+        </TabsContent>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Backup History ({runs.length})</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {runs.length === 0 ? (
-              <Empty className="border">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <HardDriveIcon />
-                  </EmptyMedia>
-                  <EmptyTitle>No backup runs yet</EmptyTitle>
-                  <EmptyDescription>
-                    Click Run on a policy to execute a backup immediately.
-                  </EmptyDescription>
-                </EmptyHeader>
-              </Empty>
-            ) : (
+        <TabsContent value="history">
+          {runs.length === 0 ? (
+            <Empty className="border bg-card py-12">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <HistoryIcon />
+                </EmptyMedia>
+                <EmptyTitle>No backup runs yet</EmptyTitle>
+                <EmptyDescription>
+                  Trigger a backup from a policy to create a restorable archive.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <div className="border bg-card">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Object</TableHead>
+                    <TableHead>Service</TableHead>
+                    <TableHead>Archive</TableHead>
+                    <TableHead>Size</TableHead>
                     <TableHead>Status</TableHead>
+                    <TableHead>Started</TableHead>
                     <TableHead className="w-24" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {runs.map((r) => (
-                    <TableRow key={r.id}>
-                      <TableCell className="font-mono text-xs">
-                        <div className="max-w-52 truncate">{r.object_key}</div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            r.status === "succeeded"
-                              ? "default"
-                              : r.status === "failed"
-                                ? "destructive"
-                                : "secondary"
-                          }
-                        >
-                          {r.status}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={r.status !== "succeeded"}
-                          onClick={() => restoreRun(r.id)}
-                        >
-                          <RotateCcwIcon data-icon="inline-start" />
-                          Restore
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {runs.map((r) => {
+                    const svc = serviceById.get(r.service_id)
+                    return (
+                      <TableRow key={r.id}>
+                        <TableCell className="font-medium">
+                          {svc ? (
+                            <Link
+                              href={`/services/${svc.id}`}
+                              className="hover:underline"
+                            >
+                              {svc.name}
+                            </Link>
+                          ) : (
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {r.service_id.slice(0, 8)}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
+                          {r.object_key}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                          {formatBytes(r.size_bytes)}
+                        </TableCell>
+                        <TableCell>
+                          <StatusIndicator status={r.status} />
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                          {formatShortTime(r.started_at)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={r.status !== "succeeded"}
+                            onClick={() => setRestoreTarget(r)}
+                          >
+                            <RotateCcwIcon data-icon="inline-start" />
+                            Restore
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
                 </TableBody>
               </Table>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
+
+      {/* Create Policy Modal */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>New S3 Backup Policy</DialogTitle>
+            <DialogDescription>
+              Schedule automated encrypted database dumps to S3-compatible
+              storage.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={createPolicy} className="flex flex-col gap-4">
+            <FieldGroup>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel>Managed Service</FieldLabel>
+                  <Select
+                    value={serviceId}
+                    onValueChange={(v) => setServiceId(v ?? "")}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue>
+                        {selectedService
+                          ? `${selectedService.name} (${selectedService.kind})`
+                          : "Select service"}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {services.map((s) => (
+                          <SelectItem key={s.id} value={s.id}>
+                            {s.name} ({s.kind})
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="bp-name">Policy Name</FieldLabel>
+                  <Input
+                    id="bp-name"
+                    required
+                    placeholder="Nightly Postgres"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </Field>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Field>
+                  <FieldLabel>Frequency</FieldLabel>
+                  <Select
+                    value={cronPreset}
+                    onValueChange={(v) => {
+                      if (v && v !== "custom") setCron(v)
+                    }}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue>{cronPresetLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {BACKUP_CRON_PRESETS.map((p) => (
+                          <SelectItem key={p.value} value={p.value}>
+                            {p.label}
+                          </SelectItem>
+                        ))}
+                        <SelectItem value="custom">Custom cron</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="bp-cron">Cron (UTC)</FieldLabel>
+                  <Input
+                    id="bp-cron"
+                    required
+                    className="font-mono"
+                    value={cron}
+                    onChange={(e) => setCron(e.target.value)}
+                  />
+                </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="bp-ret">Retention</FieldLabel>
+                  <Input
+                    id="bp-ret"
+                    type="number"
+                    min={1}
+                    max={365}
+                    className="font-mono tabular-nums"
+                    value={retention}
+                    onChange={(e) => setRetention(e.target.value)}
+                  />
+                </Field>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="bp-bucket">S3 Bucket</FieldLabel>
+                  <Input
+                    id="bp-bucket"
+                    required
+                    placeholder="upberth-backups"
+                    className="font-mono"
+                    value={bucket}
+                    onChange={(e) => setBucket(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="bp-endpoint">
+                    S3 Endpoint (optional)
+                  </FieldLabel>
+                  <Input
+                    id="bp-endpoint"
+                    placeholder="http://127.0.0.1:18333"
+                    className="font-mono"
+                    value={endpoint}
+                    onChange={(e) => setEndpoint(e.target.value)}
+                  />
+                </Field>
+              </div>
+            </FieldGroup>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setCreateOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={creating || !serviceId}
+              >
+                <PlusIcon data-icon="inline-start" />
+                {creating ? "Saving..." : "Save Policy"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Policy Confirmation */}
+      <AlertDialog
+        open={Boolean(deletePolicyTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeletePolicyTarget(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Delete policy &ldquo;{deletePolicyTarget?.name}&rdquo;?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Scheduled backups for this policy will stop. Previously stored
+              archives in S3 will not be removed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              size="sm"
+              variant="destructive"
+              onClick={() => void deletePolicy()}
+            >
+              Delete Policy
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Restore Confirmation */}
+      <AlertDialog
+        open={Boolean(restoreTarget)}
+        onOpenChange={(open) => {
+          if (!open) setRestoreTarget(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restore from backup archive?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This restores{" "}
+              <code className="font-mono">{restoreTarget?.object_key}</code>{" "}
+              into the target service and may overwrite existing data.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              size="sm"
+              variant="destructive"
+              onClick={() => void confirmRestore()}
+            >
+              Restore Now
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
 
 export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
+  const [activeTab, setActiveTab] = React.useState("metrics")
   const [selectedNodeId, setSelectedNodeId] = React.useState(
     nodes[0]?.node_id ?? ""
   )
   const [samples, setSamples] = React.useState<MetricSampleRecord[]>([])
   const [rules, setRules] = React.useState<AlertRuleRecord[]>([])
   const [events, setEvents] = React.useState<AlertEventRecord[]>([])
+  const [alertStatus, setAlertStatus] = React.useState<"loading" | "ready" | "error">("loading")
   const [channels, setChannels] = React.useState<NotificationChannelPublic[]>(
     []
   )
 
+  // Modals
+  const [ruleModalOpen, setRuleModalOpen] = React.useState(false)
   const [ruleName, setRuleName] = React.useState("")
   const [ruleMetric, setRuleMetric] = React.useState("cpu_percent")
   const [ruleThreshold, setRuleThreshold] = React.useState("85")
+  const [savingRule, setSavingRule] = React.useState(false)
 
+  const [channelModalOpen, setChannelModalOpen] = React.useState(false)
   const [chName, setChName] = React.useState("")
   const [chKind, setChKind] = React.useState("discord")
   const [chUrl, setChUrl] = React.useState("")
   const [chSecret, setChSecret] = React.useState("")
-  const [notice, setNotice] = React.useState<string | null>(null)
+  const [savingChannel, setSavingChannel] = React.useState(false)
+
+  // Delete confirmations
+  const [deleteRuleTarget, setDeleteRuleTarget] =
+    React.useState<AlertRuleRecord | null>(null)
+  const [deleteChannelTarget, setDeleteChannelTarget] =
+    React.useState<NotificationChannelPublic | null>(null)
+
+  const effectiveNodeId =
+    selectedNodeId && nodes.some((n) => n.node_id === selectedNodeId)
+      ? selectedNodeId
+      : (nodes[0]?.node_id ?? "")
+
+  const selectedNode = nodes.find((n) => n.node_id === effectiveNodeId) ?? null
 
   const loadData = React.useCallback(async () => {
     const reqs: Promise<Response>[] = [
@@ -652,23 +837,32 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
       fetch("/api/upberth/alerts/events", { cache: "no-store" }),
       fetch("/api/upberth/notifications/channels", { cache: "no-store" }),
     ]
-    if (selectedNodeId) {
+    if (effectiveNodeId) {
       reqs.push(
-        fetch(`/api/upberth/nodes/${selectedNodeId}/metrics?limit=24`, {
+        fetch(`/api/upberth/nodes/${effectiveNodeId}/metrics?limit=30`, {
           cache: "no-store",
         })
       )
     }
-    const [ruleRes, evRes, chRes, metRes] = await Promise.all(reqs)
-    if (ruleRes.ok) {
-      setRules(((await ruleRes.json()) as { rules: AlertRuleRecord[] }).rules)
+    const [ruleResult, eventResult, channelResult, metricResult] =
+      await Promise.allSettled(reqs)
+    const ruleRes = ruleResult.status === "fulfilled" ? ruleResult.value : null
+    const evRes = eventResult.status === "fulfilled" ? eventResult.value : null
+    const chRes = channelResult.status === "fulfilled" ? channelResult.value : null
+    const metRes = metricResult?.status === "fulfilled" ? metricResult.value : null
+    try {
+      if (!ruleRes?.ok || !evRes?.ok) throw new Error("Unable to load alerts")
+      const [ruleData, eventData] = await Promise.all([
+        ruleRes.json() as Promise<{ rules: AlertRuleRecord[] }>,
+        evRes.json() as Promise<{ events: AlertEventRecord[] }>,
+      ])
+      setRules(ruleData.rules)
+      setEvents(eventData.events)
+      setAlertStatus("ready")
+    } catch {
+      setAlertStatus("error")
     }
-    if (evRes.ok) {
-      setEvents(
-        ((await evRes.json()) as { events: AlertEventRecord[] }).events
-      )
-    }
-    if (chRes.ok) {
+    if (chRes?.ok) {
       setChannels(
         (
           (await chRes.json()) as {
@@ -682,52 +876,121 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
         ((await metRes.json()) as { samples: MetricSampleRecord[] }).samples
       )
     }
-  }, [selectedNodeId])
+  }, [effectiveNodeId])
 
   React.useEffect(() => {
     let active = true
-    ;(async () => {
-      if (active) await loadData()
-    })()
+    let inFlight = false
+    const tick = async () => {
+      if (!active || inFlight || document.hidden) return
+      inFlight = true
+      try {
+        await loadData()
+      } finally {
+        inFlight = false
+      }
+    }
+    void tick()
+    const timer = window.setInterval(() => {
+      void tick()
+    }, 5_000)
     return () => {
       active = false
+      window.clearInterval(timer)
     }
   }, [loadData])
 
   async function addRule(e: React.FormEvent) {
     e.preventDefault()
-    const res = await fetch("/api/upberth/alerts/rules", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: ruleName.trim(),
-        metric: ruleMetric,
-        threshold: Number(ruleThreshold) || 85,
-      }),
+    setSavingRule(true)
+    try {
+      const res = await fetch("/api/upberth/alerts/rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: ruleName.trim(),
+          metric: ruleMetric,
+          threshold: Number(ruleThreshold) || 85,
+        }),
+      })
+      if (res.ok) {
+        setRuleModalOpen(false)
+        setRuleName("")
+        toast.add({ type: "success", title: "Alert rule created" })
+        await loadData()
+      } else {
+        toast.add({ type: "error", title: "Failed to create alert rule" })
+      }
+    } finally {
+      setSavingRule(false)
+    }
+  }
+
+  async function confirmDeleteRule() {
+    if (!deleteRuleTarget) return
+    const target = deleteRuleTarget
+    setDeleteRuleTarget(null)
+    const res = await fetch(`/api/upberth/alerts/rules/${target.id}`, {
+      method: "DELETE",
     })
     if (res.ok) {
-      setRuleName("")
+      toast.add({
+        type: "success",
+        title: "Alert rule deleted",
+        description: target.name,
+      })
       await loadData()
+    } else {
+      toast.add({ type: "error", title: "Failed to delete alert rule" })
     }
   }
 
   async function addChannel(e: React.FormEvent) {
     e.preventDefault()
-    const res = await fetch("/api/upberth/notifications/channels", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: chName.trim(),
-        kind: chKind,
-        target_url: chUrl.trim(),
-        signing_secret: chSecret.trim() || null,
-      }),
-    })
+    setSavingChannel(true)
+    try {
+      const res = await fetch("/api/upberth/notifications/channels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: chName.trim(),
+          kind: chKind,
+          target_url: chUrl.trim(),
+          signing_secret: chSecret.trim() || null,
+        }),
+      })
+      if (res.ok) {
+        setChannelModalOpen(false)
+        setChName("")
+        setChUrl("")
+        setChSecret("")
+        toast.add({ type: "success", title: "Notification channel added" })
+        await loadData()
+      } else {
+        toast.add({ type: "error", title: "Failed to add channel" })
+      }
+    } finally {
+      setSavingChannel(false)
+    }
+  }
+
+  async function confirmDeleteChannel() {
+    if (!deleteChannelTarget) return
+    const target = deleteChannelTarget
+    setDeleteChannelTarget(null)
+    const res = await fetch(
+      `/api/upberth/notifications/channels/${target.id}`,
+      { method: "DELETE" }
+    )
     if (res.ok) {
-      setChName("")
-      setChUrl("")
-      setChSecret("")
+      toast.add({
+        type: "success",
+        title: "Channel removed",
+        description: target.name,
+      })
       await loadData()
+    } else {
+      toast.add({ type: "error", title: "Failed to remove channel" })
     }
   }
 
@@ -736,38 +999,36 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
       `/api/upberth/notifications/channels/${channelId}/test`,
       { method: "POST" }
     )
-    const data = await res.json()
-    setNotice(
-      res.ok ? "Test notification sent." : (data.error ?? "Test delivery failed")
-    )
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
+    if (res.ok) {
+      toast.add({ type: "success", title: "Test notification sent" })
+    } else {
+      toast.add({
+        type: "error",
+        title: "Test delivery failed",
+        description: data.error,
+      })
+    }
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      {notice && (
-        <Alert>
-          <BellIcon />
-          <AlertTitle>Notification status</AlertTitle>
-          <AlertDescription>{notice}</AlertDescription>
-        </Alert>
-      )}
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-heading text-lg font-semibold tracking-tight">
+          Observability
+        </h1>
 
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <CardTitle>Host Metrics History</CardTitle>
-              <CardDescription>
-                CPU &amp; Memory samples recorded from live agent heartbeats.
-              </CardDescription>
-            </div>
-            {nodes.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {activeTab === "metrics" && nodes.length > 0 && (
+            <>
               <Select
-                value={selectedNodeId}
+                value={effectiveNodeId}
                 onValueChange={(v) => setSelectedNodeId(v ?? "")}
               >
-                <SelectTrigger className="w-48">
-                  <SelectValue placeholder="Select node" />
+                <SelectTrigger size="sm" className="w-44">
+                  <SelectValue>
+                    {selectedNode?.node_name ?? "Select node"}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
@@ -779,219 +1040,547 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                   </SelectGroup>
                 </SelectContent>
               </Select>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void loadData()}
+              >
+                <RefreshCwIcon data-icon="inline-start" />
+                Refresh
+              </Button>
+            </>
+          )}
+
+          {activeTab === "rules" && (
+            <Button size="sm" onClick={() => setRuleModalOpen(true)}>
+              <PlusIcon data-icon="inline-start" />
+              New Rule
+            </Button>
+          )}
+
+          {activeTab === "channels" && (
+            <Button size="sm" onClick={() => setChannelModalOpen(true)}>
+              <PlusIcon data-icon="inline-start" />
+              Add Channel
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) => setActiveTab(String(v))}
+        className="gap-5"
+      >
+        <div className="border-b">
+          <TabsList variant="line" className="h-9 flex-wrap gap-2 p-0">
+            <TabsTrigger value="metrics" className="px-2">
+              <ActivityIcon data-icon="inline-start" />
+              Metrics
+            </TabsTrigger>
+            <TabsTrigger value="rules" className="px-2">
+              <ShieldAlertIcon data-icon="inline-start" />
+              Alert Rules
+            </TabsTrigger>
+            <TabsTrigger value="events" className="px-2">
+              <AlertTriangleIcon data-icon="inline-start" />
+              Alert Events
+            </TabsTrigger>
+            <TabsTrigger value="channels" className="px-2">
+              <BellIcon data-icon="inline-start" />
+              Channels
+            </TabsTrigger>
+          </TabsList>
+        </div>
+
+        {/* METRICS TAB */}
+        <TabsContent value="metrics">
           {samples.length === 0 ? (
-            <Empty className="border">
+            <Empty className="border bg-card py-12">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <ActivityIcon />
                 </EmptyMedia>
                 <EmptyTitle>No telemetry samples yet</EmptyTitle>
                 <EmptyDescription>
-                  Connect a node agent to collect time-series CPU and RAM
-                  metrics.
+                  Connect a node agent to collect CPU, Memory, Network, Load,
+                  and Disk metrics.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
-            <div className="flex h-28 items-end gap-1 border bg-muted/30 p-3">
-              {samples.map((s) => (
-                <div
-                  key={s.recorded_at}
-                  className="flex flex-1 flex-col items-center gap-1"
-                  title={`CPU ${s.cpu_usage_percent.toFixed(1)}%`}
+            <NodeMetricsGrid samples={samples} />
+          )}
+        </TabsContent>
+
+        {/* ALERT RULES TAB */}
+        <TabsContent value="rules">
+          {rules.length === 0 ? (
+            <Empty className="border bg-card py-12">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <ShieldAlertIcon />
+                </EmptyMedia>
+                <EmptyTitle>No alert rules configured</EmptyTitle>
+                <EmptyDescription>
+                  Trigger alerts automatically when node CPU or memory crosses a
+                  threshold.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setRuleModalOpen(true)}
                 >
-                  <div
-                    className="w-full bg-primary"
-                    style={{
-                      height: `${Math.max(6, Math.min(100, s.cpu_usage_percent))}%`,
-                    }}
-                  />
-                </div>
-              ))}
+                  <PlusIcon data-icon="inline-start" />
+                  New Rule
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : (
+            <div className="border bg-card">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Rule</TableHead>
+                    <TableHead>Metric</TableHead>
+                    <TableHead>Condition</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="w-12" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rules.map((r) => (
+                    <TableRow key={r.id}>
+                      <TableCell className="font-medium">{r.name}</TableCell>
+                      <TableCell>
+                        <Badge variant="outline">
+                          {METRIC_LABELS[r.metric] ?? r.metric}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                        &ge; {r.threshold}
+                        {r.metric === "temperature_celsius" ? "°C" : "%"}
+                      </TableCell>
+                      <TableCell>
+                        <StatusIndicator
+                          status={r.enabled ? "active" : "offline"}
+                          label={r.enabled ? "Enabled" : "Disabled"}
+                        />
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={`Delete ${r.name}`}
+                          onClick={() => setDeleteRuleTarget(r)}
+                        >
+                          <Trash2Icon />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </TabsContent>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Threshold Alert Rules ({rules.length})</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <form onSubmit={addRule} className="grid gap-2 sm:grid-cols-3">
-              <Input
-                required
-                placeholder="High CPU"
-                value={ruleName}
-                onChange={(e) => setRuleName(e.target.value)}
-              />
-              <Select
-                value={ruleMetric}
-                onValueChange={(v) => setRuleMetric(v ?? "cpu_percent")}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="cpu_percent">CPU %</SelectItem>
-                    <SelectItem value="memory_percent">Memory %</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <div className="flex gap-2">
-                <Input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={ruleThreshold}
-                  onChange={(e) => setRuleThreshold(e.target.value)}
-                />
-                <Button type="submit" size="sm">
-                  Add
-                </Button>
-              </div>
-            </form>
+        {/* ALERT EVENTS TAB */}
+        <TabsContent value="events">
+          {alertStatus !== "ready" ? (
+            <Empty className="border bg-card py-12">
+              <EmptyHeader>
+                <EmptyTitle>
+                  {alertStatus === "loading" ? "Loading alert events…" : "Unable to load alert events"}
+                </EmptyTitle>
+              </EmptyHeader>
+              {alertStatus === "error" && (
+                <EmptyContent>
+                  <Button size="sm" variant="outline" onClick={() => void loadData()}>
+                    Retry
+                  </Button>
+                </EmptyContent>
+              )}
+            </Empty>
+          ) : events.length === 0 ? (
+            <Empty className="border bg-card py-12">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <AlertTriangleIcon />
+                </EmptyMedia>
+                <EmptyTitle>No alert events triggered</EmptyTitle>
+                <EmptyDescription>
+                  {rules.length === 0
+                    ? "Set up an alert rule to start monitoring thresholds."
+                    : "Events appear here when an alert rule triggers."}
+                </EmptyDescription>
+              </EmptyHeader>
+              {rules.length === 0 && (
+                <EmptyContent>
+                  <Button size="sm" variant="outline" onClick={() => setActiveTab("rules")}>Go to Alert Rules</Button>
+                </EmptyContent>
+              )}
+            </Empty>
+          ) : (
+            <div className="border bg-card">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Node</TableHead>
+                    <TableHead>Metric</TableHead>
+                    <TableHead>Reading</TableHead>
+                    <TableHead>Message</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {events.map((ev) => (
+                    <TableRow key={ev.id}>
+                      <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                        {formatShortTime(ev.created_at)}
+                      </TableCell>
+                      <TableCell className="font-medium">
+                        <Link
+                          href={`/nodes/${ev.node_id}`}
+                          className="hover:underline"
+                        >
+                          {ev.node_name}
+                        </Link>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline">
+                          {METRIC_LABELS[ev.metric] ?? ev.metric}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-destructive tabular-nums">
+                        {ev.value.toFixed(1)}
+                        {ev.metric === "temperature_celsius" ? "°C" : "%"} &ge;{" "}
+                        {ev.threshold}
+                        {ev.metric === "temperature_celsius" ? "°C" : "%"}
+                      </TableCell>
+                      <TableCell className="max-w-md truncate text-xs text-muted-foreground">
+                        {ev.message}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </TabsContent>
 
-            {rules.map((r) => (
-              <div
-                key={r.id}
-                className="flex items-center justify-between border px-3 py-2 text-xs"
-              >
-                <div>
-                  <span className="font-medium">{r.name}</span>{" "}
-                  <span className="font-mono text-muted-foreground">
-                    ({r.metric} &ge; {r.threshold}%)
-                  </span>
-                </div>
+        {/* NOTIFICATION CHANNELS TAB */}
+        <TabsContent value="channels">
+          {channels.length === 0 ? (
+            <Empty className="border bg-card py-12">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <WebhookIcon />
+                </EmptyMedia>
+                <EmptyTitle>No notification channels yet</EmptyTitle>
+                <EmptyDescription>
+                  Connect Discord, Slack, or a signed webhook to receive alert
+                  deliveries.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
                 <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  onClick={async () => {
-                    await fetch(`/api/upberth/alerts/rules/${r.id}`, {
-                      method: "DELETE",
-                    })
-                    await loadData()
-                  }}
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setChannelModalOpen(true)}
                 >
-                  <Trash2Icon />
+                  <PlusIcon data-icon="inline-start" />
+                  Add Channel
                 </Button>
-              </div>
-            ))}
+              </EmptyContent>
+            </Empty>
+          ) : (
+            <div className="border bg-card">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Channel</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Signing</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="w-28" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {channels.map((ch) => (
+                    <TableRow key={ch.id}>
+                      <TableCell className="font-medium">{ch.name}</TableCell>
+                      <TableCell>
+                        <Badge variant="outline">
+                          {CHANNEL_LABELS[ch.kind] ?? ch.kind}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {ch.has_signing_secret ? "HMAC-SHA256" : "None"}
+                      </TableCell>
+                      <TableCell>
+                        <StatusIndicator
+                          status={ch.enabled ? "active" : "offline"}
+                          label={ch.enabled ? "Enabled" : "Disabled"}
+                        />
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => void sendTest(ch.id)}
+                          >
+                            <SendIcon data-icon="inline-start" />
+                            Test
+                          </Button>
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            aria-label={`Remove ${ch.name}`}
+                            onClick={() => setDeleteChannelTarget(ch)}
+                          >
+                            <Trash2Icon />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
 
-            {events.length > 0 && (
-              <div className="flex flex-col gap-1 pt-2">
-                <span className="font-heading text-xs font-medium">
-                  Recent Alert Events
-                </span>
-                {events.slice(0, 5).map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="border-l-2 border-destructive bg-muted/40 px-2 py-1 font-mono text-xs"
-                  >
-                    {ev.message}
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Notification Channels ({channels.length})</CardTitle>
-            <CardDescription>
-              Discord, Slack, or HMAC-SHA256 signed HTTP webhooks (URLs
-              encrypted at rest).
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <form onSubmit={addChannel} className="flex flex-col gap-2">
-              <div className="grid gap-2 sm:grid-cols-2">
+      {/* New Alert Rule Modal */}
+      <Dialog open={ruleModalOpen} onOpenChange={setRuleModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>New Alert Rule</DialogTitle>
+            <DialogDescription>
+              Fire an alert event when a node metric exceeds the threshold.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={addRule} className="flex flex-col gap-4">
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="rule-name">Rule Name</FieldLabel>
                 <Input
+                  id="rule-name"
                   required
-                  placeholder="Ops Channel"
-                  value={chName}
-                  onChange={(e) => setChName(e.target.value)}
+                  placeholder="High CPU"
+                  value={ruleName}
+                  onChange={(e) => setRuleName(e.target.value)}
                 />
-                <Select
-                  value={chKind}
-                  onValueChange={(v) => setChKind(v ?? "discord")}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="discord">Discord</SelectItem>
-                      <SelectItem value="slack">Slack</SelectItem>
-                      <SelectItem value="webhook">Signed Webhook</SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
+              </Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field>
+                  <FieldLabel>Metric</FieldLabel>
+                  <Select
+                    value={ruleMetric}
+                    onValueChange={(v) => setRuleMetric(v ?? "cpu_percent")}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue>
+                        {METRIC_LABELS[ruleMetric] ?? ruleMetric}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="cpu_percent">CPU %</SelectItem>
+                        <SelectItem value="memory_percent">Memory %</SelectItem>
+                        <SelectItem value="temperature_celsius">
+                          Temperature (°C)
+                        </SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="rule-threshold">
+                    Threshold (
+                    {ruleMetric === "temperature_celsius" ? "°C" : "%"})
+                  </FieldLabel>
+                  <Input
+                    id="rule-threshold"
+                    type="number"
+                    min={1}
+                    max={ruleMetric === "temperature_celsius" ? 150 : 100}
+                    required
+                    className="font-mono tabular-nums"
+                    value={ruleThreshold}
+                    onChange={(e) => setRuleThreshold(e.target.value)}
+                  />
+                </Field>
               </div>
-              <Input
-                required
-                placeholder="https://discord.com/api/webhooks/..."
-                className="font-mono"
-                value={chUrl}
-                onChange={(e) => setChUrl(e.target.value)}
-              />
-              <div className="flex gap-2">
+            </FieldGroup>
+            <DialogFooter>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setRuleModalOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={savingRule}>
+                <PlusIcon data-icon="inline-start" />
+                {savingRule ? "Saving..." : "Create Rule"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Add Notification Channel Modal */}
+      <Dialog open={channelModalOpen} onOpenChange={setChannelModalOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Add Notification Channel</DialogTitle>
+            <DialogDescription>
+              Deliver real-time alerts to Discord, Slack, or a custom webhook.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={addChannel} className="flex flex-col gap-4">
+            <FieldGroup>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="ch-name">Channel Name</FieldLabel>
+                  <Input
+                    id="ch-name"
+                    required
+                    placeholder="Ops Alerts"
+                    value={chName}
+                    onChange={(e) => setChName(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel>Provider</FieldLabel>
+                  <Select
+                    value={chKind}
+                    onValueChange={(v) => setChKind(v ?? "discord")}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue>
+                        {CHANNEL_LABELS[chKind] ?? chKind}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="discord">Discord</SelectItem>
+                        <SelectItem value="slack">Slack</SelectItem>
+                        <SelectItem value="webhook">Signed Webhook</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
+
+              <Field>
+                <FieldLabel htmlFor="ch-url">Webhook URL</FieldLabel>
                 <Input
-                  placeholder="Optional HMAC signing secret"
+                  id="ch-url"
+                  type="url"
+                  required
+                  placeholder="https://discord.com/api/webhooks/..."
+                  className="font-mono"
+                  value={chUrl}
+                  onChange={(e) => setChUrl(e.target.value)}
+                />
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="ch-secret">
+                  HMAC Signing Secret (optional)
+                </FieldLabel>
+                <Input
+                  id="ch-secret"
+                  type="password"
+                  placeholder="Used to sign X-Upberth-Signature"
                   className="font-mono"
                   value={chSecret}
                   onChange={(e) => setChSecret(e.target.value)}
                 />
-                <Button type="submit" size="sm">
-                  Add
-                </Button>
-              </div>
-            </form>
-
-            {channels.map((ch) => (
-              <div
-                key={ch.id}
-                className="flex items-center justify-between border px-3 py-2 text-xs"
+              </Field>
+            </FieldGroup>
+            <DialogFooter>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setChannelModalOpen(false)}
               >
-                <div className="flex items-center gap-2">
-                  <span className="font-medium">{ch.name}</span>
-                  <Badge variant="outline">{ch.kind}</Badge>
-                </div>
-                <div className="flex items-center gap-1">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => sendTest(ch.id)}
-                  >
-                    <SendIcon data-icon="inline-start" />
-                    Test
-                  </Button>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    onClick={async () => {
-                      await fetch(
-                        `/api/upberth/notifications/channels/${ch.id}`,
-                        { method: "DELETE" }
-                      )
-                      await loadData()
-                    }}
-                  >
-                    <Trash2Icon />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={savingChannel}>
+                <PlusIcon data-icon="inline-start" />
+                {savingChannel ? "Adding..." : "Add Channel"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Rule Confirmation */}
+      <AlertDialog
+        open={Boolean(deleteRuleTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteRuleTarget(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Delete alert rule &ldquo;{deleteRuleTarget?.name}&rdquo;?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This rule will stop evaluating incoming node metrics.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              size="sm"
+              variant="destructive"
+              onClick={() => void confirmDeleteRule()}
+            >
+              Delete Rule
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Delete Channel Confirmation */}
+      <AlertDialog
+        open={Boolean(deleteChannelTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteChannelTarget(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Remove channel &ldquo;{deleteChannelTarget?.name}&rdquo;?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Alerts will no longer be delivered to this destination.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              size="sm"
+              variant="destructive"
+              onClick={() => void confirmDeleteChannel()}
+            >
+              Remove Channel
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

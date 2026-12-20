@@ -15,6 +15,7 @@ services:
       retries: 10
 
   server:
+    image: ${UPBERTH_SERVER_IMAGE:-ghcr.io/nxdus/upberth-server:latest}
     build:
       context: .
       dockerfile: deploy/Dockerfile.server
@@ -33,6 +34,7 @@ services:
       - "8080:8080"
 
   web:
+    image: ${UPBERTH_WEB_IMAGE:-ghcr.io/nxdus/upberth-web:latest}
     build:
       context: .
       dockerfile: deploy/Dockerfile.web
@@ -41,6 +43,7 @@ services:
       - server
     environment:
       UPBERTH_API_URL: http://server:8080
+      UPBERTH_DOMAIN_CONNECT_SIGNER_URL: ${UPBERTH_DOMAIN_CONNECT_SIGNER_URL:-}
     ports:
       - "3000:3000"
 

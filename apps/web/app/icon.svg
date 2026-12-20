@@ -1,0 +1,14 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <style>
+    .bg { fill: #09090b; }
+    .mark { fill: #ffffff; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #fafafa; }
+      .mark { fill: #09090b; }
+    }
+  </style>
+  <rect class="bg" width="512" height="512" rx="112" />
+  <g transform="translate(82 82) scale(0.68)">
+    <path class="mark" d="M84.4311 402.658C-17.7889 305.366 84.4311 41 84.4311 41C84.4311 41 133.212 254.899 253.078 253.814C372.212 252.736 427.569 41 427.569 41C427.569 41 529.789 305.366 427.569 402.658C330.43 495.114 181.57 495.114 84.4311 402.658Z" />
+  </g>
+</svg>

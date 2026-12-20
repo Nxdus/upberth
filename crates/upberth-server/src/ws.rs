@@ -104,8 +104,12 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                             arch = %hello.arch,
                             "Agent connected"
                         );
-                        connected_node_id = Some(hello.node_id);
+                        let node_id = hello.node_id;
+                        connected_node_id = Some(node_id);
                         state.register_node(hello, out_tx.clone()).await;
+                        state
+                            .mark_bootstrap_node(node_id, bound_node_id.is_none())
+                            .await;
 
                         let welcome = ServerMessage::Welcome(ServerWelcome {
                             protocol_version: PROTOCOL_VERSION,
@@ -159,11 +163,15 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                         }
                     }
                     Ok(AgentMessage::ReconcileRoutesAck(res)) => {
+                        if let Some(node_id) = connected_node_id {
+                            state.set_node_caddy_capability(node_id, res.success).await;
+                        }
                         if res.success {
                             info!(applied = res.applied_routes, "Agent reconciled Caddy routes");
                         } else {
                             warn!(error = ?res.error, "Agent failed to reconcile Caddy routes");
                         }
+                        state.resolve_pending_reconcile(res).await;
                     }
                     Ok(AgentMessage::ContainerActionResult(resp)) => {
                         state.resolve_pending_action(resp).await;
@@ -209,6 +217,17 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                     }
                     Ok(AgentMessage::DockerPruneResult(res)) => {
                         state.resolve_pending_prune(res).await;
+                    }
+                    Ok(AgentMessage::ProxyControlResult(res)) => {
+                        if let Some(node_id) = connected_node_id {
+                            state
+                                .set_node_caddy_capability(node_id, res.admin_reachable)
+                                .await;
+                        }
+                        state.resolve_pending_proxy_control(res).await;
+                    }
+                    Ok(AgentMessage::FanControlResult(res)) => {
+                        state.resolve_pending_fan_control(res).await;
                     }
                     Err(err) => {
                         warn!(error = %err, "Failed to decode AgentMessage");

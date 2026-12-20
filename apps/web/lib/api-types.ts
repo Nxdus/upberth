@@ -16,6 +16,7 @@ export interface AuthState {
   initialized: boolean
   user: UserSummary | null
   workspace: WorkspaceSummary | null
+  onboarding_completed: boolean
 }
 
 export interface ProjectRecord {
@@ -41,6 +42,8 @@ export interface ApplicationRecord {
   build_strategy: BuildStrategy
   git_repository: string | null
   git_branch: string | null
+  github_connection_id: string | null
+  github_repo_full_name: string | null
   image: string | null
   dockerfile_path: string | null
   compose_path: string | null
@@ -105,6 +108,12 @@ export interface EnvVarPublic {
   updated_at: string
 }
 
+export type RouteExposureMode =
+  | "domain"
+  | "local_port"
+  | "local_domain"
+  | "tailscale"
+
 export interface RouteRecord {
   id: string
   workspace_id: string
@@ -112,7 +121,11 @@ export interface RouteRecord {
   host: string
   path_prefix: string
   target_port: number
+  compose_service?: string | null
   auto_https: boolean
+  exposure_mode?: RouteExposureMode
+  listen_port?: number | null
+  tailscale_funnel?: boolean
   created_at: string
 }
 
@@ -155,6 +168,8 @@ export interface EnrollTokenResponse {
   token: string
   expires_at: string
   command: string
+  windows_command?: string
+  docker_command?: string
 }
 
 export interface RotateWebhookResponse {
@@ -179,6 +194,16 @@ export interface ManagedServiceRecord {
   username: string
   database_name: string
   created_at: string
+}
+
+export interface ServiceConnectionResponse {
+  service_id: string
+  connection_uri: string
+  internal_uri: string
+  username: string
+  password: string
+  database_name: string
+  host_port: number
 }
 
 export interface BackupPolicyRecord {
@@ -210,13 +235,29 @@ export interface BackupRunRecord {
   finished_at: string | null
 }
 
+export interface TemperatureSensor {
+  label: string
+  temperature_celsius: number
+  max_celsius?: number | null
+  critical_celsius?: number | null
+}
+
 export interface MetricSampleRecord {
   node_id: string
   cpu_usage_percent: number
   memory_used_bytes: number
   memory_total_bytes: number
+  disk_used_bytes: number
+  disk_total_bytes: number
+  network_rx_bytes_per_sec: number
+  network_tx_bytes_per_sec: number
+  load_avg_1m: number
+  load_avg_5m: number
+  load_avg_15m: number
   uptime_secs: number
   running_containers: number
+  max_temperature_celsius?: number | null
+  temperatures?: TemperatureSensor[]
   recorded_at: string
 }
 
@@ -305,4 +346,134 @@ export interface SystemVersionInfo {
     agent_version: string
     status: string
   }>
+}
+
+export interface NodeRouteItem {
+  id: string
+  application_id: string
+  application_name: string
+  project_id: string
+  host: string
+  path_prefix: string
+  target_port: number
+  auto_https: boolean
+  exposure_mode?: RouteExposureMode
+  listen_port?: number | null
+  tailscale_funnel?: boolean
+  created_at: string
+}
+
+export interface DockerPruneResponse {
+  request_id: string
+  success: boolean
+  output: string
+  error: string | null
+}
+
+export interface ReconcileNodeProxyResponse {
+  reconciled_routes: number
+  success: boolean
+  error: string | null
+}
+
+export interface ProxyControlResponse {
+  request_id: string
+  success: boolean
+  running: boolean
+  admin_reachable: boolean
+  output: string
+  error: string | null
+}
+
+export type FanControlMode = "auto" | "manual"
+
+export interface FanSensor {
+  id: string
+  label: string
+  rpm?: number | null
+  duty_percent?: number | null
+  mode: FanControlMode
+  controllable: boolean
+}
+
+export interface FanControlResponse {
+  request_id: string
+  success: boolean
+  supported: boolean
+  fans: FanSensor[]
+  error?: string | null
+}
+
+export interface DockerCleanupPolicyRecord {
+  node_id: string
+  workspace_id: string
+  enabled: boolean
+  schedule_cron: string
+  threshold_percent: number
+  include_build_cache: boolean
+  prune_volumes: boolean
+  last_run_at: string | null
+  last_run_status: string | null
+  last_run_output: string | null
+  updated_at: string
+}
+
+export type GitHubConnectionKind = "github_app" | "pat"
+
+export interface GitHubConnectionPublic {
+  id: string
+  workspace_id: string
+  kind: GitHubConnectionKind
+  name: string
+  account_login: string
+  account_avatar_url: string | null
+  app_id: number | null
+  app_slug: string | null
+  installation_id: number | null
+  install_url: string | null
+  html_url: string | null
+  status: "ready" | "pending_install" | string
+  automatic_webhook: boolean
+  created_at: string
+}
+
+export interface GitHubRepoSummary {
+  id: number
+  name: string
+  full_name: string
+  owner: string
+  private: boolean
+  default_branch: string
+  clone_url: string
+  html_url: string
+  description: string | null
+  language: string | null
+  updated_at: string | null
+}
+
+export interface GitHubRepoInspectResponse {
+  branches: string[]
+  detected_strategy: BuildStrategy | null
+  dockerfile_path: string | null
+  compose_path: string | null
+}
+
+export interface CreateGitHubManifestResponse {
+  action_url: string
+  manifest: Record<string, unknown>
+  state: string
+  connection_id: string
+}
+
+export interface DomainSettingsPublic {
+  workspace_id: string
+  panel_domain: string | null
+  panel_url: string | null
+  panel_auto_https: boolean
+  panel_web_port: number
+  panel_api_port: number
+  wildcard_domain: string | null
+  wildcard_auto_https: boolean
+  server_public_ip: string | null
+  updated_at: string
 }
