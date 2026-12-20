@@ -84,7 +84,7 @@ impl TelemetryCollector {
 
         let mut rx_delta: u64 = 0;
         let mut tx_delta: u64 = 0;
-        for (_name, net) in self.networks.iter() {
+        for net in self.networks.values() {
             rx_delta = rx_delta.saturating_add(net.received());
             tx_delta = tx_delta.saturating_add(net.transmitted());
         }
@@ -196,7 +196,7 @@ pub fn collect_lan_ips() -> Vec<String> {
 
 fn collect_lan_ips_from_networks(networks: &Networks) -> Vec<String> {
     let mut ips = BTreeSet::new();
-    for (_name, net) in networks.iter() {
+    for net in networks.values() {
         for ip_net in net.ip_networks() {
             if let IpAddr::V4(v4) = ip_net.addr {
                 if !v4.is_loopback()
