@@ -29,19 +29,31 @@ async function fetchInitialAuth(): Promise<AuthState> {
     // Fallback handled by DashboardShell unreachable state
   }
 
-  return { initialized: false, user: null, workspace: null }
+  return {
+    initialized: false,
+    user: null,
+    workspace: null,
+    onboarding_completed: false,
+  }
 }
 
-export default async function HomePage() {
+export default async function DashboardLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode
+}>) {
   const [initialOverview, initialAuth] = await Promise.all([
     fetchControlPlaneOverview(),
     fetchInitialAuth(),
   ])
 
   return (
-    <DashboardShell
-      initialOverview={initialOverview}
-      initialAuth={initialAuth}
-    />
+    <>
+      <DashboardShell
+        initialOverview={initialOverview}
+        initialAuth={initialAuth}
+      />
+      {children}
+    </>
   )
 }

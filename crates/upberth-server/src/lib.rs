@@ -1,6 +1,10 @@
 pub mod auth;
 pub mod config;
 pub mod crypto;
+pub mod compose;
+mod domains;
+mod env_detection;
+pub mod github;
 pub mod models;
 pub mod notifier;
 pub mod ops_store;
@@ -14,7 +18,7 @@ pub mod team_store;
 pub mod ws;
 
 use axum::{
-    routing::{delete, get, patch, post},
+    routing::{delete, get, patch, post, put},
     Router,
 };
 use state::AppState;
@@ -23,6 +27,9 @@ use tower_http::{cors::CorsLayer, trace::TraceLayer};
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(routes::health))
+        // Headless node 1-line installer scripts
+        .route("/install-node.sh", get(routes::install_node_sh))
+        .route("/install-node.ps1", get(routes::install_node_ps1))
         // Auth & workspace bootstrap
         .route("/api/v1/auth/me", get(auth::auth_me))
         .route("/api/v1/auth/setup", post(auth::setup))
@@ -33,10 +40,20 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/workspace/nodes", get(routes::list_workspace_nodes))
         .route("/api/v1/nodes/enroll-token", post(routes::create_enroll_token))
         .route("/api/v1/nodes/enroll", post(routes::enroll_node))
+        .route(
+            "/api/v1/nodes/{id}/fans",
+            get(routes::get_node_fans).post(routes::control_node_fans),
+        )
         // Projects & applications
         .route(
             "/api/v1/projects",
             get(routes::list_projects).post(routes::create_project),
+        )
+        .route(
+            "/api/v1/projects/{id}",
+            get(routes::get_project)
+                .patch(routes::update_project)
+                .delete(routes::delete_project),
         )
         .route(
             "/api/v1/applications",
@@ -52,6 +69,11 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/applications/{id}/webhook-secret",
             post(routes::rotate_webhook_secret),
         )
+        .route(
+            "/api/v1/applications/{id}/build-file",
+            get(github::preview_build_file),
+        )
+        .route("/api/v1/applications/{id}/compose-services", get(compose::detect_services))
         // Phase 2: Pre-deploy diff, rollback, container controls, terminal, PR previews
         .route(
             "/api/v1/applications/{id}/diff",
@@ -79,6 +101,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         // Encrypted env variables
         .route(
+            "/api/v1/applications/{id}/env-suggestions",
+            get(env_detection::suggestions),
+        )
+        .route(
             "/api/v1/applications/{id}/env",
             get(routes::list_env_vars).put(routes::upsert_env_var),
         )
@@ -96,6 +122,7 @@ pub fn build_router(state: AppState) -> Router {
             delete(routes::delete_route),
         )
         // Deployments & live SSE logs
+        .route("/api/v1/deployments", get(routes::list_workspace_deployments))
         .route("/api/v1/applications/{id}/deploy", post(routes::trigger_deploy))
         .route(
             "/api/v1/applications/{id}/deployments",
@@ -114,6 +141,56 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/webhooks/github/{app_id}",
             post(routes::github_webhook),
         )
+        .route(
+            "/api/v1/webhooks/github-app/{connection_id}",
+            post(github::github_app_webhook),
+        )
+        // GitHub App & PAT Connections (Vercel-style repo import)
+        .route(
+            "/api/v1/github/connections",
+            get(github::list_github_connections),
+        )
+        .route(
+            "/api/v1/github/connections/pat",
+            post(github::connect_github_pat),
+        )
+        .route(
+            "/api/v1/github/connections/{id}",
+            delete(github::delete_github_connection),
+        )
+        .route(
+            "/api/v1/github/app/manifest",
+            post(github::create_github_app_manifest),
+        )
+        .route(
+            "/api/v1/github/app/exchange",
+            post(github::exchange_github_app_manifest),
+        )
+        .route(
+            "/api/v1/github/connections/{id}/installation",
+            post(github::attach_github_app_installation),
+        )
+        .route(
+            "/api/v1/github/connections/{id}/sync",
+            post(github::sync_github_app_installation),
+        )
+        .route(
+            "/api/v1/github/connections/{id}/repos",
+            get(github::list_github_repos),
+        )
+        .route(
+            "/api/v1/github/connections/{id}/repos/{owner}/{repo}/inspect",
+            get(github::inspect_github_repo),
+        )
+        // Domains & Wildcard Routing
+        .route(
+            "/api/v1/domains/settings",
+            get(domains::get_domain_settings).put(domains::update_domain_settings),
+        )
+        .route(
+            "/api/v1/domains/detect-ip",
+            get(domains::detect_public_ip),
+        )
         // Phase 3: Managed services, S3 backups, metrics, alerts, notifications, prune
         .route(
             "/api/v1/services",
@@ -121,11 +198,17 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/services/{id}",
-            delete(phase3::delete_service),
+            get(phase3::get_service)
+                .patch(phase3::update_service)
+                .delete(phase3::delete_service),
         )
         .route(
             "/api/v1/services/{id}/connection",
             get(phase3::get_service_connection),
+        )
+        .route(
+            "/api/v1/services/{id}/container/{action}",
+            post(phase3::service_container_action),
         )
         .route(
             "/api/v1/backups/policies",
@@ -149,8 +232,24 @@ pub fn build_router(state: AppState) -> Router {
             get(phase3::get_node_metrics),
         )
         .route(
+            "/api/v1/nodes/{id}/routes",
+            get(routes::list_node_routes),
+        )
+        .route(
+            "/api/v1/nodes/{id}/proxy/reconcile",
+            post(routes::reconcile_node_proxy),
+        )
+        .route(
+            "/api/v1/nodes/{id}/proxy/{action}",
+            post(routes::control_node_proxy),
+        )
+        .route(
             "/api/v1/nodes/{id}/prune",
             post(phase3::prune_node_docker),
+        )
+        .route(
+            "/api/v1/nodes/{id}/cleanup-policy",
+            get(phase3::get_node_cleanup_policy).put(phase3::update_node_cleanup_policy),
         )
         .route(
             "/api/v1/alerts/rules",
@@ -181,6 +280,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/workspaces/{id}/switch",
             post(phase4::switch_workspace),
+        )
+        .route(
+            "/api/v1/workspaces/{id}/onboarding",
+            put(phase4::complete_workspace_onboarding),
         )
         .route("/api/v1/workspace/members", get(phase4::list_members))
         .route(

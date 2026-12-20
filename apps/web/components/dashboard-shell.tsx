@@ -1,44 +1,65 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
+import { usePathname, useRouter } from "next/navigation"
 import {
   ActivityIcon,
-  BellIcon,
-  BoxIcon,
+  ClockIcon,
   CopyIcon,
   CpuIcon,
   DatabaseIcon,
-  FolderPlusIcon,
-  GlobeIcon,
-  HardDriveIcon,
-  LogOutIcon,
+  MemoryStickIcon,
   PlusIcon,
   RefreshCwIcon,
-  ServerIcon,
-  SettingsIcon,
   TerminalIcon,
-  Trash2Icon,
 } from "lucide-react"
 
-import { AppDetailPanel } from "@/components/app-detail-panel"
+import {
+  AppSidebar,
+  NAV_SECTION_HREFS,
+  NAV_SECTION_LABELS,
+  type NavSection,
+} from "@/components/app-sidebar"
+import { ApplicationsWorkspace } from "@/components/applications-workspace"
 import { AuthScreen } from "@/components/auth-screen"
+import { CreateApplicationDialog } from "@/components/create-application-dialog"
+import {
+  NODE_SECTION_LABELS,
+  NodeDetailPanel,
+  type NodeDetailSection,
+} from "@/components/node-detail-panel"
 import {
   BackupsPanel,
   ObservabilityPanel,
   ServicesPanel,
 } from "@/components/ops-panels"
-import { SettingsPanel } from "@/components/settings-panel"
+import { OnboardingWizard } from "@/components/onboarding-wizard"
+import { OverviewPanel } from "@/components/overview-panel"
+import {
+  SERVICE_SECTION_LABELS,
+  ServiceDetailPanel,
+  type ServiceDetailSection,
+} from "@/components/service-detail-panel"
+import {
+  SETTINGS_SECTION_LABELS,
+  SettingsPanel,
+  type SettingsSection,
+} from "@/components/settings-panel"
+import { StatusIndicator } from "@/components/status-indicator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb"
+import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { Card, CardContent } from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -46,7 +67,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
 import {
   Empty,
@@ -58,15 +78,12 @@ import {
 } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import {
+  SidebarInset,
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/components/ui/sidebar"
 import {
   Table,
   TableBody,
@@ -75,17 +92,18 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { toast } from "@/components/ui/toast"
 import type {
+  AlertEventRecord,
   ApplicationRecord,
   AuthState,
-  BuildStrategy,
+  DeploymentRecord,
   EnrollTokenResponse,
+  ManagedServiceRecord,
   ProjectRecord,
   WorkspaceSummary,
 } from "@/lib/api-types"
 import type { ControlPlaneOverview, NodeSnapshot } from "@/lib/control-plane"
-import { cn } from "@/lib/utils"
 
 function formatGiB(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GiB`
@@ -100,6 +118,143 @@ function formatUptime(secs: number): string {
   return `${mins}m`
 }
 
+const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
+  "team",
+  "git",
+  "domains",
+  "keys",
+  "audit",
+  "system",
+])
+
+const VALID_NODE_SECTIONS = new Set<NodeDetailSection>([
+  "general",
+  "resources",
+  "proxy",
+  "metrics",
+  "cleanup",
+])
+
+const VALID_SERVICE_SECTIONS = new Set<ServiceDetailSection>([
+  "config",
+  "logs",
+  "credentials",
+  "backups",
+])
+
+function parseDashboardRoute(pathname: string): {
+  section: NavSection
+  projectId: string | null
+  appId: string | null
+  nodeId: string | null
+  nodeSection: NodeDetailSection
+  serviceId: string | null
+  serviceSection: ServiceDetailSection
+  settingsSection: SettingsSection
+} {
+  const segments = pathname.split("/").filter(Boolean)
+  const first = segments[0]
+
+  if (first === "applications") {
+    return {
+      section: "applications",
+      projectId: segments[1] ? decodeURIComponent(segments[1]) : null,
+      appId: segments[2] ? decodeURIComponent(segments[2]) : null,
+      nodeId: null,
+      nodeSection: "general",
+      serviceId: null,
+      serviceSection: "config",
+      settingsSection: "team",
+    }
+  }
+  if (first === "nodes") {
+    const sub = segments[2] as NodeDetailSection | undefined
+    return {
+      section: "nodes",
+      projectId: null,
+      appId: null,
+      nodeId: segments[1] ? decodeURIComponent(segments[1]) : null,
+      nodeSection: sub && VALID_NODE_SECTIONS.has(sub) ? sub : "general",
+      serviceId: null,
+      serviceSection: "config",
+      settingsSection: "team",
+    }
+  }
+  if (first === "services") {
+    const sub = segments[2] as ServiceDetailSection | undefined
+    return {
+      section: "services",
+      projectId: null,
+      appId: null,
+      nodeId: null,
+      nodeSection: "general",
+      serviceId: segments[1] ? decodeURIComponent(segments[1]) : null,
+      serviceSection: sub && VALID_SERVICE_SECTIONS.has(sub) ? sub : "config",
+      settingsSection: "team",
+    }
+  }
+  if (first === "backups") {
+    return {
+      section: "backups",
+      projectId: null,
+      appId: null,
+      nodeId: null,
+      nodeSection: "general",
+      serviceId: null,
+      serviceSection: "config",
+      settingsSection: "team",
+    }
+  }
+  if (first === "observability") {
+    return {
+      section: "observability",
+      projectId: null,
+      appId: null,
+      nodeId: null,
+      nodeSection: "general",
+      serviceId: null,
+      serviceSection: "config",
+      settingsSection: "team",
+    }
+  }
+  if (first === "settings") {
+    const sub = segments[1] as SettingsSection | undefined
+    return {
+      section: "settings",
+      projectId: null,
+      appId: null,
+      nodeId: null,
+      nodeSection: "general",
+      serviceId: null,
+      serviceSection: "config",
+      settingsSection:
+        sub && VALID_SETTINGS_SECTIONS.has(sub) ? sub : "team",
+    }
+  }
+
+  return {
+    section: "overview",
+    projectId: null,
+    appId: null,
+    nodeId: null,
+    nodeSection: "general",
+    serviceId: null,
+    serviceSection: "config",
+    settingsSection: "team",
+  }
+}
+
+async function completeWorkspaceOnboarding(
+  workspaceId: string,
+  signal?: AbortSignal
+) {
+  const response = await fetch(
+    `/api/upberth/workspaces/${workspaceId}/onboarding`,
+    { method: "PUT", signal }
+  )
+  if (!response.ok) throw new Error("Could not save workspace onboarding")
+}
+
 export function DashboardShell({
   initialOverview,
   initialAuth,
@@ -107,48 +262,93 @@ export function DashboardShell({
   initialOverview: ControlPlaneOverview
   initialAuth: AuthState
 }) {
+  const pathname = usePathname()
+  const router = useRouter()
+  const route = parseDashboardRoute(pathname)
+  const activeSection = route.section
+  const settingsSection = route.settingsSection
+  const routeProjectId = route.projectId
+  const routeAppId = route.appId
+  const routeNodeId = route.nodeId
+  const nodeSection = route.nodeSection
+  const routeServiceId = route.serviceId
+  const serviceSection = route.serviceSection
+
   const [overview, setOverview] =
     React.useState<ControlPlaneOverview>(initialOverview)
   const [auth, setAuth] = React.useState<AuthState>(initialAuth)
-  const [nodes, setNodes] = React.useState<NodeSnapshot[]>(
-    initialOverview.nodes
+  const onboardingExit = React.useRef(false)
+  const [finishingOnboarding, setFinishingOnboarding] = React.useState(false)
+  const workspaceId = auth.workspace?.id
+  const canCompleteOnboarding =
+    auth.workspace?.role === "owner" || auth.workspace?.role === "admin"
+  const showOnboarding = Boolean(
+    workspaceId && canCompleteOnboarding && !auth.onboarding_completed
   )
+  const [nodes, setNodes] = React.useState<NodeSnapshot[]>([])
   const [projects, setProjects] = React.useState<ProjectRecord[]>([])
   const [apps, setApps] = React.useState<ApplicationRecord[]>([])
+  const [recentDeployments, setRecentDeployments] = React.useState<
+    DeploymentRecord[]
+  >([])
+  const [services, setServices] = React.useState<ManagedServiceRecord[]>([])
+  const [servicesStatus, setServicesStatus] = React.useState<"loading" | "ready" | "error">("loading")
+  const servicesRequest = React.useRef(0)
+  const [alertEvents, setAlertEvents] = React.useState<AlertEventRecord[]>([])
   const [workspaces, setWorkspaces] = React.useState<WorkspaceSummary[]>([])
   const [newWsOpen, setNewWsOpen] = React.useState(false)
   const [newWsName, setNewWsName] = React.useState("")
-  const [selectedAppId, setSelectedAppId] = React.useState<string | null>(null)
   const [refreshing, setRefreshing] = React.useState(false)
+  const [projectError, setProjectError] = React.useState<string | null>(null)
 
   // Dialog states
   const [enrollOpen, setEnrollOpen] = React.useState(false)
   const [enrollNameHint, setEnrollNameHint] = React.useState("")
   const [enrollResult, setEnrollResult] =
     React.useState<EnrollTokenResponse | null>(null)
+  const [enrollPlatform, setEnrollPlatform] = React.useState<
+    "unix" | "windows" | "docker"
+  >("unix")
 
   const [projectOpen, setProjectOpen] = React.useState(false)
   const [projectName, setProjectName] = React.useState("")
   const [projectDesc, setProjectDesc] = React.useState("")
 
   const [appOpen, setAppOpen] = React.useState(false)
-  const [appName, setAppName] = React.useState("")
   const [appProjectId, setAppProjectId] = React.useState("")
-  const [appNodeId, setAppNodeId] = React.useState("none")
-  const [appStrategy, setAppStrategy] =
-    React.useState<BuildStrategy>("dockerfile")
-  const [appGitRepo, setAppGitRepo] = React.useState("")
-  const [appGitBranch, setAppGitBranch] = React.useState("main")
-  const [appImage, setAppImage] = React.useState("")
-  const [appPort, setAppPort] = React.useState("3000")
 
   const fetchWorkspaceData = React.useCallback(async () => {
-    const [ovRes, nodesRes, projRes, appsRes, wsRes] = await Promise.all([
+    const request = ++servicesRequest.current
+    const loadServices = async () => {
+      try {
+        const res = await fetch("/api/upberth/services", { cache: "no-store" })
+        if (!res.ok) throw new Error("Unable to load services")
+        const data = (await res.json()) as { services: ManagedServiceRecord[] }
+        if (request !== servicesRequest.current) return
+        setServices(data.services)
+        setServicesStatus("ready")
+      } catch {
+        if (request === servicesRequest.current) setServicesStatus("error")
+      }
+    }
+
+    const [
+      ovRes,
+      nodesRes,
+      projRes,
+      appsRes,
+      depsRes,
+      alertsRes,
+      wsRes,
+    ] = await Promise.all([
       fetch("/api/overview", { cache: "no-store" }),
       fetch("/api/upberth/workspace/nodes", { cache: "no-store" }),
       fetch("/api/upberth/projects", { cache: "no-store" }),
       fetch("/api/upberth/applications", { cache: "no-store" }),
+      fetch("/api/upberth/deployments?limit=10", { cache: "no-store" }),
+      fetch("/api/upberth/alerts/events", { cache: "no-store" }),
       fetch("/api/upberth/workspaces", { cache: "no-store" }),
+      loadServices(),
     ])
 
     if (ovRes.ok) {
@@ -169,7 +369,14 @@ export function DashboardShell({
         applications: ApplicationRecord[]
       }
       setApps(a.applications)
-      setSelectedAppId((prev) => prev ?? a.applications[0]?.id ?? null)
+    }
+    if (depsRes.ok) {
+      const d = (await depsRes.json()) as { deployments: DeploymentRecord[] }
+      setRecentDeployments(d.deployments)
+    }
+    if (alertsRes.ok) {
+      const al = (await alertsRes.json()) as { events: AlertEventRecord[] }
+      setAlertEvents(al.events)
     }
     if (wsRes.ok) {
       const w = (await wsRes.json()) as { workspaces: WorkspaceSummary[] }
@@ -181,6 +388,8 @@ export function DashboardShell({
     setRefreshing(true)
     try {
       await fetchWorkspaceData()
+    } catch {
+      toast.add({ type: "error", title: "Unable to refresh workspace" })
     } finally {
       setRefreshing(false)
     }
@@ -188,14 +397,88 @@ export function DashboardShell({
 
   React.useEffect(() => {
     if (!auth.user) return
-    let active = true
-    ;(async () => {
-      if (active) await fetchWorkspaceData()
-    })()
-    return () => {
-      active = false
+    const timer = window.setTimeout(() => void loadWorkspaceData(), 0)
+    return () => window.clearTimeout(timer)
+  }, [auth.user, auth.workspace?.id, loadWorkspaceData])
+
+  React.useEffect(() => {
+    if (!auth.user || activeSection !== "applications") return
+    if (typeof window === "undefined") return
+    const params = new URLSearchParams(window.location.search)
+    if (params.get("create_project") === "1") {
+      window.history.replaceState({}, "", window.location.pathname)
+      const timer = window.setTimeout(() => setProjectOpen(true), 0)
+      return () => window.clearTimeout(timer)
     }
-  }, [auth.user, fetchWorkspaceData])
+    if (params.get("create_app") !== "1") return
+    window.history.replaceState({}, "", window.location.pathname)
+    const timer = window.setTimeout(() => setAppOpen(true), 0)
+    return () => window.clearTimeout(timer)
+  }, [auth.user, activeSection])
+
+  React.useEffect(() => {
+    if (!workspaceId) return
+    const key = `upberth_onboarding_done:${workspaceId}`
+    try {
+      if (auth.onboarding_completed) {
+        window.localStorage.removeItem(key)
+        return
+      }
+      if (!canCompleteOnboarding || window.localStorage.getItem(key) !== "1") {
+        return
+      }
+    } catch {
+      return
+    }
+
+    const controller = new AbortController()
+    void completeWorkspaceOnboarding(workspaceId, controller.signal)
+      .then(() => {
+        if (!controller.signal.aborted) {
+          setAuth((current) =>
+            current.workspace?.id === workspaceId
+              ? { ...current, onboarding_completed: true }
+              : current
+          )
+        }
+      })
+      .catch(() => {
+        // Keep the legacy marker so it can sync the next time the workspace opens.
+      })
+    return () => controller.abort()
+  }, [auth.onboarding_completed, canCompleteOnboarding, workspaceId])
+
+  React.useEffect(() => {
+    if (pathname !== "/onboarding") {
+      onboardingExit.current = false
+    } else if (auth.user && !showOnboarding && !onboardingExit.current) {
+      router.replace("/")
+    }
+  }, [auth.user, pathname, router, showOnboarding])
+
+  function exitOnboarding(destination: string) {
+    onboardingExit.current = true
+    window.sessionStorage.removeItem("upberth_github_return")
+    router.replace(destination)
+  }
+
+  async function finishOnboarding(destination: string) {
+    if (!workspaceId || finishingOnboarding) return
+    setFinishingOnboarding(true)
+    try {
+      await completeWorkspaceOnboarding(workspaceId)
+      exitOnboarding(destination)
+      setAuth((current) =>
+        current.workspace?.id === workspaceId
+          ? { ...current, onboarding_completed: true }
+          : current
+      )
+    } catch {
+      toast.add({ type: "error", title: "Could not finish setup. Try again." })
+    } finally {
+      setFinishingOnboarding(false)
+    }
+  }
 
   if (!overview.reachable) {
     return (
@@ -221,14 +504,43 @@ export function DashboardShell({
     return (
       <AuthScreen
         initialized={auth.initialized}
-        onAuthenticated={(next) => setAuth(next)}
+        onAuthenticated={(next, opts) => {
+          setAuth(next)
+          if (opts?.isInitialSetup) {
+            router.push("/onboarding")
+          }
+        }}
+      />
+    )
+  }
+
+  if (pathname === "/onboarding") {
+    if (!showOnboarding) return null
+    return (
+      <OnboardingWizard
+        auth={auth}
+        nodes={nodes}
+        services={services}
+        refreshing={refreshing}
+        finishing={finishingOnboarding}
+        onRefreshWorkspace={loadWorkspaceData}
+        onFinish={(destination) => void finishOnboarding(destination)}
+        onSkip={() => exitOnboarding("/")}
       />
     )
   }
 
   async function handleLogout() {
     await fetch("/api/upberth/auth/logout", { method: "POST" })
-    setAuth({ initialized: true, user: null, workspace: null })
+    servicesRequest.current++
+    setServices([])
+    setServicesStatus("loading")
+    setAuth({
+      initialized: true,
+      user: null,
+      workspace: null,
+      onboarding_completed: false,
+    })
   }
 
   async function handleSwitchWorkspace(workspaceId: string) {
@@ -237,9 +549,19 @@ export function DashboardShell({
     })
     if (res.ok) {
       const nextAuth = (await res.json()) as AuthState
+      servicesRequest.current++
+      setServices([])
+      setServicesStatus("loading")
       setAuth(nextAuth)
-      setSelectedAppId(null)
-      await fetchWorkspaceData()
+      if (pathname.startsWith("/applications/")) {
+        router.push("/applications")
+      }
+      toast.add({
+        type: "info",
+        title: `Switched to ${nextAuth.workspace?.name ?? "workspace"}`,
+      })
+    } else {
+      toast.add({ type: "error", title: "Failed to switch workspace" })
     }
   }
 
@@ -254,7 +576,14 @@ export function DashboardShell({
       const created = (await res.json()) as WorkspaceSummary
       setNewWsName("")
       setNewWsOpen(false)
+      toast.add({
+        type: "success",
+        title: "Workspace created",
+        description: created.name,
+      })
       await handleSwitchWorkspace(created.id)
+    } else {
+      toast.add({ type: "error", title: "Failed to create workspace" })
     }
   }
 
@@ -269,11 +598,15 @@ export function DashboardShell({
     })
     if (res.ok) {
       setEnrollResult((await res.json()) as EnrollTokenResponse)
+      toast.add({ type: "success", title: "Enrollment token generated" })
+    } else {
+      toast.add({ type: "error", title: "Failed to generate enrollment token" })
     }
   }
 
   async function handleCreateProject(e: React.FormEvent) {
     e.preventDefault()
+    setProjectError(null)
     const res = await fetch("/api/upberth/projects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -289,722 +622,731 @@ export function DashboardShell({
       setProjectName("")
       setProjectDesc("")
       setProjectOpen(false)
+      router.push(`/applications/${created.id}`)
+      toast.add({
+        type: "success",
+        title: "Project created",
+        description: created.name,
+      })
+    } else {
+      const err = (await res.json().catch(() => ({}))) as { error?: string }
+      setProjectError(err.error ?? "Failed to create project")
     }
   }
 
-  async function handleCreateApp(e: React.FormEvent) {
-    e.preventDefault()
-    const res = await fetch("/api/upberth/applications", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        project_id: appProjectId,
-        node_id: appNodeId === "none" ? null : appNodeId,
-        name: appName.trim(),
-        build_strategy: appStrategy,
-        git_repository:
-          appStrategy === "prebuilt_image" ? null : appGitRepo.trim(),
-        git_branch:
-          appStrategy === "prebuilt_image" ? null : appGitBranch.trim(),
-        image: appStrategy === "prebuilt_image" ? appImage.trim() : null,
-        container_port: Number(appPort) || 3000,
-      }),
-    })
-    if (res.ok) {
-      const created = (await res.json()) as ApplicationRecord
-      setApps((prev) => [created, ...prev])
-      setSelectedAppId(created.id)
-      setAppName("")
-      setAppGitRepo("")
-      setAppImage("")
-      setAppOpen(false)
-    }
-  }
-
-  const onlineNodes = nodes.filter((n) => n.status === "online").length
-  const selectedApp = apps.find((a) => a.id === selectedAppId) ?? null
+  const selectedApp = routeAppId
+    ? (apps.find((a) => a.id === routeAppId) ?? null)
+    : null
+  const selectedProjectId =
+    selectedApp?.project_id ??
+    (routeProjectId && projects.some((p) => p.id === routeProjectId)
+      ? routeProjectId
+      : (projects[0]?.id ?? null))
+  const selectedProject =
+    projects.find((p) => p.id === selectedProjectId) ?? null
+  const selectedNode = routeNodeId
+    ? (nodes.find((n) => n.node_id === routeNodeId) ?? null)
+    : null
+  const selectedService = routeServiceId
+    ? (services.find((s) => s.id === routeServiceId) ?? null)
+    : null
 
   return (
-    <div className="mx-auto flex min-h-svh w-full max-w-6xl flex-col gap-6 px-6 py-8">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <h1 className="font-heading text-xl font-semibold tracking-tight">
-              Upberth
-            </h1>
-            <Badge variant="outline">
-              {auth.workspace?.name ?? "Personal"}
-            </Badge>
-            <Badge variant="secondary">v0.1.0</Badge>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Signed in as {auth.user.email} ({auth.workspace?.role ?? "owner"})
-          </p>
-        </div>
+    <SidebarProvider>
+      <AppSidebar
+        activeSection={activeSection}
+        onSelectSection={(section) => router.push(NAV_SECTION_HREFS[section])}
+        auth={auth}
+        workspaces={workspaces}
+        onSwitchWorkspace={(id) => void handleSwitchWorkspace(id)}
+        onOpenNewWorkspace={() => setNewWsOpen(true)}
+        onOpenOnboarding={
+          showOnboarding ? () => router.push("/onboarding") : undefined
+        }
+        onLogout={() => void handleLogout()}
+      />
 
-        <div className="flex flex-wrap items-center gap-2">
-          {workspaces.length > 0 && (
-            <Select
-              value={auth.workspace?.id ?? ""}
-              onValueChange={(v) => {
-                if (v && v !== auth.workspace?.id) {
-                  void handleSwitchWorkspace(v)
-                }
-              }}
-            >
-              <SelectTrigger size="sm" className="w-44">
-                <SelectValue placeholder="Workspace" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {workspaces.map((w) => (
-                    <SelectItem key={w.id} value={w.id}>
-                      {w.name} ({w.role})
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          )}
-          <Dialog open={newWsOpen} onOpenChange={setNewWsOpen}>
-            <DialogTrigger
-              render={
-                <Button variant="outline" size="sm">
-                  <PlusIcon data-icon="inline-start" />
-                  Workspace
-                </Button>
-              }
-            />
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Create Team Workspace</DialogTitle>
-                <DialogDescription>
-                  Isolate nodes, projects, secrets, and RBAC members per
-                  workspace.
-                </DialogDescription>
-              </DialogHeader>
-              <form
-                onSubmit={handleCreateWorkspace}
-                className="flex flex-col gap-4"
-              >
-                <FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor="ws-name">Workspace Name</FieldLabel>
-                    <Input
-                      id="ws-name"
-                      required
-                      placeholder="Production Team"
-                      value={newWsName}
-                      onChange={(e) => setNewWsName(e.target.value)}
-                    />
-                  </Field>
-                </FieldGroup>
-                <DialogFooter>
-                  <Button type="submit" size="sm">
-                    Create Workspace
-                  </Button>
-                </DialogFooter>
-              </form>
-            </DialogContent>
-          </Dialog>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void loadWorkspaceData()}
-            disabled={refreshing}
-          >
-            <RefreshCwIcon data-icon="inline-start" />
-            {refreshing ? "Syncing..." : "Refresh"}
-          </Button>
-          <Button variant="ghost" size="sm" onClick={handleLogout}>
-            <LogOutIcon data-icon="inline-start" />
-            Sign out
-          </Button>
-        </div>
-      </header>
-
-      <Separator />
-
-      <section className="grid gap-4 sm:grid-cols-3">
-        <Card>
-          <CardHeader>
-            <CardTitle>Control Plane</CardTitle>
-            <CardDescription>Rust Axum API &amp; WS Hub</CardDescription>
-            <CardAction>
-              <Badge variant="default">Online</Badge>
-            </CardAction>
-          </CardHeader>
-          <CardContent className="flex items-center justify-between text-xs">
-            <span className="text-muted-foreground">Database</span>
-            <Badge variant="outline">
-              <DatabaseIcon data-icon="inline-start" />
-              {overview.health?.database ?? "unknown"}
-            </Badge>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Managed Nodes</CardTitle>
-            <CardDescription>Live WebSocket agents</CardDescription>
-            <CardAction>
-              <ServerIcon className="text-muted-foreground" />
-            </CardAction>
-          </CardHeader>
-          <CardContent className="text-xl font-semibold tabular-nums">
-            {onlineNodes}{" "}
-            <span className="text-xs font-normal text-muted-foreground">
-              / {nodes.length} online
-            </span>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Applications</CardTitle>
-            <CardDescription>Caddy Auto-HTTPS &amp; Docker</CardDescription>
-            <CardAction>
-              <GlobeIcon className="text-muted-foreground" />
-            </CardAction>
-          </CardHeader>
-          <CardContent className="text-xl font-semibold tabular-nums">
-            {apps.length}{" "}
-            <span className="text-xs font-normal text-muted-foreground">
-              in {projects.length} project(s)
-            </span>
-          </CardContent>
-        </Card>
-      </section>
-
-      <Tabs defaultValue="applications">
-        <TabsList className="flex-wrap">
-          <TabsTrigger value="applications">
-            <BoxIcon data-icon="inline-start" />
-            Applications ({apps.length})
-          </TabsTrigger>
-          <TabsTrigger value="nodes">
-            <ServerIcon data-icon="inline-start" />
-            Nodes ({nodes.length})
-          </TabsTrigger>
-          <TabsTrigger value="services">
-            <DatabaseIcon data-icon="inline-start" />
-            Services
-          </TabsTrigger>
-          <TabsTrigger value="backups">
-            <HardDriveIcon data-icon="inline-start" />
-            Backups
-          </TabsTrigger>
-          <TabsTrigger value="observability">
-            <BellIcon data-icon="inline-start" />
-            Observability &amp; Alerts
-          </TabsTrigger>
-          <TabsTrigger value="settings">
-            <SettingsIcon data-icon="inline-start" />
-            Settings
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="applications" className="flex flex-col gap-4 pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">
-              Create a project, attach a target node, configure encrypted env
-              vars, and deploy.
-            </span>
-
-            <div className="flex items-center gap-2">
-              <Dialog open={projectOpen} onOpenChange={setProjectOpen}>
-                <DialogTrigger
-                  render={
-                    <Button size="sm" variant="outline">
-                      <FolderPlusIcon data-icon="inline-start" />
-                      New Project
-                    </Button>
-                  }
-                />
-                <DialogContent>
-                  <DialogHeader>
-                    <DialogTitle>Create Project</DialogTitle>
-                    <DialogDescription>
-                      Projects group applications and a default production
-                      environment.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <form
-                    onSubmit={handleCreateProject}
-                    className="flex flex-col gap-4"
-                  >
-                    <FieldGroup>
-                      <Field>
-                        <FieldLabel htmlFor="proj-name">Name</FieldLabel>
-                        <Input
-                          id="proj-name"
-                          required
-                          placeholder="Core Platform"
-                          value={projectName}
-                          onChange={(e) => setProjectName(e.target.value)}
-                        />
-                      </Field>
-                      <Field>
-                        <FieldLabel htmlFor="proj-desc">Description</FieldLabel>
-                        <Input
-                          id="proj-desc"
-                          placeholder="Production services"
-                          value={projectDesc}
-                          onChange={(e) => setProjectDesc(e.target.value)}
-                        />
-                      </Field>
-                    </FieldGroup>
-                    <DialogFooter>
-                      <Button type="submit" size="sm">
-                        Create Project
-                      </Button>
-                    </DialogFooter>
-                  </form>
-                </DialogContent>
-              </Dialog>
-
-              <Dialog open={appOpen} onOpenChange={setAppOpen}>
-                <DialogTrigger
-                  render={
-                    <Button size="sm" disabled={projects.length === 0}>
-                      <PlusIcon data-icon="inline-start" />
-                      New Application
-                    </Button>
-                  }
-                />
-                <DialogContent className="sm:max-w-md">
-                  <DialogHeader>
-                    <DialogTitle>Create Application</DialogTitle>
-                    <DialogDescription>
-                      Deploy from Git (Dockerfile / Compose) or a prebuilt
-                      container image.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <form
-                    onSubmit={handleCreateApp}
-                    className="flex flex-col gap-4"
-                  >
-                    <FieldGroup>
-                      <Field>
-                        <FieldLabel htmlFor="app-name">Name</FieldLabel>
-                        <Input
-                          id="app-name"
-                          required
-                          placeholder="api-server"
-                          value={appName}
-                          onChange={(e) => setAppName(e.target.value)}
-                        />
-                      </Field>
-
-                      <Field>
-                        <FieldLabel>Project</FieldLabel>
-                        <Select
-                          value={appProjectId}
-                          onValueChange={(v) => setAppProjectId(v ?? "")}
-                        >
-                          <SelectTrigger className="w-full">
-                            <SelectValue placeholder="Select project" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectGroup>
-                              {projects.map((p) => (
-                                <SelectItem key={p.id} value={p.id}>
-                                  {p.name}
-                                </SelectItem>
-                              ))}
-                            </SelectGroup>
-                          </SelectContent>
-                        </Select>
-                      </Field>
-
-                      <Field>
-                        <FieldLabel>Build Strategy</FieldLabel>
-                        <Select
-                          value={appStrategy}
-                          onValueChange={(v) =>
-                            setAppStrategy(
-                              (v as BuildStrategy) ?? "dockerfile"
-                            )
-                          }
-                        >
-                          <SelectTrigger className="w-full">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectGroup>
-                              <SelectItem value="dockerfile">
-                                Dockerfile (Git)
-                              </SelectItem>
-                              <SelectItem value="compose">
-                                Docker Compose (Git)
-                              </SelectItem>
-                              <SelectItem value="prebuilt_image">
-                                Prebuilt Docker Image
-                              </SelectItem>
-                            </SelectGroup>
-                          </SelectContent>
-                        </Select>
-                      </Field>
-
-                      {appStrategy === "prebuilt_image" ? (
-                        <Field>
-                          <FieldLabel htmlFor="app-img">Image</FieldLabel>
-                          <Input
-                            id="app-img"
-                            required
-                            placeholder="nginx:alpine"
-                            className="font-mono"
-                            value={appImage}
-                            onChange={(e) => setAppImage(e.target.value)}
-                          />
-                        </Field>
-                      ) : (
-                        <>
-                          <Field>
-                            <FieldLabel htmlFor="app-repo">
-                              Git Repository URL
-                            </FieldLabel>
-                            <Input
-                              id="app-repo"
-                              required
-                              placeholder="https://github.com/org/repo.git"
-                              className="font-mono"
-                              value={appGitRepo}
-                              onChange={(e) => setAppGitRepo(e.target.value)}
-                            />
-                          </Field>
-                          <Field>
-                            <FieldLabel htmlFor="app-branch">Branch</FieldLabel>
-                            <Input
-                              id="app-branch"
-                              placeholder="main"
-                              className="font-mono"
-                              value={appGitBranch}
-                              onChange={(e) => setAppGitBranch(e.target.value)}
-                            />
-                          </Field>
-                        </>
-                      )}
-
-                      <div className="grid grid-cols-2 gap-3">
-                        <Field>
-                          <FieldLabel>Target Node</FieldLabel>
-                          <Select
-                            value={appNodeId}
-                            onValueChange={(v) => setAppNodeId(v ?? "none")}
+      <SidebarInset className={activeSection === "applications" && selectedApp ? "md:h-svh md:min-h-[36rem]" : undefined}>
+        <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-between gap-2 border-b bg-background px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <SidebarTrigger className="-ml-1" />
+            <Separator orientation="vertical" className="h-4 data-vertical:self-center" />
+            <Breadcrumb>
+              <BreadcrumbList>
+                <BreadcrumbItem className="hidden sm:inline-flex">
+                  <BreadcrumbLink render={<Link href="/" />}>
+                    {auth.workspace?.name ?? "Personal"}
+                  </BreadcrumbLink>
+                </BreadcrumbItem>
+                <BreadcrumbSeparator className="hidden sm:list-item" />
+                {activeSection === "applications" && selectedProject ? (
+                  <>
+                    <BreadcrumbItem>
+                      <BreadcrumbLink render={<Link href="/applications" />}>
+                        {NAV_SECTION_LABELS.applications}
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    {selectedApp ? (
+                      <>
+                        <BreadcrumbItem>
+                          <BreadcrumbLink
+                            render={
+                              <Link
+                                href={`/applications/${selectedProject.id}`}
+                              />
+                            }
                           >
-                            <SelectTrigger className="w-full">
-                              <SelectValue placeholder="Unassigned" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectGroup>
-                                <SelectItem value="none">Unassigned</SelectItem>
-                                {nodes.map((n) => (
-                                  <SelectItem key={n.node_id} value={n.node_id}>
-                                    {n.node_name}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                            </SelectContent>
-                          </Select>
-                        </Field>
-
-                        <Field>
-                          <FieldLabel htmlFor="app-port">
-                            Container Port
-                          </FieldLabel>
-                          <Input
-                            id="app-port"
-                            type="number"
-                            min={1}
-                            max={65535}
-                            value={appPort}
-                            onChange={(e) => setAppPort(e.target.value)}
-                          />
-                        </Field>
-                      </div>
-                    </FieldGroup>
-                    <DialogFooter>
-                      <Button type="submit" size="sm">
-                        Create Application
-                      </Button>
-                    </DialogFooter>
-                  </form>
-                </DialogContent>
-              </Dialog>
-            </div>
+                            {selectedProject.name}
+                          </BreadcrumbLink>
+                        </BreadcrumbItem>
+                        <BreadcrumbSeparator />
+                        <BreadcrumbItem>
+                          <BreadcrumbPage>{selectedApp.name}</BreadcrumbPage>
+                        </BreadcrumbItem>
+                      </>
+                    ) : (
+                      <BreadcrumbItem>
+                        <BreadcrumbPage>{selectedProject.name}</BreadcrumbPage>
+                      </BreadcrumbItem>
+                    )}
+                  </>
+                ) : activeSection === "nodes" && selectedNode ? (
+                  <>
+                    <BreadcrumbItem>
+                      <BreadcrumbLink render={<Link href="/nodes" />}>
+                        {NAV_SECTION_LABELS.nodes}
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbLink
+                        render={
+                          <Link href={`/nodes/${selectedNode.node_id}`} />
+                        }
+                      >
+                        {selectedNode.node_name}
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbPage>
+                        {NODE_SECTION_LABELS[nodeSection]}
+                      </BreadcrumbPage>
+                    </BreadcrumbItem>
+                  </>
+                ) : activeSection === "services" && selectedService ? (
+                  <>
+                    <BreadcrumbItem>
+                      <BreadcrumbLink render={<Link href="/services" />}>
+                        {NAV_SECTION_LABELS.services}
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbLink
+                        render={<Link href={`/services/${selectedService.id}`} />}
+                      >
+                        {selectedService.name}
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbPage>
+                        {SERVICE_SECTION_LABELS[serviceSection]}
+                      </BreadcrumbPage>
+                    </BreadcrumbItem>
+                  </>
+                ) : activeSection === "settings" ? (
+                  <>
+                    <BreadcrumbItem>
+                      <BreadcrumbLink render={<Link href="/settings" />}>
+                        {NAV_SECTION_LABELS.settings}
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbPage>
+                        {SETTINGS_SECTION_LABELS[settingsSection]}
+                      </BreadcrumbPage>
+                    </BreadcrumbItem>
+                  </>
+                ) : (
+                  <BreadcrumbItem>
+                    <BreadcrumbPage>
+                      {NAV_SECTION_LABELS[activeSection]}
+                    </BreadcrumbPage>
+                  </BreadcrumbItem>
+                )}
+              </BreadcrumbList>
+            </Breadcrumb>
           </div>
 
-          {apps.length === 0 ? (
-            <Empty className="border">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <BoxIcon />
-                </EmptyMedia>
-                <EmptyTitle>No applications yet</EmptyTitle>
-                <EmptyDescription>
-                  Create a project first, then add an application to deploy via
-                  Dockerfile, Compose, or a Docker image.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <div className="grid gap-4 lg:grid-cols-4">
-              <Card className="lg:col-span-1">
-                <CardHeader>
-                  <CardTitle>Apps</CardTitle>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-1">
-                  {apps.map((app) => (
-                    <button
-                      key={app.id}
-                      type="button"
-                      onClick={() => setSelectedAppId(app.id)}
-                      className={cn(
-                        "flex items-center justify-between border px-3 py-2 text-left text-xs transition-colors hover:bg-muted",
-                        selectedAppId === app.id && "border-primary bg-muted"
-                      )}
-                    >
-                      <span className="truncate font-medium">{app.name}</span>
-                      <Badge variant="outline">{app.build_strategy}</Badge>
-                    </button>
-                  ))}
-                </CardContent>
-              </Card>
-
-              <div className="lg:col-span-3">
-                {selectedApp && (
-                  <AppDetailPanel
-                    key={selectedApp.id}
-                    app={selectedApp}
-                    onAppDeleted={(deletedId) => {
-                      setApps((prev) => prev.filter((a) => a.id !== deletedId))
-                      setSelectedAppId(null)
-                    }}
-                  />
-                )}
-              </div>
-            </div>
-          )}
-        </TabsContent>
-
-        <TabsContent value="nodes" className="flex flex-col gap-4 pt-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-muted-foreground">
-              Nodes connect outbound over WebSocket using one-time enrollment
-              tokens.
-            </span>
-
-            <Dialog
-              open={enrollOpen}
-              onOpenChange={(open) => {
-                setEnrollOpen(open)
-                if (!open) setEnrollResult(null)
-              }}
-            >
-              <DialogTrigger
+          <div className="flex shrink-0 items-center gap-2">
+            <Badge variant="outline" className="hidden sm:inline-flex">
+              <DatabaseIcon data-icon="inline-start" />
+              Database: {overview.health?.database === "disabled"
+                ? "in-memory (resets on restart)"
+                : (overview.health?.database ?? "unknown")}
+            </Badge>
+            <Tooltip>
+              <TooltipTrigger
                 render={
-                  <Button size="sm">
-                    <PlusIcon data-icon="inline-start" />
-                    Enroll Node
+                  <Button
+                    aria-label="Refresh workspace"
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={() => void loadWorkspaceData()}
+                    disabled={refreshing}
+                  >
+                    <RefreshCwIcon
+                      aria-hidden="true"
+                      className={refreshing ? "motion-safe:animate-spin" : undefined}
+                    />
                   </Button>
                 }
               />
-              <DialogContent className="sm:max-w-lg">
-                <DialogHeader>
-                  <DialogTitle>Enroll Managed Node</DialogTitle>
-                  <DialogDescription>
-                    Mint a 15-minute single-use token to register a remote Linux
-                    server running upberth-agent.
-                  </DialogDescription>
-                </DialogHeader>
-
-                {enrollResult ? (
-                  <div className="flex flex-col gap-3">
-                    <pre className="overflow-x-auto bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap">
-                      {enrollResult.command}
-                    </pre>
-                    <DialogFooter>
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          navigator.clipboard.writeText(enrollResult.command)
-                        }
-                      >
-                        <CopyIcon data-icon="inline-start" />
-                        Copy Command
-                      </Button>
-                    </DialogFooter>
-                  </div>
-                ) : (
-                  <form
-                    onSubmit={handleCreateEnrollToken}
-                    className="flex flex-col gap-4"
-                  >
-                    <FieldGroup>
-                      <Field>
-                        <FieldLabel htmlFor="node-hint">
-                          Node name (optional)
-                        </FieldLabel>
-                        <Input
-                          id="node-hint"
-                          placeholder="prod-sg-01"
-                          value={enrollNameHint}
-                          onChange={(e) => setEnrollNameHint(e.target.value)}
-                        />
-                      </Field>
-                    </FieldGroup>
-                    <DialogFooter>
-                      <Button type="submit" size="sm">
-                        Generate Enrollment Token
-                      </Button>
-                    </DialogFooter>
-                  </form>
-                )}
-              </DialogContent>
-            </Dialog>
+              <TooltipContent>Refresh workspace</TooltipContent>
+            </Tooltip>
           </div>
+        </header>
 
-          <Card>
-            <CardContent className="pt-4">
-              {nodes.length === 0 ? (
-                <Empty className="border">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <TerminalIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>No nodes connected yet</EmptyTitle>
-                    <EmptyDescription>
-                      Click Enroll Node above or launch a local dev agent.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                  <EmptyContent>
-                    <pre className="w-full overflow-x-auto bg-muted p-3 text-left font-mono text-xs">
-                      cargo run -p upberth-agent
-                    </pre>
-                  </EmptyContent>
-                </Empty>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Node</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Platform</TableHead>
-                      <TableHead>Capabilities</TableHead>
-                      <TableHead>CPU</TableHead>
-                      <TableHead>Memory</TableHead>
-                      <TableHead>Uptime</TableHead>
-                      <TableHead className="w-24" />
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {nodes.map((node) => (
-                      <TableRow key={node.node_id}>
-                        <TableCell>
-                          <div className="flex flex-col">
-                            <span className="font-medium">
-                              {node.node_name}
-                            </span>
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {node.hostname}
-                            </span>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={
-                              node.status === "online" ? "default" : "secondary"
-                            }
-                          >
-                            {node.status}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">
-                          {node.os}/{node.arch}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap gap-1">
-                            {node.capabilities.docker && (
-                              <Badge variant="outline">Docker</Badge>
-                            )}
-                            {node.capabilities.compose && (
-                              <Badge variant="outline">Compose</Badge>
-                            )}
-                            {node.capabilities.caddy && (
-                              <Badge variant="outline">Caddy</Badge>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="font-mono text-xs tabular-nums">
-                          {node.metrics ? (
-                            <span className="inline-flex items-center gap-1">
-                              <CpuIcon className="size-3 text-muted-foreground" />
-                              {node.metrics.cpu_usage_percent.toFixed(1)}%
-                            </span>
-                          ) : (
-                            "—"
-                          )}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs tabular-nums">
-                          {node.metrics
-                            ? `${formatGiB(node.metrics.memory_used_bytes)} / ${formatGiB(node.metrics.memory_total_bytes)}`
-                            : "—"}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs tabular-nums">
-                          {node.metrics
-                            ? formatUptime(node.metrics.uptime_secs)
-                            : "—"}
-                        </TableCell>
-                        <TableCell>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={node.status !== "online"}
-                            onClick={async () => {
-                              await fetch(
-                                `/api/upberth/nodes/${node.node_id}/prune`,
-                                {
-                                  method: "POST",
-                                  headers: {
-                                    "Content-Type": "application/json",
-                                  },
-                                  body: JSON.stringify({
-                                    include_build_cache: true,
-                                  }),
-                                }
-                              )
-                            }}
-                          >
-                            <Trash2Icon data-icon="inline-start" />
-                            Prune
-                          </Button>
-                        </TableCell>
-                      </TableRow>
+        <div className="flex min-h-0 flex-1 flex-col gap-6 p-4 md:p-6">
+          {activeSection === "overview" && (
+            <OverviewPanel
+              nodes={nodes}
+              projects={projects}
+              apps={apps}
+              recentDeployments={recentDeployments}
+              services={services}
+              servicesStatus={servicesStatus}
+              onRetryServices={() => void loadWorkspaceData()}
+              alertEvents={alertEvents}
+              fetchedAt={overview.fetchedAt}
+              onOpenNewProject={() => {
+                setProjectError(null)
+                setProjectOpen(true)
+              }}
+              onOpenEnrollNode={() => {
+                setEnrollResult(null)
+                setEnrollOpen(true)
+              }}
+              onOpenNewApp={() => {
+                setAppOpen(true)
+              }}
+            />
+          )}
+
+          {activeSection === "applications" && (
+            <ApplicationsWorkspace
+              projects={projects}
+              apps={apps}
+              nodes={nodes}
+              selectedProjectId={selectedProjectId}
+              selectedAppId={selectedApp?.id ?? null}
+              onSelectProject={(projectId) => {
+                router.push(`/applications/${projectId}`)
+              }}
+              onSelectApp={(app) => {
+                router.push(`/applications/${app.project_id}/${app.id}`)
+              }}
+              onOpenNewProject={() => {
+                setProjectError(null)
+                setProjectOpen(true)
+              }}
+              onOpenNewApp={(projectId) => {
+                if (projectId) setAppProjectId(projectId)
+                setAppOpen(true)
+              }}
+              onProjectUpdated={(updated) => {
+                setProjects((prev) =>
+                  prev.map((p) => (p.id === updated.id ? updated : p))
+                )
+              }}
+              onProjectDeleted={(deletedId) => {
+                const remaining = projects.filter((p) => p.id !== deletedId)
+                const nextId = remaining[0]?.id ?? null
+                setProjects(remaining)
+                setAppProjectId((cur) =>
+                  cur === deletedId ? (nextId ?? "") : cur
+                )
+                router.push(nextId ? `/applications/${nextId}` : "/applications")
+              }}
+              onAppDeleted={(deletedId) => {
+                const deleted = apps.find((a) => a.id === deletedId)
+                setApps((prev) => prev.filter((a) => a.id !== deletedId))
+                const projId = deleted?.project_id ?? selectedProjectId
+                router.push(projId ? `/applications/${projId}` : "/applications")
+              }}
+            />
+          )}
+
+          {activeSection === "nodes" &&
+            (selectedNode ? (
+              <NodeDetailPanel
+                key={selectedNode.node_id}
+                node={selectedNode}
+                activeSection={nodeSection}
+                projects={projects}
+                apps={apps}
+                services={services}
+                alertEvents={alertEvents}
+                onSelectSection={(sec) =>
+                  router.push(
+                    sec === "general"
+                      ? `/nodes/${selectedNode.node_id}`
+                      : `/nodes/${selectedNode.node_id}/${sec}`
+                  )
+                }
+                onRefresh={() => void loadWorkspaceData()}
+                refreshing={refreshing}
+              />
+            ) : (
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h1 className="font-heading text-lg font-semibold tracking-tight">
+                    Managed Nodes
+                  </h1>
+
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setEnrollResult(null)
+                      setEnrollOpen(true)
+                    }}
+                  >
+                    <PlusIcon data-icon="inline-start" />
+                    Enroll Node
+                  </Button>
+                </div>
+
+                <Card>
+                  <CardContent className="pt-4">
+                    {nodes.length === 0 ? (
+                      <Empty className="border">
+                        <EmptyHeader>
+                          <EmptyMedia variant="icon">
+                            <TerminalIcon />
+                          </EmptyMedia>
+                          <EmptyTitle>No nodes connected yet</EmptyTitle>
+                          <EmptyDescription>
+                            Click Enroll Node above or launch a local dev agent.
+                          </EmptyDescription>
+                        </EmptyHeader>
+                        <EmptyContent>
+                          <pre className="w-full overflow-x-auto bg-muted p-3 text-left font-mono text-xs">
+                            cargo run -p upberth-agent
+                          </pre>
+                        </EmptyContent>
+                      </Empty>
+                    ) : (
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Node</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead>Network</TableHead>
+                            <TableHead>Platform</TableHead>
+                            <TableHead>CPU</TableHead>
+                            <TableHead>Memory</TableHead>
+                            <TableHead>Uptime</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {nodes.map((node) => (
+                            <TableRow
+                              key={node.node_id}
+                              className="cursor-pointer"
+                              onClick={() =>
+                                router.push(`/nodes/${node.node_id}`)
+                              }
+                            >
+                              <TableCell>
+                                <div className="flex flex-col">
+                                  <span className="font-medium">
+                                    {node.node_name}
+                                  </span>
+                                  <span className="font-mono text-xs text-muted-foreground">
+                                    {node.hostname}
+                                  </span>
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                <StatusIndicator status={node.status} />
+                              </TableCell>
+                              <TableCell>
+                                {(() => {
+                                  const lanIps = node.metrics?.lan_ips ?? []
+                                  const extraLanCount =
+                                    lanIps.length > 1 ? lanIps.length - 1 : 0
+                                  const ts = node.metrics?.tailscale
+                                  const tsDns =
+                                    ts?.dns_name?.replace(/\.$/, "") ?? null
+                                  const tsShortHost = tsDns
+                                    ? tsDns.split(".")[0]
+                                    : null
+                                  const tsLabel =
+                                    tsShortHost ||
+                                    ts?.tailscale_ip ||
+                                    "Connected"
+
+                                  return (
+                                    <div className="flex flex-col gap-1 font-mono text-xs">
+                                      <div className="flex items-center gap-1.5">
+                                        {lanIps.length > 0 ? (
+                                          <>
+                                            <span>{lanIps[0]}</span>
+                                            {extraLanCount > 0 && (
+                                              <Badge
+                                                variant="outline"
+                                                className="h-4 px-1 font-mono text-[10px] text-muted-foreground"
+                                                title={lanIps
+                                                  .slice(1)
+                                                  .join(", ")}
+                                              >
+                                                +{extraLanCount}
+                                              </Badge>
+                                            )}
+                                          </>
+                                        ) : (
+                                          <span className="text-muted-foreground">
+                                            —
+                                          </span>
+                                        )}
+                                      </div>
+                                      {ts?.connected && (
+                                        <div
+                                          className="flex items-center gap-1.5 text-muted-foreground"
+                                          title={
+                                            tsDns ??
+                                            ts.tailscale_ip ??
+                                            "Tailscale connected"
+                                          }
+                                        >
+                                          <span
+                                            aria-hidden="true"
+                                            className="size-1.5 shrink-0 rounded-full bg-status-success"
+                                          />
+                                          <span className="max-w-36 truncate">
+                                            {tsLabel}
+                                          </span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )
+                                })()}
+                              </TableCell>
+                              <TableCell className="font-mono text-xs">
+                                {node.os}/{node.arch}
+                              </TableCell>
+                              <TableCell className="font-mono text-xs tabular-nums">
+                                {node.metrics ? (
+                                  <span className="inline-flex items-center gap-1">
+                                    <CpuIcon className="size-3 text-muted-foreground" />
+                                    {node.metrics.cpu_usage_percent.toFixed(1)}%
+                                  </span>
+                                ) : (
+                                  "—"
+                                )}
+                              </TableCell>
+                              <TableCell className="font-mono text-xs tabular-nums">
+                                {node.metrics ? (
+                                  <span className="inline-flex items-center gap-1">
+                                    <MemoryStickIcon className="size-3 text-muted-foreground" />
+                                    {`${formatGiB(node.metrics.memory_used_bytes)} / ${formatGiB(node.metrics.memory_total_bytes)}`}
+                                  </span>
+                                ) : (
+                                  "—"
+                                )}
+                              </TableCell>
+                              <TableCell className="font-mono text-xs tabular-nums">
+                                {node.metrics ? (
+                                  <span className="inline-flex items-center gap-1">
+                                    <ClockIcon className="size-3 text-muted-foreground" />
+                                    {formatUptime(node.metrics.uptime_secs)}
+                                  </span>
+                                ) : (
+                                  "—"
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+            ))}
+
+          {activeSection === "services" &&
+            (routeServiceId && (!selectedService || servicesStatus === "error") ? (
+              <Alert variant={servicesStatus === "loading" ? "default" : "destructive"}>
+                <AlertTitle>
+                  {servicesStatus === "loading"
+                    ? "Loading service?"
+                    : servicesStatus === "error"
+                      ? "Unable to load service"
+                      : "Service not found in this workspace"}
+                </AlertTitle>
+                <AlertDescription>
+                  {servicesStatus !== "loading" && (
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void loadWorkspaceData()}>Retry</Button>
+                      <Button size="sm" variant="outline" render={<Link href="/services" />}>Back to services</Button>
+                    </div>
+                  )}
+                </AlertDescription>
+              </Alert>
+            ) : selectedService ? (
+              <ServiceDetailPanel
+                key={selectedService.id}
+                service={selectedService}
+                nodes={nodes}
+                activeSection={serviceSection}
+                onSelectSection={(sec) =>
+                  router.push(
+                    sec === "config"
+                      ? `/services/${selectedService.id}`
+                      : `/services/${selectedService.id}/${sec}`
+                  )
+                }
+                onServiceUpdated={(updated) => {
+                  setServices((prev) =>
+                    prev.map((s) => (s.id === updated.id ? updated : s))
+                  )
+                }}
+                onServiceDeleted={(deletedId) => {
+                  setServices((prev) => prev.filter((s) => s.id !== deletedId))
+                  router.push("/services")
+                }}
+              />
+            ) : (
+              <ServicesPanel
+                nodes={nodes}
+                services={services}
+                servicesStatus={servicesStatus}
+                refreshing={refreshing}
+                onRetry={() => void loadWorkspaceData()}
+                onSelectService={(id) => router.push(`/services/${id}`)}
+                onServicesChanged={() => void loadWorkspaceData()}
+              />
+            ))}
+
+          {activeSection === "backups" && (
+            <BackupsPanel
+              key={auth.workspace?.id}
+              services={services}
+              servicesStatus={servicesStatus}
+              refreshing={refreshing}
+              onRetryServices={() => void loadWorkspaceData()}
+            />
+          )}
+
+          {activeSection === "observability" && (
+            <ObservabilityPanel nodes={nodes} />
+          )}
+
+          {activeSection === "settings" && (
+            <SettingsPanel
+              key={auth.workspace?.id ?? "default"}
+              activeSection={settingsSection}
+              onSelectSection={(next) => router.push(`/settings/${next}`)}
+            />
+          )}
+        </div>
+      </SidebarInset>
+
+      {/* Shared Dialogs */}
+      <Dialog open={newWsOpen} onOpenChange={setNewWsOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Create Team Workspace</DialogTitle>
+            <DialogDescription>
+              Isolate nodes, projects, secrets, and RBAC members per workspace.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={handleCreateWorkspace}
+            className="flex flex-col gap-4"
+          >
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="ws-name">Workspace Name</FieldLabel>
+                <Input
+                  id="ws-name"
+                  required
+                  placeholder="Production Team"
+                  value={newWsName}
+                  onChange={(e) => setNewWsName(e.target.value)}
+                />
+              </Field>
+            </FieldGroup>
+            <DialogFooter>
+              <Button type="submit" size="sm">
+                Create Workspace
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={projectOpen}
+        onOpenChange={(open) => {
+          setProjectOpen(open)
+          if (!open) setProjectError(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Create Project</DialogTitle>
+            <DialogDescription>
+              Projects group applications and a default production environment.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateProject} className="flex flex-col gap-4">
+            {projectError && (
+              <Alert variant="destructive">
+                <AlertTitle>Error</AlertTitle>
+                <AlertDescription>{projectError}</AlertDescription>
+              </Alert>
+            )}
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="proj-name">Name</FieldLabel>
+                <Input
+                  id="proj-name"
+                  required
+                  placeholder="Core Platform"
+                  value={projectName}
+                  onChange={(e) => setProjectName(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="proj-desc">Description</FieldLabel>
+                <Input
+                  id="proj-desc"
+                  placeholder="Production services"
+                  value={projectDesc}
+                  onChange={(e) => setProjectDesc(e.target.value)}
+                />
+              </Field>
+            </FieldGroup>
+            <DialogFooter>
+              <Button type="submit" size="sm">
+                Create Project
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <CreateApplicationDialog
+        open={appOpen}
+        onOpenChange={setAppOpen}
+        projects={projects}
+        nodes={nodes}
+        defaultProjectId={appProjectId || selectedProjectId || projects[0]?.id || ""}
+        onCreated={(created) => {
+          setApps((prev) => [created, ...prev])
+          router.push(`/applications/${created.project_id}/${created.id}`)
+        }}
+      />
+
+      <Dialog
+        open={enrollOpen}
+        onOpenChange={(open) => {
+          setEnrollOpen(open)
+          if (!open) setEnrollResult(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Enroll Managed Node</DialogTitle>
+            <DialogDescription>
+              Mint a 15-minute single-use token to install and register a
+              headless Linux, macOS, or Windows node.
+            </DialogDescription>
+          </DialogHeader>
+
+          {enrollResult ? (
+            (() => {
+              const selectedCommand =
+                enrollPlatform === "windows" && enrollResult.windows_command
+                  ? enrollResult.windows_command
+                  : enrollPlatform === "docker" && enrollResult.docker_command
+                    ? enrollResult.docker_command
+                    : enrollResult.command
+              return (
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        ["unix", "Linux / macOS"],
+                        ["windows", "Windows"],
+                        ["docker", "Docker"],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <Button
+                        key={id}
+                        type="button"
+                        size="xs"
+                        variant={enrollPlatform === id ? "default" : "outline"}
+                        onClick={() => setEnrollPlatform(id)}
+                      >
+                        {label}
+                      </Button>
                     ))}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="services" className="pt-3">
-          <ServicesPanel nodes={nodes} />
-        </TabsContent>
-
-        <TabsContent value="backups" className="pt-3">
-          <BackupsPanel />
-        </TabsContent>
-
-        <TabsContent value="observability" className="pt-3">
-          <ObservabilityPanel nodes={nodes} />
-        </TabsContent>
-
-        <TabsContent value="settings" className="pt-3">
-          <SettingsPanel key={auth.workspace?.id ?? "default"} />
-        </TabsContent>
-      </Tabs>
-    </div>
+                  </div>
+                  <pre className="overflow-x-auto bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap">
+                    {selectedCommand}
+                  </pre>
+                  <DialogFooter>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(selectedCommand)
+                        toast.add({
+                          type: "success",
+                          title: "Enrollment command copied",
+                        })
+                      }}
+                    >
+                      <CopyIcon data-icon="inline-start" />
+                      Copy Command
+                    </Button>
+                  </DialogFooter>
+                </div>
+              )
+            })()
+          ) : (
+            <form
+              onSubmit={handleCreateEnrollToken}
+              className="flex flex-col gap-4"
+            >
+              <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor="node-hint">
+                    Node name (optional)
+                  </FieldLabel>
+                  <Input
+                    id="node-hint"
+                    placeholder="prod-sg-01"
+                    value={enrollNameHint}
+                    onChange={(e) => setEnrollNameHint(e.target.value)}
+                  />
+                </Field>
+              </FieldGroup>
+              <DialogFooter>
+                <Button type="submit" size="sm">
+                  Generate Enrollment Token
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+    </SidebarProvider>
   )
 }

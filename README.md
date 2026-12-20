@@ -74,15 +74,42 @@ bun run dev
 
 Open `http://localhost:3000`.
 
-### 5. Production Self-Host (Docker Compose + Linux Agent)
+### 5. One-Line Self-Host (Head + Headless Nodes)
 
-```bash
-cp .env.production.example .env
-# Edit .env with strong POSTGRES_PASSWORD, UPBERTH_MASTER_KEY, and UPBERTH_AGENT_TOKEN
-docker compose up -d --build
-```
+**Install Head (Control Plane + Dashboard + Postgres):**
 
-Install the agent on remote Linux nodes with `deploy/install-agent.sh` after minting an enrollment token in **Nodes → Enroll Node**.
+- **Linux / macOS:**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Nxdus/upberth/main/deploy/install-head.sh | sh
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/Nxdus/upberth/main/deploy/install-head.ps1 | iex
+  ```
+
+**Enroll a Headless Node (`upberth-agent`):**
+
+Open **Nodes → Enroll Node** in the Dashboard to mint a 15-minute token and copy the 1-line command served directly by your Head:
+
+- **Linux (`systemd`) / macOS (`launchd`):**
+  ```bash
+  curl -fsSL https://<HEAD_URL>/install-node.sh | sudo sh -s -- --token ub_enroll_... --name prod-01
+  ```
+- **Windows (PowerShell Admin):**
+  ```powershell
+  & ([scriptblock]::Create((irm https://<HEAD_URL>/install-node.ps1))) -Token ub_enroll_... -Name win-01
+  ```
+- **Docker (cross-platform):**
+  ```bash
+  docker run -d --name upberth-agent --restart unless-stopped \
+    -v /var/run/docker.sock:/var/run/docker.sock \
+    -v upberth_agent_data:/var/lib/upberth-agent \
+    -e UPBERTH_CONTROL_PLANE_URL=https://<HEAD_URL> \
+    -e UPBERTH_ENROLL_TOKEN=ub_enroll_... \
+    ghcr.io/nxdus/upberth-agent:latest
+  ```
+
+> To build from source instead of pulling prebuilt GHCR images, copy `.env.production.example` to `.env` and run `docker compose up -d --build`.
 
 ### 6. CLI (`upberth`)
 

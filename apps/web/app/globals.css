@@ -24,6 +24,9 @@
     --color-input: var(--input);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
+    --color-status-success: var(--status-success);
+    --color-status-warning: var(--status-warning);
+    --color-status-info: var(--status-info);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
     --color-muted-foreground: var(--muted-foreground);
@@ -61,6 +64,9 @@
     --accent: oklch(0.97 0 0);
     --accent-foreground: oklch(0.205 0 0);
     --destructive: oklch(0.577 0.245 27.325);
+    --status-success: oklch(0.6 0.17 152);
+    --status-warning: oklch(0.68 0.16 70);
+    --status-info: oklch(0.58 0.16 250);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
@@ -98,6 +104,9 @@
     --accent: oklch(0.269 0 0);
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
+    --status-success: oklch(0.72 0.17 152);
+    --status-warning: oklch(0.78 0.15 75);
+    --status-info: oklch(0.7 0.16 250);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
@@ -108,8 +117,8 @@
     --chart-5: oklch(0.269 0 0);
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.922 0 0);
+    --sidebar-primary-foreground: oklch(0.205 0 0);
     --sidebar-accent: oklch(0.269 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
@@ -125,5 +134,23 @@
     }
   html {
     @apply font-sans;
+    }
+}
+
+.docker-preview-code {
+    .hljs-comment {
+        @apply text-muted-foreground;
+    }
+    :is(.hljs-keyword, .hljs-attr, .hljs-type) {
+        @apply text-violet-700 dark:text-violet-300;
+    }
+    :is(.hljs-string, .hljs-template-variable) {
+        @apply text-emerald-700 dark:text-emerald-300;
+    }
+    :is(.hljs-number, .hljs-literal, .hljs-variable) {
+        @apply text-amber-800 dark:text-amber-300;
+    }
+    :is(.hljs-built_in, .hljs-meta, .hljs-bullet) {
+        @apply text-sky-700 dark:text-sky-300;
     }
 }

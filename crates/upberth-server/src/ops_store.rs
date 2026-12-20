@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
 use tokio::sync::RwLock;
-use upberth_protocol::{HostMetrics, ManagedServiceKind};
+use upberth_protocol::{HostMetrics, ManagedServiceKind, TemperatureSensor};
 use uuid::Uuid;
 
 use crate::models::EncryptedSecret;
@@ -71,8 +71,19 @@ pub struct MetricSampleRecord {
     pub cpu_usage_percent: f32,
     pub memory_used_bytes: u64,
     pub memory_total_bytes: u64,
+    pub disk_used_bytes: u64,
+    pub disk_total_bytes: u64,
+    pub network_rx_bytes_per_sec: u64,
+    pub network_tx_bytes_per_sec: u64,
+    pub load_avg_1m: f32,
+    pub load_avg_5m: f32,
+    pub load_avg_15m: f32,
     pub uptime_secs: u64,
     pub running_containers: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_temperature_celsius: Option<f32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub temperatures: Vec<TemperatureSensor>,
     pub recorded_at: DateTime<Utc>,
 }
 
@@ -99,6 +110,39 @@ pub struct AlertEventRecord {
     pub threshold: f32,
     pub message: String,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DockerCleanupPolicyRecord {
+    pub node_id: Uuid,
+    pub workspace_id: Uuid,
+    pub enabled: bool,
+    pub schedule_cron: String,
+    pub threshold_percent: i32,
+    pub include_build_cache: bool,
+    pub prune_volumes: bool,
+    pub last_run_at: Option<DateTime<Utc>>,
+    pub last_run_status: Option<String>,
+    pub last_run_output: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl DockerCleanupPolicyRecord {
+    pub fn default_for(workspace_id: Uuid, node_id: Uuid) -> Self {
+        Self {
+            node_id,
+            workspace_id,
+            enabled: false,
+            schedule_cron: "0 3 * * *".into(),
+            threshold_percent: 80,
+            include_build_cache: true,
+            prune_volumes: false,
+            last_run_at: None,
+            last_run_status: None,
+            last_run_output: None,
+            updated_at: Utc::now(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,6 +183,16 @@ struct MemoryOps {
     alert_rules: HashMap<Uuid, AlertRuleRecord>,
     alert_events: Vec<AlertEventRecord>,
     channels: HashMap<Uuid, NotificationChannelRow>,
+    cleanup_policies: HashMap<Uuid, DockerCleanupPolicyRecord>,
+}
+
+pub struct ServiceConfigUpdate<'a> {
+    pub name: &'a str,
+    pub image: &'a str,
+    pub host_port: u16,
+    pub database_name: &'a str,
+    pub node_id: Option<Uuid>,
+    pub connection_uri: &'a EncryptedSecret,
 }
 
 impl OpsStore {
@@ -301,6 +355,62 @@ impl OpsStore {
                 .get(&service_id)
                 .filter(|s| s.record.workspace_id == workspace_id)
                 .cloned()),
+        }
+    }
+
+    pub async fn update_service(
+        &self,
+        workspace_id: Uuid,
+        service_id: Uuid,
+        update: ServiceConfigUpdate<'_>,
+    ) -> Result<Option<ManagedServiceRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "UPDATE managed_services
+                     SET name = $3,
+                         image = $4,
+                         host_port = $5,
+                         database_name = $6,
+                         node_id = $7,
+                         connection_uri_ciphertext = $8,
+                         connection_uri_nonce = $9,
+                         updated_at = now()
+                     WHERE workspace_id = $1 AND id = $2
+                     RETURNING id, workspace_id, project_id, node_id, kind, slug, name, image,
+                               container_name, host_port, status, username, database_name, created_at",
+                )
+                .bind(workspace_id)
+                .bind(service_id)
+                .bind(update.name)
+                .bind(update.image)
+                .bind(update.host_port as i32)
+                .bind(update.database_name)
+                .bind(update.node_id)
+                .bind(&update.connection_uri.ciphertext)
+                .bind(&update.connection_uri.nonce)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.map(row_to_service))
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let Some(entry) = guard
+                    .services
+                    .get_mut(&service_id)
+                    .filter(|s| s.record.workspace_id == workspace_id)
+                else {
+                    return Ok(None);
+                };
+                entry.record.name = update.name.into();
+                entry.record.image = update.image.into();
+                entry.record.host_port = update.host_port;
+                entry.record.database_name = update.database_name.into();
+                entry.record.node_id = update.node_id;
+                entry.connection_uri = update.connection_uri.clone();
+                Ok(Some(entry.record.clone()))
+            }
         }
     }
 
@@ -608,17 +718,33 @@ impl OpsStore {
         let now = Utc::now();
         match &self.backend {
             OpsBackend::Postgres(pool) => {
+                let temperatures_json = serde_json::to_value(&metrics.temperatures)
+                    .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()));
                 sqlx::query(
                     "INSERT INTO node_metrics_samples
-                        (node_id, cpu_usage_percent, memory_used_bytes, memory_total_bytes, uptime_secs, running_containers, recorded_at)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                        (node_id, cpu_usage_percent, memory_used_bytes, memory_total_bytes,
+                         disk_used_bytes, disk_total_bytes,
+                         network_rx_bytes_per_sec, network_tx_bytes_per_sec,
+                         load_avg_1m, load_avg_5m, load_avg_15m,
+                         uptime_secs, running_containers,
+                         max_temperature_celsius, temperatures_json, recorded_at)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
                 )
                 .bind(node_id)
                 .bind(metrics.cpu_usage_percent)
                 .bind(metrics.memory_used_bytes as i64)
                 .bind(metrics.memory_total_bytes as i64)
+                .bind(metrics.disk_used_bytes as i64)
+                .bind(metrics.disk_total_bytes as i64)
+                .bind(metrics.network_rx_bytes_per_sec as i64)
+                .bind(metrics.network_tx_bytes_per_sec as i64)
+                .bind(metrics.load_avg_1m)
+                .bind(metrics.load_avg_5m)
+                .bind(metrics.load_avg_15m)
                 .bind(metrics.uptime_secs as i64)
                 .bind(metrics.running_containers as i32)
+                .bind(metrics.max_temperature_celsius)
+                .bind(temperatures_json)
                 .bind(now)
                 .execute(pool)
                 .await
@@ -633,8 +759,17 @@ impl OpsStore {
                     cpu_usage_percent: metrics.cpu_usage_percent,
                     memory_used_bytes: metrics.memory_used_bytes,
                     memory_total_bytes: metrics.memory_total_bytes,
+                    disk_used_bytes: metrics.disk_used_bytes,
+                    disk_total_bytes: metrics.disk_total_bytes,
+                    network_rx_bytes_per_sec: metrics.network_rx_bytes_per_sec,
+                    network_tx_bytes_per_sec: metrics.network_tx_bytes_per_sec,
+                    load_avg_1m: metrics.load_avg_1m,
+                    load_avg_5m: metrics.load_avg_5m,
+                    load_avg_15m: metrics.load_avg_15m,
                     uptime_secs: metrics.uptime_secs,
                     running_containers: metrics.running_containers,
+                    max_temperature_celsius: metrics.max_temperature_celsius,
+                    temperatures: metrics.temperatures.clone(),
                     recorded_at: now,
                 });
                 if samples.len() > 240 {
@@ -656,7 +791,11 @@ impl OpsStore {
             OpsBackend::Postgres(pool) => {
                 let rows = sqlx::query(
                     "SELECT node_id, cpu_usage_percent, memory_used_bytes, memory_total_bytes,
-                            uptime_secs, running_containers, recorded_at
+                            disk_used_bytes, disk_total_bytes,
+                            network_rx_bytes_per_sec, network_tx_bytes_per_sec,
+                            load_avg_1m, load_avg_5m, load_avg_15m,
+                            uptime_secs, running_containers,
+                            max_temperature_celsius, temperatures_json, recorded_at
                      FROM node_metrics_samples
                      WHERE node_id = $1
                      ORDER BY recorded_at DESC
@@ -670,14 +809,34 @@ impl OpsStore {
 
                 let mut out: Vec<MetricSampleRecord> = rows
                     .into_iter()
-                    .map(|r| MetricSampleRecord {
-                        node_id: r.get("node_id"),
-                        cpu_usage_percent: r.get("cpu_usage_percent"),
-                        memory_used_bytes: r.get::<i64, _>("memory_used_bytes").max(0) as u64,
-                        memory_total_bytes: r.get::<i64, _>("memory_total_bytes").max(0) as u64,
-                        uptime_secs: r.get::<i64, _>("uptime_secs").max(0) as u64,
-                        running_containers: r.get::<i32, _>("running_containers").max(0) as u32,
-                        recorded_at: r.get("recorded_at"),
+                    .map(|r| {
+                        let temperatures: Vec<TemperatureSensor> = r
+                            .try_get::<serde_json::Value, _>("temperatures_json")
+                            .ok()
+                            .and_then(|v| serde_json::from_value(v).ok())
+                            .unwrap_or_default();
+                        MetricSampleRecord {
+                            node_id: r.get("node_id"),
+                            cpu_usage_percent: r.get("cpu_usage_percent"),
+                            memory_used_bytes: r.get::<i64, _>("memory_used_bytes").max(0) as u64,
+                            memory_total_bytes: r.get::<i64, _>("memory_total_bytes").max(0) as u64,
+                            disk_used_bytes: r.get::<i64, _>("disk_used_bytes").max(0) as u64,
+                            disk_total_bytes: r.get::<i64, _>("disk_total_bytes").max(0) as u64,
+                            network_rx_bytes_per_sec: r
+                                .get::<i64, _>("network_rx_bytes_per_sec")
+                                .max(0) as u64,
+                            network_tx_bytes_per_sec: r
+                                .get::<i64, _>("network_tx_bytes_per_sec")
+                                .max(0) as u64,
+                            load_avg_1m: r.get("load_avg_1m"),
+                            load_avg_5m: r.get("load_avg_5m"),
+                            load_avg_15m: r.get("load_avg_15m"),
+                            uptime_secs: r.get::<i64, _>("uptime_secs").max(0) as u64,
+                            running_containers: r.get::<i32, _>("running_containers").max(0) as u32,
+                            max_temperature_celsius: r.get("max_temperature_celsius"),
+                            temperatures,
+                            recorded_at: r.get("recorded_at"),
+                        }
                     })
                     .collect();
                 out.reverse();
@@ -1014,6 +1173,196 @@ impl OpsStore {
                 Ok(false)
             }
         }
+    }
+
+    pub async fn get_cleanup_policy(
+        &self,
+        workspace_id: Uuid,
+        node_id: Uuid,
+    ) -> Result<DockerCleanupPolicyRecord, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT node_id, workspace_id, enabled, schedule_cron, threshold_percent,
+                            include_build_cache, prune_volumes, last_run_at, last_run_status,
+                            last_run_output, updated_at
+                     FROM node_cleanup_policies
+                     WHERE node_id = $1 AND workspace_id = $2",
+                )
+                .bind(node_id)
+                .bind(workspace_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                Ok(row
+                    .map(row_to_cleanup_policy)
+                    .unwrap_or_else(|| DockerCleanupPolicyRecord::default_for(workspace_id, node_id)))
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                Ok(guard
+                    .cleanup_policies
+                    .get(&node_id)
+                    .filter(|p| p.workspace_id == workspace_id)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        DockerCleanupPolicyRecord::default_for(workspace_id, node_id)
+                    }))
+            }
+        }
+    }
+
+    pub async fn upsert_cleanup_policy(
+        &self,
+        policy: DockerCleanupPolicyRecord,
+    ) -> Result<DockerCleanupPolicyRecord, String> {
+        let now = Utc::now();
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "INSERT INTO node_cleanup_policies
+                        (node_id, workspace_id, enabled, schedule_cron, threshold_percent,
+                         include_build_cache, prune_volumes, updated_at)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                     ON CONFLICT (node_id) DO UPDATE SET
+                        workspace_id = EXCLUDED.workspace_id,
+                        enabled = EXCLUDED.enabled,
+                        schedule_cron = EXCLUDED.schedule_cron,
+                        threshold_percent = EXCLUDED.threshold_percent,
+                        include_build_cache = EXCLUDED.include_build_cache,
+                        prune_volumes = EXCLUDED.prune_volumes,
+                        updated_at = EXCLUDED.updated_at
+                     RETURNING node_id, workspace_id, enabled, schedule_cron, threshold_percent,
+                               include_build_cache, prune_volumes, last_run_at, last_run_status,
+                               last_run_output, updated_at",
+                )
+                .bind(policy.node_id)
+                .bind(policy.workspace_id)
+                .bind(policy.enabled)
+                .bind(&policy.schedule_cron)
+                .bind(policy.threshold_percent)
+                .bind(policy.include_build_cache)
+                .bind(policy.prune_volumes)
+                .bind(now)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row_to_cleanup_policy(row))
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let existing = guard.cleanup_policies.get(&policy.node_id).cloned();
+                let next = DockerCleanupPolicyRecord {
+                    last_run_at: existing.as_ref().and_then(|e| e.last_run_at),
+                    last_run_status: existing.as_ref().and_then(|e| e.last_run_status.clone()),
+                    last_run_output: existing.as_ref().and_then(|e| e.last_run_output.clone()),
+                    updated_at: now,
+                    ..policy
+                };
+                guard.cleanup_policies.insert(next.node_id, next.clone());
+                Ok(next)
+            }
+        }
+    }
+
+    pub async fn list_enabled_cleanup_policies(&self) -> Result<Vec<DockerCleanupPolicyRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT node_id, workspace_id, enabled, schedule_cron, threshold_percent,
+                            include_build_cache, prune_volumes, last_run_at, last_run_status,
+                            last_run_output, updated_at
+                     FROM node_cleanup_policies
+                     WHERE enabled = TRUE",
+                )
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(row_to_cleanup_policy).collect())
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                Ok(guard
+                    .cleanup_policies
+                    .values()
+                    .filter(|p| p.enabled)
+                    .cloned()
+                    .collect())
+            }
+        }
+    }
+
+    pub async fn record_cleanup_run(
+        &self,
+        workspace_id: Uuid,
+        node_id: Uuid,
+        status: &str,
+        output: Option<&str>,
+    ) -> Result<(), String> {
+        let now = Utc::now();
+        let trimmed_output = output.map(|s| {
+            const MAX_CHARS: usize = 16_000;
+            let total = s.chars().count();
+            if total <= MAX_CHARS {
+                s.to_string()
+            } else {
+                let head: String = s.chars().take(12_000).collect();
+                let tail: String = s.chars().skip(total - 3_500).collect();
+                format!("{head}\n... (truncated) ...\n{tail}")
+            }
+        });
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO node_cleanup_policies
+                        (node_id, workspace_id, last_run_at, last_run_status, last_run_output, updated_at)
+                     VALUES ($1,$2,$3,$4,$5,$3)
+                     ON CONFLICT (node_id) DO UPDATE SET
+                        last_run_at = EXCLUDED.last_run_at,
+                        last_run_status = EXCLUDED.last_run_status,
+                        last_run_output = EXCLUDED.last_run_output,
+                        updated_at = EXCLUDED.updated_at",
+                )
+                .bind(node_id)
+                .bind(workspace_id)
+                .bind(now)
+                .bind(status)
+                .bind(trimmed_output)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let entry = guard
+                    .cleanup_policies
+                    .entry(node_id)
+                    .or_insert_with(|| DockerCleanupPolicyRecord::default_for(workspace_id, node_id));
+                entry.last_run_at = Some(now);
+                entry.last_run_status = Some(status.to_string());
+                entry.last_run_output = trimmed_output;
+                entry.updated_at = now;
+                Ok(())
+            }
+        }
+    }
+}
+
+fn row_to_cleanup_policy(r: sqlx::postgres::PgRow) -> DockerCleanupPolicyRecord {
+    DockerCleanupPolicyRecord {
+        node_id: r.get("node_id"),
+        workspace_id: r.get("workspace_id"),
+        enabled: r.get("enabled"),
+        schedule_cron: r.get("schedule_cron"),
+        threshold_percent: r.get("threshold_percent"),
+        include_build_cache: r.get("include_build_cache"),
+        prune_volumes: r.get("prune_volumes"),
+        last_run_at: r.get("last_run_at"),
+        last_run_status: r.get("last_run_status"),
+        last_run_output: r.get("last_run_output"),
+        updated_at: r.get("updated_at"),
     }
 }
 

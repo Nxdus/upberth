@@ -4,14 +4,16 @@ use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use upberth_protocol::{
-    AgentHello, ContainerActionResponse, DeployLogChunk, DockerPruneResponse, HostMetrics,
-    NodeCapabilities, ServerMessage,
+    AgentHello, ContainerActionResponse, DeployLogChunk, DockerPruneResponse, FanControlResponse,
+    HostMetrics, NodeCapabilities, ProxyControlResponse, ReconcileRoutesResult, ServerMessage,
 };
 use uuid::Uuid;
 
 use crate::{
     config::ServerConfig,
     crypto::SecretBox,
+    domains::DomainStore,
+    github::{GitHubStore, PendingManifestState},
     ops_store::OpsStore,
     repo::Repository,
     team_store::{AuditLogRecord, TeamStore},
@@ -63,14 +65,21 @@ pub struct AppState {
     pub repo: Repository,
     pub ops: OpsStore,
     pub team: TeamStore,
+    pub github: GitHubStore,
+    pub domains: DomainStore,
     pub secrets: SecretBox,
     pub nodes: Arc<RwLock<HashMap<Uuid, NodeSnapshot>>>,
+    pub bootstrap_nodes: Arc<RwLock<std::collections::HashSet<Uuid>>>,
     pub agent_channels: Arc<RwLock<HashMap<Uuid, mpsc::UnboundedSender<ServerMessage>>>>,
     pub log_streams: Arc<RwLock<HashMap<Uuid, broadcast::Sender<DeployLogChunk>>>>,
     pub pending_actions: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ContainerActionResponse>>>>,
     pub pending_prunes: Arc<RwLock<HashMap<Uuid, oneshot::Sender<DockerPruneResponse>>>>,
+    pub pending_proxy_controls: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ProxyControlResponse>>>>,
+    pub pending_fan_controls: Arc<RwLock<HashMap<Uuid, oneshot::Sender<FanControlResponse>>>>,
+    pub pending_reconciles: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ReconcileRoutesResult>>>>,
     pub terminal_sessions: Arc<RwLock<HashMap<Uuid, mpsc::UnboundedSender<TerminalRelayMessage>>>>,
     pub terminal_tickets: Arc<RwLock<HashMap<String, TerminalTicket>>>,
+    pub pending_github_manifests: Arc<RwLock<HashMap<String, PendingManifestState>>>,
 }
 
 impl AppState {
@@ -78,19 +87,28 @@ impl AppState {
         let secrets = SecretBox::from_master_key(&config.master_key);
         let ops = OpsStore::from_pool(repo.pg_pool());
         let team = TeamStore::from_pool(repo.pg_pool());
+        let github = GitHubStore::from_pool(repo.pg_pool());
+        let domains = DomainStore::from_pool(repo.pg_pool());
         Self {
             config: Arc::new(config),
             repo,
             ops,
             team,
+            github,
+            domains,
             secrets,
             nodes: Arc::new(RwLock::new(HashMap::new())),
+            bootstrap_nodes: Arc::new(RwLock::new(std::collections::HashSet::new())),
             agent_channels: Arc::new(RwLock::new(HashMap::new())),
             log_streams: Arc::new(RwLock::new(HashMap::new())),
             pending_actions: Arc::new(RwLock::new(HashMap::new())),
             pending_prunes: Arc::new(RwLock::new(HashMap::new())),
+            pending_proxy_controls: Arc::new(RwLock::new(HashMap::new())),
+            pending_fan_controls: Arc::new(RwLock::new(HashMap::new())),
+            pending_reconciles: Arc::new(RwLock::new(HashMap::new())),
             terminal_sessions: Arc::new(RwLock::new(HashMap::new())),
             terminal_tickets: Arc::new(RwLock::new(HashMap::new())),
+            pending_github_manifests: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -129,6 +147,19 @@ impl AppState {
                 last_heartbeat_at: Some(now),
             },
         );
+    }
+
+    pub async fn mark_bootstrap_node(&self, node_id: Uuid, is_bootstrap: bool) {
+        let mut set = self.bootstrap_nodes.write().await;
+        if is_bootstrap {
+            set.insert(node_id);
+        } else {
+            set.remove(&node_id);
+        }
+    }
+
+    pub async fn is_bootstrap_node(&self, node_id: Uuid) -> bool {
+        self.bootstrap_nodes.read().await.contains(&node_id)
     }
 
     pub async fn record_heartbeat(&self, node_id: Uuid, metrics: HostMetrics) {
@@ -201,6 +232,75 @@ impl AppState {
     pub async fn resolve_pending_prune(&self, resp: DockerPruneResponse) {
         if let Some(tx) = self.pending_prunes.write().await.remove(&resp.request_id) {
             let _ = tx.send(resp);
+        }
+    }
+
+    pub async fn register_pending_proxy_control(
+        &self,
+        request_id: Uuid,
+    ) -> oneshot::Receiver<ProxyControlResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_proxy_controls
+            .write()
+            .await
+            .insert(request_id, tx);
+        rx
+    }
+
+    pub async fn resolve_pending_proxy_control(&self, resp: ProxyControlResponse) {
+        if let Some(tx) = self
+            .pending_proxy_controls
+            .write()
+            .await
+            .remove(&resp.request_id)
+        {
+            let _ = tx.send(resp);
+        }
+    }
+
+    pub async fn register_pending_fan_control(
+        &self,
+        request_id: Uuid,
+    ) -> oneshot::Receiver<FanControlResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_fan_controls
+            .write()
+            .await
+            .insert(request_id, tx);
+        rx
+    }
+
+    pub async fn resolve_pending_fan_control(&self, resp: FanControlResponse) {
+        if let Some(tx) = self
+            .pending_fan_controls
+            .write()
+            .await
+            .remove(&resp.request_id)
+        {
+            let _ = tx.send(resp);
+        }
+    }
+
+    pub async fn register_pending_reconcile(
+        &self,
+        request_id: Uuid,
+    ) -> oneshot::Receiver<ReconcileRoutesResult> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_reconciles.write().await.insert(request_id, tx);
+        rx
+    }
+
+    pub async fn resolve_pending_reconcile(&self, res: ReconcileRoutesResult) {
+        if let Some(req_id) = res.request_id {
+            if let Some(tx) = self.pending_reconciles.write().await.remove(&req_id) {
+                let _ = tx.send(res);
+            }
+        }
+    }
+
+    pub async fn set_node_caddy_capability(&self, node_id: Uuid, available: bool) {
+        if let Some(node) = self.nodes.write().await.get_mut(&node_id) {
+            node.capabilities.caddy = available;
         }
     }
 

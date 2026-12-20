@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use upberth_protocol::{BuildStrategy, DeploymentPhase, LogStream};
+use upberth_protocol::{BuildStrategy, DeploymentPhase, LogStream, RouteExposureMode};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +55,8 @@ pub struct ApplicationRecord {
     pub build_strategy: BuildStrategy,
     pub git_repository: Option<String>,
     pub git_branch: Option<String>,
+    pub github_connection_id: Option<Uuid>,
+    pub github_repo_full_name: Option<String>,
     pub image: Option<String>,
     pub dockerfile_path: Option<String>,
     pub compose_path: Option<String>,
@@ -133,7 +135,11 @@ pub struct RouteRecord {
     pub host: String,
     pub path_prefix: String,
     pub target_port: u16,
+    pub compose_service: Option<String>,
     pub auto_https: bool,
+    pub exposure_mode: RouteExposureMode,
+    pub listen_port: Option<u16>,
+    pub tailscale_funnel: bool,
     pub created_at: DateTime<Utc>,
 }
 

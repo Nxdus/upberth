@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -263,6 +263,7 @@ pub async fn rollback_deployment(
             preview_pr_number: None,
             preview_branch: None,
             preview_domain: None,
+            no_cache: false,
         },
     )
     .await?;
@@ -274,20 +275,82 @@ pub async fn container_action(
     AuthUser(sess): AuthUser,
     Path((app_id, action_name)): Path<(Uuid, String)>,
     State(state): State<AppState>,
+    Query(target): Query<ComposeServiceTarget>,
 ) -> Result<Json<ContainerActionResponse>, ApiErr> {
     let action = ContainerActionKind::parse(&action_name).ok_or_else(|| {
         err_json(
             StatusCode::BAD_REQUEST,
-            "Unsupported action; expected restart, stop, start, or inspect",
+            "Unsupported action; expected restart, stop, start, inspect, logs, or stats",
         )
     })?;
 
-    let (node_id, container_name) = resolve_active_container(&state, sess.workspace.id, app_id).await?;
+    let app = state
+        .repo
+        .get_application(sess.workspace.id, app_id)
+        .await
+        .map_err(|err| err_json(StatusCode::INTERNAL_SERVER_ERROR, err))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
+    if app.build_strategy == BuildStrategy::Compose {
+        let include_stopped = !matches!(action, ContainerActionKind::Logs | ContainerActionKind::Stats);
+        if matches!(
+            action,
+            ContainerActionKind::Restart | ContainerActionKind::Stop | ContainerActionKind::Start
+        ) {
+            let (node_id, containers) =
+                resolve_compose_containers(&state, &app, target.service.as_deref(), include_stopped)
+                    .await?;
+            let mut outputs = Vec::new();
+            let mut errors = Vec::new();
+            let mut last_request_id = Uuid::new_v4();
+            for container_name in containers {
+                let resp =
+                    send_container_action(&state, node_id, container_name, action).await?;
+                last_request_id = resp.request_id;
+                if !resp.output.trim().is_empty() {
+                    outputs.push(resp.output);
+                }
+                if !resp.success {
+                    if let Some(err) = resp.error {
+                        errors.push(err);
+                    }
+                }
+            }
+            return Ok(Json(ContainerActionResponse {
+                request_id: last_request_id,
+                success: errors.is_empty(),
+                output: outputs.join("\n"),
+                error: if errors.is_empty() {
+                    None
+                } else {
+                    Some(errors.join("\n"))
+                },
+            }));
+        }
 
+        let (node_id, container_name) =
+            resolve_compose_container(&state, &app, target.service.as_deref(), include_stopped)
+                .await?;
+        return Ok(Json(
+            send_container_action(&state, node_id, container_name, action).await?,
+        ));
+    }
+
+    let (node_id, container_name) = resolve_active_container(&state, &app).await?;
+    Ok(Json(
+        send_container_action(&state, node_id, container_name, action).await?,
+    ))
+}
+
+async fn send_container_action(
+    state: &AppState,
+    node_id: Uuid,
+    container_name: String,
+    action: ContainerActionKind,
+) -> Result<ContainerActionResponse, ApiErr> {
     let request_id = Uuid::new_v4();
     let rx = state.register_pending_action(request_id).await;
 
-    state
+    if let Err(err) = state
         .send_to_node(
             node_id,
             ServerMessage::ContainerAction(ContainerActionCommand {
@@ -297,10 +360,15 @@ pub async fn container_action(
             }),
         )
         .await
-        .map_err(|e| err_json(StatusCode::SERVICE_UNAVAILABLE, e))?;
+    {
+        state.pending_actions.write().await.remove(&request_id);
+        return Err(err_json(StatusCode::SERVICE_UNAVAILABLE, err));
+    }
 
-    match tokio::time::timeout(Duration::from_secs(15), rx).await {
-        Ok(Ok(resp)) => Ok(Json(resp)),
+    let response = tokio::time::timeout(Duration::from_secs(15), rx).await;
+    state.pending_actions.write().await.remove(&request_id);
+    match response {
+        Ok(Ok(resp)) => Ok(resp),
         Ok(Err(_)) => Err(err_json(
             StatusCode::BAD_GATEWAY,
             "Agent channel closed while waiting for container action result",
@@ -320,12 +388,26 @@ pub struct TerminalTicketResponse {
     pub expires_in_secs: u64,
 }
 
+#[derive(Deserialize)]
+pub struct ComposeServiceTarget {
+    service: Option<String>,
+}
+
 pub async fn create_terminal_ticket(
     AuthUser(sess): AuthUser,
     Path(app_id): Path<Uuid>,
     State(state): State<AppState>,
+    Query(target): Query<ComposeServiceTarget>,
 ) -> Result<Json<TerminalTicketResponse>, ApiErr> {
-    let (node_id, container_name) = resolve_active_container(&state, sess.workspace.id, app_id).await?;
+    let app = state.repo.get_application(sess.workspace.id, app_id).await
+        .map_err(|err| err_json(StatusCode::INTERNAL_SERVER_ERROR, err))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
+    let (node_id, container_name) = if app.build_strategy == BuildStrategy::Compose {
+        let name = target.service.ok_or_else(|| err_json(StatusCode::BAD_REQUEST, "Select a Compose service"))?;
+        resolve_compose_container(&state, &app, Some(&name), false).await?
+    } else {
+        resolve_active_container(&state, &app).await?
+    };
     let ticket = generate_token("ub_term");
 
     state
@@ -371,18 +453,53 @@ pub async fn list_previews(
     Ok(Json(PreviewsResponse { previews }))
 }
 
+async fn resolve_compose_containers(
+    state: &AppState,
+    app: &ApplicationRecord,
+    service_name: Option<&str>,
+    include_stopped: bool,
+) -> Result<(Uuid, Vec<String>), ApiErr> {
+    let (node_id, project) = crate::compose::active_project(state, app)
+        .await
+        .map_err(|err| err_json(StatusCode::INTERNAL_SERVER_ERROR, err))?
+        .ok_or_else(|| err_json(StatusCode::BAD_REQUEST, "Deploy the Compose application first"))?;
+    let containers: Vec<String> =
+        crate::compose::project_services(state, node_id, project, include_stopped)
+            .await?
+            .into_iter()
+            .filter(|service| service_name.is_none_or(|name| service.name == name))
+            .filter_map(|service| service.container_id)
+            .collect();
+    if containers.is_empty() {
+        return Err(err_json(
+            StatusCode::NOT_FOUND,
+            if service_name.is_some() {
+                "The selected Compose service was not found"
+            } else if include_stopped {
+                "No Compose service containers were found"
+            } else {
+                "No Compose services are running"
+            },
+        ));
+    }
+    Ok((node_id, containers))
+}
+
+async fn resolve_compose_container(
+    state: &AppState,
+    app: &ApplicationRecord,
+    service_name: Option<&str>,
+    include_stopped: bool,
+) -> Result<(Uuid, String), ApiErr> {
+    let (node_id, containers) =
+        resolve_compose_containers(state, app, service_name, include_stopped).await?;
+    Ok((node_id, containers.into_iter().next().unwrap()))
+}
+
 async fn resolve_active_container(
     state: &AppState,
-    workspace_id: Uuid,
-    app_id: Uuid,
+    app: &ApplicationRecord,
 ) -> Result<(Uuid, String), ApiErr> {
-    let app = state
-        .repo
-        .get_application(workspace_id, app_id)
-        .await
-        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
-        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
-
     let node_id = app
         .node_id
         .ok_or_else(|| err_json(StatusCode::BAD_REQUEST, "No target node assigned to application"))?;
@@ -396,20 +513,21 @@ async fn resolve_active_container(
 
     let dep = state
         .repo
-        .get_deployment(workspace_id, dep_id)
+        .get_deployment(app.workspace_id, dep_id)
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
         .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Active deployment not found"))?;
 
     let container_name = dep
         .container_name
-        .unwrap_or_else(|| format!("upberth-{}-{}", app.slug, &dep.id.to_string()[..8]));
+        .unwrap_or_else(|| format!("{}-{}", app.slug, &dep.id.to_string()[..8]));
 
     Ok((node_id, container_name))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::ContainerActionKind;
     use axum::{
         body::Body,
         http::{header, Method, Request, StatusCode},
@@ -435,6 +553,169 @@ mod tests {
             },
             Repository::in_memory(),
         )
+    }
+
+    #[tokio::test]
+    async fn compose_runtime_logs_and_metrics_target_the_selected_running_container() {
+        let state = test_state();
+        let session = state
+            .repo
+            .bootstrap_admin_and_workspace("owner@upberth.dev", "Owner", "unused", "Main")
+            .await
+            .unwrap();
+        let workspace_id = session.workspace.id;
+        let project = state
+            .repo
+            .create_project(workspace_id, "Shop", "")
+            .await
+            .unwrap();
+        let node_id = Uuid::new_v4();
+        let app = state
+            .repo
+            .create_application(crate::repo::CreateApplicationInput {
+                workspace_id,
+                project_id: project.id,
+                environment_id: project.default_environment_id,
+                node_id: Some(node_id),
+                slug: "shop".into(),
+                name: "Shop".into(),
+                build_strategy: upberth_protocol::BuildStrategy::Compose,
+                git_repository: None,
+                git_branch: None,
+                github_connection_id: None,
+                github_repo_full_name: None,
+                image: None,
+                dockerfile_path: None,
+                compose_path: None,
+                healthcheck_path: None,
+                container_port: 3000,
+                webhook_secret: None,
+            })
+            .await
+            .unwrap();
+        let deployment = state
+            .repo
+            .create_deployment(
+                workspace_id,
+                app.id,
+                Some(node_id),
+                None,
+                None,
+                None,
+                None,
+                vec![],
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let project_name = format!("upberth-{}", app.id.simple());
+        state
+            .repo
+            .update_deployment_status(
+                deployment.id,
+                DeploymentPhase::Running,
+                Some(&format!("compose:{project_name}")),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.agent_channels.write().await.insert(node_id, tx);
+        let agent_state = state.clone();
+        let agent = tokio::spawn(async move {
+            for (expected_action, output) in [
+                (ContainerActionKind::Logs, "front logs"),
+                (ContainerActionKind::Stats, r#"{"CPUPerc":"0.25%"}"#),
+            ] {
+                let Some(upberth_protocol::ServerMessage::DetectComposeServices {
+                    request_id,
+                    project,
+                    include_stopped: false,
+                }) = rx.recv().await
+                else {
+                    panic!("Expected to resolve containers from the active Compose project");
+                };
+                assert_eq!(project.name, project_name);
+                agent_state.resolve_pending_action(upberth_protocol::ContainerActionResponse {
+                    request_id,
+                    success: true,
+                    output: r#"[{"name":"back","container_id":"back-id","ports":[]},{"name":"front","container_id":"front-id","ports":[]}]"#.into(),
+                    error: None,
+                }).await;
+                let Some(upberth_protocol::ServerMessage::ContainerAction(action)) = rx.recv().await
+                else {
+                    panic!("Expected a container action request");
+                };
+                assert_eq!(action.action, expected_action);
+                assert_eq!(action.container_name, "front-id");
+                agent_state
+                    .resolve_pending_action(upberth_protocol::ContainerActionResponse {
+                        request_id: action.request_id,
+                        success: true,
+                        output: output.into(),
+                        error: None,
+                    })
+                    .await;
+            }
+            let Some(upberth_protocol::ServerMessage::DetectComposeServices {
+                request_id,
+                project,
+                include_stopped: true,
+            }) = rx.recv().await
+            else {
+                panic!("Expected restart to resolve all Compose project containers");
+            };
+            assert_eq!(project.name, project_name);
+            agent_state.resolve_pending_action(upberth_protocol::ContainerActionResponse {
+                request_id,
+                success: true,
+                output: r#"[{"name":"back","container_id":"back-id","ports":[]},{"name":"front","container_id":"front-id","ports":[]}]"#.into(),
+                error: None,
+            }).await;
+            for expected_container in ["back-id", "front-id"] {
+                let Some(upberth_protocol::ServerMessage::ContainerAction(action)) = rx.recv().await
+                else {
+                    panic!("Expected restart container action for {expected_container}");
+                };
+                assert_eq!(action.action, ContainerActionKind::Restart);
+                assert_eq!(action.container_name, expected_container);
+                agent_state
+                    .resolve_pending_action(upberth_protocol::ContainerActionResponse {
+                        request_id: action.request_id,
+                        success: true,
+                        output: expected_container.into(),
+                        error: None,
+                    })
+                    .await;
+            }
+        });
+        for (action, output) in [("logs", "front logs"), ("stats", r#"{"CPUPerc":"0.25%"}"#)] {
+            let axum::Json(response) = super::container_action(
+                crate::auth::AuthUser(session.clone()),
+                axum::extract::Path((app.id, action.into())),
+                axum::extract::State(state.clone()),
+                axum::extract::Query(super::ComposeServiceTarget {
+                    service: Some("front".into()),
+                }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.output, output);
+        }
+        let axum::Json(restart_response) = super::container_action(
+            crate::auth::AuthUser(session.clone()),
+            axum::extract::Path((app.id, "restart".into())),
+            axum::extract::State(state.clone()),
+            axum::extract::Query(super::ComposeServiceTarget { service: None }),
+        )
+        .await
+        .unwrap();
+        assert!(restart_response.success);
+        assert_eq!(restart_response.output, "back-id\nfront-id");
+        agent.await.unwrap();
     }
 
     #[tokio::test]

@@ -26,6 +26,13 @@ async function proxy(
   const accept = req.headers.get("accept")
   if (accept) headers.set("accept", accept)
 
+  if (path[0] === "webhooks" && path[1] === "github-app") {
+    for (const name of ["x-github-event", "x-hub-signature-256"]) {
+      const value = req.headers.get(name)
+      if (value) headers.set(name, value)
+    }
+  }
+
   const method = req.method
   const hasBody = method !== "GET" && method !== "HEAD"
   const body = hasBody ? await req.arrayBuffer() : undefined
@@ -41,6 +48,8 @@ async function proxy(
     const responseHeaders = new Headers()
     const upstreamType = upstream.headers.get("content-type")
     if (upstreamType) responseHeaders.set("content-type", upstreamType)
+    const cacheControl = upstream.headers.get("cache-control")
+    if (cacheControl) responseHeaders.set("cache-control", cacheControl)
 
     if (upstreamType?.includes("text/event-stream")) {
       responseHeaders.set("cache-control", "no-cache, no-transform")
@@ -55,7 +64,7 @@ async function proxy(
       responseHeaders.append("set-cookie", sc)
     }
 
-    return new NextResponse(upstream.body, {
+    return new NextResponse(upstream.status === 204 ? null : upstream.body, {
       status: upstream.status,
       headers: responseHeaders,
     })

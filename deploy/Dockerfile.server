@@ -2,6 +2,7 @@ FROM rust:1.95-bookworm AS builder
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY deploy/install-agent.sh deploy/install-agent.ps1 ./deploy/
 RUN cargo build --release -p upberth-server
 
 FROM debian:bookworm-slim

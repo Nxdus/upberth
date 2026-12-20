@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -71,6 +74,7 @@ enum TeamBackend {
 #[derive(Default)]
 struct MemoryTeam {
     extra_workspaces: HashMap<Uuid, WorkspaceSummary>,
+    completed_onboarding: HashSet<Uuid>,
     memberships: Vec<WorkspaceMemberRecord>,
     invitations: HashMap<String, (InvitationRecord, Uuid)>,
     api_keys: HashMap<String, MemoryApiKey>,
@@ -108,6 +112,42 @@ impl TeamStore {
                 backend: TeamBackend::Memory(Arc::new(RwLock::new(MemoryTeam::default()))),
             },
         }
+    }
+
+    pub async fn onboarding_completed(&self, workspace_id: Uuid) -> Result<bool, String> {
+        match &self.backend {
+            TeamBackend::Postgres(pool) => {
+                sqlx::query_scalar(
+                    "SELECT onboarding_completed FROM workspaces WHERE id = $1",
+                )
+                .bind(workspace_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())
+            }
+            TeamBackend::Memory(mem) => {
+                Ok(mem.read().await.completed_onboarding.contains(&workspace_id))
+            }
+        }
+    }
+
+    pub async fn complete_onboarding(&self, workspace_id: Uuid) -> Result<(), String> {
+        match &self.backend {
+            TeamBackend::Postgres(pool) => {
+                sqlx::query(
+                    "UPDATE workspaces SET onboarding_completed = TRUE
+                     WHERE id = $1 AND onboarding_completed = FALSE",
+                )
+                .bind(workspace_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            TeamBackend::Memory(mem) => {
+                mem.write().await.completed_onboarding.insert(workspace_id);
+            }
+        }
+        Ok(())
     }
 
     pub async fn ensure_memory_membership(

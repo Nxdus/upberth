@@ -1,4 +1,9 @@
-use std::{collections::BTreeMap, convert::Infallible, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    convert::Infallible,
+    future::ready,
+    time::Duration,
+};
 
 use axum::{
     body::Bytes,
@@ -13,8 +18,9 @@ use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::BroadcastStream;
 use upberth_protocol::{
     BuildStrategy, CaddyRouteSpec, ContainerActionCommand, ContainerActionKind, DeployCommand,
-    DeployLogChunk, DeploymentPhase, LogStream, NodeCapabilities, ReconcileRoutesCommand,
-    ServerMessage, PROTOCOL_VERSION,
+    DeployLogChunk, DeploymentPhase, FanControlAction, FanControlCommand, FanControlResponse,
+    LogStream, NodeCapabilities, ProxyAction, ProxyControlCommand, ProxyControlResponse,
+    ReconcileRoutesCommand, RouteExposureMode, ServerMessage, PROTOCOL_VERSION,
 };
 use uuid::Uuid;
 
@@ -109,12 +115,57 @@ pub async fn list_workspace_nodes(
     }
 
     for live_node in live {
-        merged.insert(live_node.node_id, live_node);
+        let is_bootstrap = state.is_bootstrap_node(live_node.node_id).await;
+        if is_bootstrap && !merged.contains_key(&live_node.node_id) {
+            let _ = state
+                .repo
+                .ensure_bootstrap_node(
+                    sess.workspace.id,
+                    live_node.node_id,
+                    &live_node.node_name,
+                    &live_node.hostname,
+                    &live_node.agent_version,
+                    &live_node.os,
+                    &live_node.arch,
+                )
+                .await;
+        }
+        if !state.repo.is_postgres() || merged.contains_key(&live_node.node_id) || is_bootstrap {
+            merged.insert(live_node.node_id, live_node);
+        }
     }
 
     let mut nodes: Vec<NodeSnapshot> = merged.into_values().collect();
     nodes.sort_by(|a, b| a.node_name.cmp(&b.node_name));
     Ok(Json(NodesResponse { nodes }))
+}
+
+const INSTALL_AGENT_SH: &str = include_str!("../../../deploy/install-agent.sh");
+const INSTALL_AGENT_PS1: &str = include_str!("../../../deploy/install-agent.ps1");
+
+pub async fn install_node_sh(
+    State(state): State<AppState>,
+) -> ([(axum::http::header::HeaderName, &'static str); 1], String) {
+    let server_url = state.config.public_url.trim_end_matches('/');
+    let script = INSTALL_AGENT_SH.replace("__UPBERTH_CONTROL_PLANE_URL__", server_url);
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/x-shellscript; charset=utf-8",
+        )],
+        script,
+    )
+}
+
+pub async fn install_node_ps1(
+    State(state): State<AppState>,
+) -> ([(axum::http::header::HeaderName, &'static str); 1], String) {
+    let server_url = state.config.public_url.trim_end_matches('/');
+    let script = INSTALL_AGENT_PS1.replace("__UPBERTH_CONTROL_PLANE_URL__", server_url);
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        script,
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -127,6 +178,8 @@ pub struct CreateEnrollTokenResponse {
     pub token: String,
     pub expires_at: DateTime<Utc>,
     pub command: String,
+    pub windows_command: String,
+    pub docker_command: String,
 }
 
 pub async fn create_enroll_token(
@@ -148,20 +201,38 @@ pub async fn create_enroll_token(
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     let server_url = state.config.public_url.trim_end_matches('/');
-    let hint_flag = body
+    let clean_hint = body
         .node_name_hint
         .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .map(|name| format!("UPBERTH_NODE_NAME={name} "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let sh_name_flag = clean_hint
+        .map(|name| format!(" --name '{}'", name.replace('\'', "'\\''")))
         .unwrap_or_default();
+    let ps_name_flag = clean_hint
+        .map(|name| format!(" -Name '{}'", name.replace('\'', "''")))
+        .unwrap_or_default();
+    let docker_name_flag = clean_hint
+        .map(|name| format!(" -e UPBERTH_NODE_NAME='{}'", name.replace('\'', "'\\''")))
+        .unwrap_or_default();
+
     let command = format!(
-        "UPBERTH_CONTROL_PLANE_URL={server_url} UPBERTH_ENROLL_TOKEN={raw_token} {hint_flag}upberth-agent"
+        "curl -fsSL {server_url}/install-node.sh | sudo sh -s -- --token {raw_token}{sh_name_flag}"
+    );
+    let windows_command = format!(
+        "& ([scriptblock]::Create((irm {server_url}/install-node.ps1))) -Token {raw_token}{ps_name_flag}"
+    );
+    let docker_command = format!(
+        "docker run -d --name upberth-agent --restart unless-stopped -v /var/run/docker.sock:/var/run/docker.sock -v upberth_agent_data:/var/lib/upberth-agent -e UPBERTH_CONTROL_PLANE_URL={server_url} -e UPBERTH_ENROLL_TOKEN={raw_token}{docker_name_flag} ghcr.io/nxdus/upberth-agent:latest"
     );
 
     Ok(Json(CreateEnrollTokenResponse {
         token: raw_token,
         expires_at,
         command,
+        windows_command,
+        docker_command,
     }))
 }
 
@@ -232,6 +303,12 @@ pub struct CreateProjectRequest {
     pub description: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateProjectRequest {
+    pub name: Option<String>,
+    pub description: Option<String>,
+}
+
 pub async fn list_projects(
     AuthUser(sess): AuthUser,
     State(state): State<AppState>,
@@ -257,7 +334,117 @@ pub async fn create_project(
         .create_project(sess.workspace.id, body.name.trim(), body.description.trim())
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    state
+        .record_audit(
+            sess.workspace.id,
+            Some(sess.user.id),
+            "project.created",
+            "project",
+            project.id.to_string(),
+            serde_json::json!({ "name": project.name }),
+        )
+        .await;
     Ok((StatusCode::CREATED, Json(project)))
+}
+
+pub async fn get_project(
+    AuthUser(sess): AuthUser,
+    Path(project_id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<Json<ProjectRecord>, ApiErr> {
+    let Some(project) = state
+        .repo
+        .get_project(sess.workspace.id, project_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+    else {
+        return Err(err_json(StatusCode::NOT_FOUND, "Project not found"));
+    };
+    Ok(Json(project))
+}
+
+pub async fn update_project(
+    AuthUser(sess): AuthUser,
+    Path(project_id): Path<Uuid>,
+    State(state): State<AppState>,
+    Json(body): Json<UpdateProjectRequest>,
+) -> Result<Json<ProjectRecord>, ApiErr> {
+    let trimmed_name = body.name.as_deref().map(str::trim);
+    if let Some(name) = trimmed_name {
+        if name.is_empty() {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "Project name cannot be empty",
+            ));
+        }
+    }
+    let trimmed_desc = body.description.as_deref().map(str::trim);
+
+    let updated = state
+        .repo
+        .update_project(sess.workspace.id, project_id, trimmed_name, trimmed_desc)
+        .await
+        .map_err(|e| {
+            let status = if e.contains("already exists") || e.contains("duplicate key") {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            err_json(status, e)
+        })?;
+
+    let Some(project) = updated else {
+        return Err(err_json(StatusCode::NOT_FOUND, "Project not found"));
+    };
+
+    state
+        .record_audit(
+            sess.workspace.id,
+            Some(sess.user.id),
+            "project.updated",
+            "project",
+            project.id.to_string(),
+            serde_json::json!({ "name": project.name }),
+        )
+        .await;
+
+    Ok(Json(project))
+}
+
+pub async fn delete_project(
+    AuthUser(sess): AuthUser,
+    Path(project_id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<StatusCode, ApiErr> {
+    match state
+        .repo
+        .delete_project(sess.workspace.id, project_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+    {
+        crate::repo::DeleteProjectResult::Deleted => {
+            state
+                .record_audit(
+                    sess.workspace.id,
+                    Some(sess.user.id),
+                    "project.deleted",
+                    "project",
+                    project_id.to_string(),
+                    serde_json::json!({}),
+                )
+                .await;
+            Ok(StatusCode::NO_CONTENT)
+        }
+        crate::repo::DeleteProjectResult::NotFound => {
+            Err(err_json(StatusCode::NOT_FOUND, "Project not found"))
+        }
+        crate::repo::DeleteProjectResult::HasApplications(count) => Err(err_json(
+            StatusCode::CONFLICT,
+            format!(
+                "Cannot delete project while it still has {count} application(s). Delete the applications first."
+            ),
+        )),
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -274,6 +461,8 @@ pub struct CreateApplicationRequest {
     pub build_strategy: BuildStrategy,
     pub git_repository: Option<String>,
     pub git_branch: Option<String>,
+    pub github_connection_id: Option<Uuid>,
+    pub github_repo_full_name: Option<String>,
     pub image: Option<String>,
     pub dockerfile_path: Option<String>,
     pub compose_path: Option<String>,
@@ -333,6 +522,8 @@ pub async fn create_application(
                 .git_branch
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| Some("main".into())),
+            github_connection_id: body.github_connection_id,
+            github_repo_full_name: body.github_repo_full_name.filter(|s| !s.trim().is_empty()),
             image: body.image.filter(|s| !s.trim().is_empty()),
             dockerfile_path: body
                 .dockerfile_path
@@ -420,7 +611,7 @@ pub async fn rotate_webhook_secret(
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
-    let base = state.config.public_url.trim_end_matches('/');
+    let base = crate::domains::effective_public_url(&state, sess.workspace.id).await;
     Ok(Json(RotateWebhookResponse {
         webhook_url: format!("{base}/api/v1/webhooks/github/{}", app.id),
         secret,
@@ -578,12 +769,18 @@ pub struct RoutesResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct CreateRouteRequest {
+    #[serde(default)]
     pub host: String,
     #[serde(default = "default_path_prefix")]
     pub path_prefix: String,
     pub target_port: Option<u16>,
-    #[serde(default = "default_true")]
-    pub auto_https: bool,
+    pub compose_service: Option<String>,
+    pub auto_https: Option<bool>,
+    #[serde(default)]
+    pub exposure_mode: RouteExposureMode,
+    pub listen_port: Option<u16>,
+    #[serde(default)]
+    pub tailscale_funnel: bool,
 }
 
 fn default_path_prefix() -> String {
@@ -609,13 +806,6 @@ pub async fn create_route(
     State(state): State<AppState>,
     Json(body): Json<CreateRouteRequest>,
 ) -> Result<(StatusCode, Json<RouteRecord>), ApiErr> {
-    if body.host.trim().is_empty() || !body.host.contains('.') {
-        return Err(err_json(
-            StatusCode::BAD_REQUEST,
-            "Provide a valid domain name (e.g. app.example.com)",
-        ));
-    }
-
     let app = state
         .repo
         .get_application(sess.workspace.id, app_id)
@@ -623,16 +813,168 @@ pub async fn create_route(
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
         .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
 
+    let exposure_mode = body.exposure_mode;
+    let trimmed_host = body.host.trim();
+    let (resolved_host, resolved_auto_https, resolved_listen_port, resolved_tailscale_funnel) =
+        match exposure_mode {
+            RouteExposureMode::Domain => {
+                if trimmed_host.is_empty() || !trimmed_host.contains('.') {
+                    return Err(err_json(
+                        StatusCode::BAD_REQUEST,
+                        "Provide a valid domain name (e.g. app.example.com)",
+                    ));
+                }
+                (
+                    trimmed_host.to_lowercase(),
+                    body.auto_https.unwrap_or(true),
+                    None,
+                    false,
+                )
+            }
+            RouteExposureMode::LocalPort => {
+                let port = match body.listen_port {
+                    Some(p @ 1024..=65535) => p,
+                    _ => {
+                        return Err(err_json(
+                            StatusCode::BAD_REQUEST,
+                            "Provide a listen_port between 1024 and 65535 for local_port mode",
+                        ));
+                    }
+                };
+                let canonical_local_host = format!("local:{port}");
+                let workspace_apps = state
+                    .repo
+                    .list_applications(sess.workspace.id)
+                    .await
+                    .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+                for other_app in workspace_apps
+                    .into_iter()
+                    .filter(|a| a.node_id == app.node_id)
+                {
+                    let existing_routes = state
+                        .repo
+                        .list_routes(sess.workspace.id, other_app.id)
+                        .await
+                        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+                    if existing_routes.iter().any(|r| {
+                        (r.exposure_mode == RouteExposureMode::LocalPort
+                            && r.listen_port == Some(port))
+                            || r.host.eq_ignore_ascii_case(&canonical_local_host)
+                    }) {
+                        return Err(err_json(
+                            StatusCode::CONFLICT,
+                            format!(
+                                "LAN port {port} is already in use by another route on this node (application '{}')",
+                                other_app.name
+                            ),
+                        ));
+                    }
+                }
+                let host = if trimmed_host.is_empty() {
+                    canonical_local_host
+                } else {
+                    trimmed_host.to_lowercase()
+                };
+                (host, false, Some(port), false)
+            }
+            RouteExposureMode::LocalDomain => {
+                if trimmed_host.is_empty() || trimmed_host.chars().any(char::is_whitespace) {
+                    return Err(err_json(
+                        StatusCode::BAD_REQUEST,
+                        "Provide a valid local domain or hostname (e.g. app.192.168.1.10.nip.io or app.local)",
+                    ));
+                }
+                if let Some(0) = body.listen_port {
+                    return Err(err_json(
+                        StatusCode::BAD_REQUEST,
+                        "listen_port must be between 1 and 65535",
+                    ));
+                }
+                (
+                    trimmed_host.to_lowercase(),
+                    body.auto_https.unwrap_or(false),
+                    body.listen_port,
+                    false,
+                )
+            }
+            RouteExposureMode::Tailscale => {
+                let listen_port = body.listen_port.unwrap_or(443);
+                if listen_port == 0 {
+                    return Err(err_json(
+                        StatusCode::BAD_REQUEST,
+                        "listen_port must be between 1 and 65535",
+                    ));
+                }
+                if body.tailscale_funnel && !matches!(listen_port, 443 | 8443 | 10000) {
+                    return Err(err_json(
+                        StatusCode::BAD_REQUEST,
+                        "Tailscale Funnel only supports ports 443, 8443, or 10000",
+                    ));
+                }
+                let base_host = if !trimmed_host.is_empty() {
+                    trimmed_host
+                        .split(':')
+                        .next()
+                        .unwrap_or(trimmed_host)
+                        .trim_end_matches('.')
+                        .to_lowercase()
+                } else {
+                    let node_dns = if let Some(node_id) = app.node_id {
+                        let nodes = state.nodes.read().await;
+                        nodes
+                            .get(&node_id)
+                            .and_then(|n| n.metrics.as_ref())
+                            .and_then(|m| m.tailscale.as_ref())
+                            .and_then(|ts| ts.dns_name.as_deref())
+                            .map(|d| d.trim().trim_end_matches('.').to_lowercase())
+                            .filter(|d| !d.is_empty())
+                    } else {
+                        None
+                    };
+                    node_dns.unwrap_or_else(|| "tailscale".to_string())
+                };
+                let host = if listen_port == 443 {
+                    base_host
+                } else {
+                    format!("{base_host}:{listen_port}")
+                };
+                (host, true, Some(listen_port), body.tailscale_funnel)
+            }
+        };
+
     let target_port = body.target_port.unwrap_or(app.container_port).max(1);
+    if app.build_strategy == BuildStrategy::Compose {
+        let service = body
+            .compose_service
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| err_json(StatusCode::BAD_REQUEST, "Select a Compose service"))?;
+        if !matches!(body.target_port, Some(1..=65535)) {
+            return Err(err_json(StatusCode::BAD_REQUEST, "Enter an internal port from 1 to 65535"));
+        }
+        let Json(services) = crate::compose::detect_services(
+            AuthUser(sess.clone()), Path(app_id), State(state.clone()),
+            Query(crate::compose::ComposeServiceOptions::default()),
+        ).await?;
+        if !services.iter().any(|item| item.name == service) {
+            return Err(err_json(StatusCode::BAD_REQUEST, "The selected Compose service was not detected"));
+        }
+    } else if body.compose_service.is_some() {
+        return Err(err_json(StatusCode::BAD_REQUEST, "A service can only be selected for a Compose application"));
+    }
     let route = state
         .repo
         .create_route(
             sess.workspace.id,
             app_id,
-            &body.host,
+            &resolved_host,
             &body.path_prefix,
             target_port,
-            body.auto_https,
+            resolved_auto_https,
+            body.compose_service,
+            exposure_mode,
+            resolved_listen_port,
+            resolved_tailscale_funnel,
         )
         .await
         .map_err(|e| err_json(StatusCode::CONFLICT, e))?;
@@ -675,6 +1017,8 @@ pub async fn delete_route(
 pub struct TriggerDeployRequest {
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
+    #[serde(default)]
+    pub no_cache: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -707,11 +1051,31 @@ pub async fn trigger_deploy(
             preview_pr_number: None,
             preview_branch: None,
             preview_domain: None,
+            no_cache: req.no_cache,
         },
     )
     .await?;
 
     Ok((StatusCode::ACCEPTED, Json(deployment)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListDeploymentsQuery {
+    pub limit: Option<i64>,
+}
+
+pub async fn list_workspace_deployments(
+    AuthUser(sess): AuthUser,
+    Query(query): Query<ListDeploymentsQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<DeploymentsResponse>, ApiErr> {
+    let limit = query.limit.unwrap_or(10);
+    let deployments = state
+        .repo
+        .list_recent_deployments(sess.workspace.id, limit)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(DeploymentsResponse { deployments }))
 }
 
 pub async fn list_deployments(
@@ -771,20 +1135,20 @@ pub async fn stream_deployment_logs(
         .await
         .unwrap_or_default();
 
-    let last_seq = history.last().map(|l| l.sequence).unwrap_or(0);
+    let history_sequences: HashSet<_> = history.iter().map(|entry| entry.sequence).collect();
     let history_stream = stream::iter(history.into_iter().map(|entry| {
         let payload = serde_json::to_string(&entry).unwrap_or_default();
         Ok(Event::default().event("log").data(payload))
     }));
 
-    let live_stream = BroadcastStream::new(rx).filter_map(move |item| async move {
-        match item {
-            Ok(chunk) if chunk.sequence > last_seq => {
+    let live_stream = BroadcastStream::new(rx).filter_map(move |item| {
+        ready(match item {
+            Ok(chunk) if !history_sequences.contains(&chunk.sequence) => {
                 let payload = serde_json::to_string(&chunk).unwrap_or_default();
                 Some(Ok(Event::default().event("log").data(payload)))
             }
             _ => None,
-        }
+        })
     });
 
     Ok(Sse::new(history_stream.chain(live_stream)).keep_alive(
@@ -836,6 +1200,7 @@ pub struct DeployDispatchOptions {
     pub preview_pr_number: Option<i32>,
     pub preview_branch: Option<String>,
     pub preview_domain: Option<String>,
+    pub no_cache: bool,
 }
 
 pub async fn github_webhook(
@@ -885,99 +1250,27 @@ pub async fn github_webhook(
         return Ok((StatusCode::OK, Json(serde_json::json!({ "ok": true, "event": "ping" }))));
     }
 
-    if event == "pull_request" {
-        if !app.pr_previews_enabled {
-            return Ok((
-                StatusCode::ACCEPTED,
-                Json(serde_json::json!({ "ignored": true, "reason": "pr_previews_disabled" })),
-            ));
-        }
-        let pr: GithubPrPayload = serde_json::from_slice(&body)
-            .map_err(|_| err_json(StatusCode::BAD_REQUEST, "Invalid GitHub pull_request JSON"))?;
-        let action = pr.action.as_deref().unwrap_or("");
-        let Some(pr_number) = pr.number else {
-            return Err(err_json(StatusCode::BAD_REQUEST, "Missing PR number"));
-        };
-
-        if action == "closed" {
-            if let Ok(Some(closed)) = state.repo.close_preview_deployment(app.id, pr_number).await {
-                if let (Some(node_id), Some(container_name)) = (app.node_id, closed.container_name) {
-                    let _ = state
-                        .send_to_node(
-                            node_id,
-                            ServerMessage::ContainerAction(ContainerActionCommand {
-                                request_id: Uuid::new_v4(),
-                                container_name,
-                                action: ContainerActionKind::Stop,
-                            }),
-                        )
-                        .await;
-                }
+    if matches!(event, "push" | "pull_request") {
+        if let Some(connection_id) = app
+            .github_connection_id
+            .filter(|_| app.github_repo_full_name.is_some())
+        {
+            let connection = state
+                .github
+                .get(app.workspace_id, connection_id)
+                .await
+                .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+            if connection.is_some_and(|connection| connection.automatic_webhook()) {
+                return Ok((
+                    StatusCode::ACCEPTED,
+                    Json(serde_json::json!({ "ignored": true, "reason": "managed_by_github_app" })),
+                ));
             }
-            return Ok((
-                StatusCode::ACCEPTED,
-                Json(serde_json::json!({ "preview_closed": true, "pr_number": pr_number })),
-            ));
         }
+    }
 
-        if !matches!(action, "opened" | "synchronize" | "reopened") {
-            return Ok((
-                StatusCode::ACCEPTED,
-                Json(serde_json::json!({ "ignored": true, "action": action })),
-            ));
-        }
-
-        let head = pr.pull_request.as_ref().and_then(|p| p.head.as_ref());
-        let branch = head
-            .and_then(|h| h.branch.clone())
-            .unwrap_or_else(|| format!("pr-{pr_number}"));
-        let commit_sha = head.and_then(|h| h.sha.clone());
-        let title = pr
-            .pull_request
-            .and_then(|p| p.title)
-            .unwrap_or_else(|| format!("PR #{pr_number}"));
-        let base_domain = app
-            .preview_base_domain
-            .as_deref()
-            .filter(|d| !d.trim().is_empty())
-            .unwrap_or("preview.local");
-        let domain = format!("pr-{pr_number}.{}.{base_domain}", app.slug);
-
-        let deployment = dispatch_application_deploy(
-            &state,
-            &app,
-            DeployDispatchOptions {
-                triggered_by: None,
-                commit_sha,
-                commit_message: Some(format!("PR #{pr_number}: {title}")),
-                rollback_from_id: None,
-                preview_pr_number: Some(pr_number),
-                preview_branch: Some(branch.clone()),
-                preview_domain: Some(domain.clone()),
-            },
-        )
-        .await?;
-
-        let _ = state
-            .repo
-            .upsert_preview_deployment(
-                app.workspace_id,
-                app.id,
-                pr_number,
-                &branch,
-                &domain,
-                deployment.id,
-            )
-            .await;
-
-        return Ok((
-            StatusCode::ACCEPTED,
-            Json(serde_json::json!({
-                "deployment_id": deployment.id,
-                "preview_domain": domain,
-                "pr_number": pr_number,
-            })),
-        ));
+    if event == "pull_request" {
+        return handle_github_pull_request(&state, &app, &body).await;
     }
 
     if event != "push" {
@@ -1021,6 +1314,7 @@ pub async fn github_webhook(
             preview_pr_number: None,
             preview_branch: None,
             preview_domain: None,
+            no_cache: false,
         },
     )
     .await?;
@@ -1030,6 +1324,106 @@ pub async fn github_webhook(
         Json(serde_json::json!({
             "deployment_id": deployment.id,
             "status": deployment.status,
+        })),
+    ))
+}
+
+pub(crate) async fn handle_github_pull_request(
+    state: &AppState,
+    app: &ApplicationRecord,
+    body: &[u8],
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiErr> {
+    if !app.pr_previews_enabled {
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({ "ignored": true, "reason": "pr_previews_disabled" })),
+        ));
+    }
+    let pr: GithubPrPayload = serde_json::from_slice(body)
+        .map_err(|_| err_json(StatusCode::BAD_REQUEST, "Invalid GitHub pull_request JSON"))?;
+    let action = pr.action.as_deref().unwrap_or("");
+    let Some(pr_number) = pr.number else {
+        return Err(err_json(StatusCode::BAD_REQUEST, "Missing PR number"));
+    };
+
+    if action == "closed" {
+        if let Ok(Some(closed)) = state.repo.close_preview_deployment(app.id, pr_number).await {
+            if let (Some(node_id), Some(container_name)) = (app.node_id, closed.container_name) {
+                let _ = state
+                    .send_to_node(
+                        node_id,
+                        ServerMessage::ContainerAction(ContainerActionCommand {
+                            request_id: Uuid::new_v4(),
+                            container_name,
+                            action: ContainerActionKind::Stop,
+                        }),
+                    )
+                    .await;
+            }
+        }
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({ "preview_closed": true, "pr_number": pr_number })),
+        ));
+    }
+
+    if !matches!(action, "opened" | "synchronize" | "reopened") {
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({ "ignored": true, "action": action })),
+        ));
+    }
+
+    let head = pr.pull_request.as_ref().and_then(|p| p.head.as_ref());
+    let branch = head
+        .and_then(|h| h.branch.clone())
+        .unwrap_or_else(|| format!("pr-{pr_number}"));
+    let commit_sha = head.and_then(|h| h.sha.clone());
+    let title = pr
+        .pull_request
+        .and_then(|p| p.title)
+        .unwrap_or_else(|| format!("PR #{pr_number}"));
+    let base_domain = app
+        .preview_base_domain
+        .as_deref()
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or("preview.local");
+    let domain = format!("pr-{pr_number}.{}.{base_domain}", app.slug);
+
+    let deployment = dispatch_application_deploy(
+        state,
+        app,
+        DeployDispatchOptions {
+            triggered_by: None,
+            commit_sha,
+            commit_message: Some(format!("PR #{pr_number}: {title}")),
+            rollback_from_id: None,
+            preview_pr_number: Some(pr_number),
+            preview_branch: Some(branch.clone()),
+            preview_domain: Some(domain.clone()),
+            no_cache: false,
+        },
+    )
+    .await?;
+
+    let _ = state
+        .repo
+        .upsert_preview_deployment(
+            app.workspace_id,
+            app.id,
+            pr_number,
+            &branch,
+            &domain,
+            deployment.id,
+        )
+        .await;
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(serde_json::json!({
+            "deployment_id": deployment.id,
+            "preview_domain": domain,
+            "pr_number": pr_number,
         })),
     ))
 }
@@ -1096,30 +1490,57 @@ pub async fn dispatch_application_deploy(
         runtime_env.insert(row.key, value);
     }
 
-    let routes = if let Some(preview_host) = opts.preview_domain.clone() {
-        vec![CaddyRouteSpec {
+    let compose_project = if app.build_strategy == BuildStrategy::Compose {
+        let mut project = if opts.preview_pr_number.is_none() {
+            crate::compose::active_project(state, app).await
+                .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+                .filter(|(node, _)| Some(*node) == app.node_id)
+                .map(|(_, project)| project)
+        } else {
+            None
+        }.unwrap_or_else(|| upberth_protocol::ComposeProject {
+            name: crate::compose::default_project_name(app, opts.preview_pr_number),
+            legacy_deployments: None,
+        });
+        if let Some(ids) = &mut project.legacy_deployments {
+            ids.push(deployment.id);
+        }
+        Some(project)
+    } else {
+        None
+    };
+    let mut routes = if let Some(node) = app.node_id {
+        let deploying = compose_project.as_ref()
+            .filter(|_| opts.preview_pr_number.is_none())
+            .map(|project| (app.id, project));
+        let mut routes = build_node_caddy_routes_with_compose(state, app.workspace_id, node, deploying)
+            .await.map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        if opts.preview_pr_number.is_none() && compose_project.is_none() {
+            let own_routes = state.repo.list_routes(app.workspace_id, app.id).await
+                .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+            for route in &mut routes {
+                if let Some(own) = own_routes.iter().find(|own| own.id == route.route_id) {
+                    route.upstream = format!("127.0.0.1:{}", own.target_port);
+                }
+            }
+        }
+        routes
+    } else {
+        Vec::new()
+    };
+    if let Some(preview_host) = opts.preview_domain.clone() {
+        routes.push(CaddyRouteSpec {
             route_id: deployment.id,
             host: preview_host,
             path_prefix: "/".into(),
             upstream: format!("127.0.0.1:{}", app.container_port),
             auto_https: true,
-        }]
-    } else {
-        state
-            .repo
-            .list_routes(app.workspace_id, app.id)
-            .await
-            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
-            .into_iter()
-            .map(|r| CaddyRouteSpec {
-                route_id: r.id,
-                host: r.host,
-                path_prefix: r.path_prefix,
-                upstream: format!("127.0.0.1:{}", r.target_port),
-                auto_https: r.auto_https,
-            })
-            .collect()
-    };
+            compose_target: None,
+            exposure_mode: RouteExposureMode::Domain,
+            listen_port: None,
+            tailscale_funnel: false,
+        });
+    }
 
     let Some(node_id) = app.node_id else {
         let _ = state
@@ -1145,6 +1566,33 @@ pub async fn dispatch_application_deploy(
         return Ok(updated);
     };
 
+    let git_token = if app.build_strategy != BuildStrategy::PrebuiltImage {
+        if let Some(conn_id) = app.github_connection_id {
+            match crate::github::resolve_github_access_token(state, app.workspace_id, conn_id).await
+            {
+                Ok((_conn, token)) => Some(token),
+                Err(err) => {
+                    state
+                        .publish_deploy_log(DeployLogChunk {
+                            deployment_id: deployment.id,
+                            sequence: 1,
+                            stream: LogStream::System,
+                            line: format!(
+                                "Warning: could not mint GitHub token for private clone ({err}); falling back to unauthenticated clone."
+                            ),
+                            timestamp: Utc::now(),
+                        })
+                        .await;
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let cmd = ServerMessage::Deploy(Box::new(DeployCommand {
         deployment_id: deployment.id,
         application_id: app.id,
@@ -1152,9 +1600,11 @@ pub async fn dispatch_application_deploy(
         strategy: app.build_strategy,
         git_url: app.git_repository.clone(),
         git_ref: opts.preview_branch.or_else(|| app.git_branch.clone()),
+        git_token,
         image: app.image.clone(),
         dockerfile_path: app.dockerfile_path.clone(),
         compose_path: app.compose_path.clone(),
+        compose_project,
         healthcheck_path: app.healthcheck_path.clone(),
         container_port: app.container_port,
         build_env,
@@ -1162,6 +1612,7 @@ pub async fn dispatch_application_deploy(
         routes,
         previous_container_name,
         preview_pr_number: opts.preview_pr_number.and_then(|n| u32::try_from(n).ok()),
+        no_cache: opts.no_cache,
     }));
 
     state
@@ -1206,29 +1657,398 @@ pub async fn dispatch_application_deploy(
     Ok(deployment)
 }
 
+#[derive(Debug, Serialize)]
+pub struct NodeRouteItem {
+    pub id: Uuid,
+    pub application_id: Uuid,
+    pub application_name: String,
+    pub project_id: Uuid,
+    pub host: String,
+    pub path_prefix: String,
+    pub target_port: u16,
+    pub auto_https: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NodeRoutesResponse {
+    pub routes: Vec<NodeRouteItem>,
+}
+
+pub async fn list_node_routes(
+    AuthUser(sess): AuthUser,
+    Path(node_id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<Json<NodeRoutesResponse>, ApiErr> {
+    let apps = state
+        .repo
+        .list_applications(sess.workspace.id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let mut routes = Vec::new();
+    for app in apps.into_iter().filter(|a| a.node_id == Some(node_id)) {
+        let app_routes = state
+            .repo
+            .list_routes(sess.workspace.id, app.id)
+            .await
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        for r in app_routes {
+            routes.push(NodeRouteItem {
+                id: r.id,
+                application_id: app.id,
+                application_name: app.name.clone(),
+                project_id: app.project_id,
+                host: r.host,
+                path_prefix: r.path_prefix,
+                target_port: r.target_port,
+                auto_https: r.auto_https,
+                created_at: r.created_at,
+            });
+        }
+    }
+
+    routes.sort_by(|a, b| a.host.cmp(&b.host).then(a.path_prefix.cmp(&b.path_prefix)));
+    Ok(Json(NodeRoutesResponse { routes }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReconcileNodeProxyResponse {
+    pub reconciled_routes: usize,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
+pub async fn control_node_proxy(
+    AuthUser(sess): AuthUser,
+    Path((node_id, action)): Path<(Uuid, String)>,
+    State(state): State<AppState>,
+) -> Result<Json<ProxyControlResponse>, ApiErr> {
+    let proxy_action = match action.as_str() {
+        "start" => ProxyAction::Start,
+        "restart" => ProxyAction::Restart,
+        "stop" => ProxyAction::Stop,
+        "status" => ProxyAction::Status,
+        _ => {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "action must be start, restart, stop, or status",
+            ));
+        }
+    };
+
+    let request_id = Uuid::new_v4();
+    let rx = state.register_pending_proxy_control(request_id).await;
+
+    state
+        .send_to_node(
+            node_id,
+            ServerMessage::ProxyControl(ProxyControlCommand {
+                request_id,
+                action: proxy_action,
+            }),
+        )
+        .await
+        .map_err(|e| err_json(StatusCode::SERVICE_UNAVAILABLE, e))?;
+
+    let timeout_secs = if matches!(proxy_action, ProxyAction::Start) {
+        60
+    } else {
+        20
+    };
+
+    match tokio::time::timeout(Duration::from_secs(timeout_secs), rx).await {
+        Ok(Ok(resp)) => {
+            state
+                .set_node_caddy_capability(node_id, resp.admin_reachable)
+                .await;
+            if !matches!(proxy_action, ProxyAction::Status) {
+                state
+                    .record_audit(
+                        sess.workspace.id,
+                        Some(sess.user.id),
+                        &format!("node.proxy.{action}"),
+                        "node",
+                        node_id.to_string(),
+                        serde_json::json!({
+                            "success": resp.success,
+                            "running": resp.running,
+                            "admin_reachable": resp.admin_reachable,
+                        }),
+                    )
+                    .await;
+            }
+            Ok(Json(resp))
+        }
+        Ok(Err(_)) => Err(err_json(StatusCode::BAD_GATEWAY, "Agent channel closed")),
+        Err(_) => Err(err_json(
+            StatusCode::GATEWAY_TIMEOUT,
+            "Proxy control request timed out",
+        )),
+    }
+}
+
+pub async fn get_node_fans(
+    AuthUser(_sess): AuthUser,
+    Path(node_id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<Json<FanControlResponse>, ApiErr> {
+    let request_id = Uuid::new_v4();
+    let rx = state.register_pending_fan_control(request_id).await;
+
+    state
+        .send_to_node(
+            node_id,
+            ServerMessage::FanControl(FanControlCommand {
+                request_id,
+                action: FanControlAction::Status,
+            }),
+        )
+        .await
+        .map_err(|e| err_json(StatusCode::SERVICE_UNAVAILABLE, e))?;
+
+    match tokio::time::timeout(Duration::from_secs(15), rx).await {
+        Ok(Ok(resp)) => Ok(Json(resp)),
+        Ok(Err(_)) => Err(err_json(StatusCode::BAD_GATEWAY, "Agent channel closed")),
+        Err(_) => Err(err_json(
+            StatusCode::GATEWAY_TIMEOUT,
+            "Fan status request timed out",
+        )),
+    }
+}
+
+pub async fn control_node_fans(
+    AuthUser(sess): AuthUser,
+    Path(node_id): Path<Uuid>,
+    State(state): State<AppState>,
+    Json(action): Json<FanControlAction>,
+) -> Result<Json<FanControlResponse>, ApiErr> {
+    let request_id = Uuid::new_v4();
+    let rx = state.register_pending_fan_control(request_id).await;
+    let is_status = matches!(action, FanControlAction::Status);
+
+    state
+        .send_to_node(
+            node_id,
+            ServerMessage::FanControl(FanControlCommand {
+                request_id,
+                action: action.clone(),
+            }),
+        )
+        .await
+        .map_err(|e| err_json(StatusCode::SERVICE_UNAVAILABLE, e))?;
+
+    match tokio::time::timeout(Duration::from_secs(15), rx).await {
+        Ok(Ok(resp)) => {
+            if !is_status {
+                state
+                    .record_audit(
+                        sess.workspace.id,
+                        Some(sess.user.id),
+                        "node.fans.control",
+                        "node",
+                        node_id.to_string(),
+                        serde_json::json!({
+                            "action": action,
+                            "success": resp.success,
+                        }),
+                    )
+                    .await;
+            }
+            Ok(Json(resp))
+        }
+        Ok(Err(_)) => Err(err_json(StatusCode::BAD_GATEWAY, "Agent channel closed")),
+        Err(_) => Err(err_json(
+            StatusCode::GATEWAY_TIMEOUT,
+            "Fan control request timed out",
+        )),
+    }
+}
+
+pub async fn build_node_caddy_routes(
+    state: &AppState,
+    workspace_id: Uuid,
+    node_id: Uuid,
+) -> Result<Vec<CaddyRouteSpec>, String> {
+    build_node_caddy_routes_with_compose(state, workspace_id, node_id, None).await
+}
+
+async fn build_node_caddy_routes_with_compose(
+    state: &AppState,
+    workspace_id: Uuid,
+    node_id: Uuid,
+    deploying: Option<(Uuid, &upberth_protocol::ComposeProject)>,
+) -> Result<Vec<CaddyRouteSpec>, String> {
+    let mut specs = Vec::new();
+
+    // Include Upberth Control Plane / Dashboard domain routes when configured
+    if let Ok(domain_cfg) = state.domains.get(workspace_id).await {
+        if let Some(panel_host) = domain_cfg.panel_domain.as_deref() {
+            let api_upstream = format!("host.docker.internal:{}", domain_cfg.panel_api_port);
+            let web_upstream = format!("host.docker.internal:{}", domain_cfg.panel_web_port);
+            specs.push(CaddyRouteSpec {
+                route_id: Uuid::from_u128(0x70616e656c5f6170695f726f75746531),
+                host: panel_host.to_string(),
+                path_prefix: "/api/v1/".into(),
+                upstream: api_upstream.clone(),
+                auto_https: domain_cfg.panel_auto_https,
+                compose_target: None,
+                exposure_mode: RouteExposureMode::Domain,
+                listen_port: None,
+                tailscale_funnel: false,
+            });
+            specs.push(CaddyRouteSpec {
+                route_id: Uuid::from_u128(0x70616e656c5f77735f726f7574653232),
+                host: panel_host.to_string(),
+                path_prefix: "/agent/ws".into(),
+                upstream: api_upstream,
+                auto_https: domain_cfg.panel_auto_https,
+                compose_target: None,
+                exposure_mode: RouteExposureMode::Domain,
+                listen_port: None,
+                tailscale_funnel: false,
+            });
+            specs.push(CaddyRouteSpec {
+                route_id: Uuid::from_u128(0x70616e656c5f7765625f726f75746533),
+                host: panel_host.to_string(),
+                path_prefix: "/".into(),
+                upstream: web_upstream,
+                auto_https: domain_cfg.panel_auto_https,
+                compose_target: None,
+                exposure_mode: RouteExposureMode::Domain,
+                listen_port: None,
+                tailscale_funnel: false,
+            });
+        }
+    }
+
+    let apps = state.repo.list_applications(workspace_id).await?;
+    for app in apps.into_iter().filter(|a| a.node_id == Some(node_id)) {
+        let app_routes = state.repo.list_routes(workspace_id, app.id).await?;
+        let project = if let Some((_, project)) = deploying.filter(|(id, _)| *id == app.id) {
+            Some(project.clone())
+        } else if app_routes.iter().any(|route| route.compose_service.is_some()) {
+            crate::compose::active_project(state, &app).await?
+                .filter(|(node, _)| *node == node_id)
+                .map(|(_, project)| project)
+        } else {
+            None
+        };
+        for r in app_routes {
+            let compose_target = match r.compose_service {
+                Some(service) => {
+                    let Some(project) = project.clone() else { continue };
+                    Some(upberth_protocol::ComposeRouteTarget {
+                        application_id: app.id,
+                        project,
+                        service,
+                        port: r.target_port,
+                    })
+                }
+                None => None,
+            };
+            specs.push(CaddyRouteSpec {
+                route_id: r.id,
+                host: r.host,
+                path_prefix: r.path_prefix,
+                upstream: format!("host.docker.internal:{}", r.target_port),
+                compose_target,
+                auto_https: r.auto_https,
+                exposure_mode: r.exposure_mode,
+                listen_port: r.listen_port,
+                tailscale_funnel: r.tailscale_funnel,
+            });
+        }
+    }
+
+    Ok(specs)
+}
+
+pub async fn reconcile_workspace_node_proxy(
+    state: &AppState,
+    workspace_id: Uuid,
+    node_id: Uuid,
+) -> Result<usize, String> {
+    let specs = build_node_caddy_routes(state, workspace_id, node_id).await?;
+    let request_id = Uuid::new_v4();
+    let rx = state.register_pending_reconcile(request_id).await;
+
+    state
+        .send_to_node(
+            node_id,
+            ServerMessage::ReconcileRoutes(ReconcileRoutesCommand {
+                request_id: Some(request_id),
+                routes: specs,
+            }),
+        )
+        .await?;
+
+    let res = match tokio::time::timeout(Duration::from_secs(15), rx).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => return Err("Agent channel closed".into()),
+        Err(_) => return Err("Caddy reconcile timed out".into()),
+    };
+
+    state.set_node_caddy_capability(node_id, res.success).await;
+
+    if !res.success {
+        return Err(res
+            .error
+            .unwrap_or_else(|| "Caddy Admin API failed to apply routes".into()));
+    }
+
+    Ok(res.applied_routes)
+}
+
+pub async fn reconcile_node_proxy(
+    AuthUser(sess): AuthUser,
+    Path(node_id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<Json<ReconcileNodeProxyResponse>, ApiErr> {
+    let applied = reconcile_workspace_node_proxy(&state, sess.workspace.id, node_id)
+        .await
+        .map_err(|e| {
+            let status = if e.contains("timed out") {
+                StatusCode::GATEWAY_TIMEOUT
+            } else if e.contains("offline") || e.contains("not connected") {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            err_json(status, e)
+        })?;
+
+    state
+        .record_audit(
+            sess.workspace.id,
+            Some(sess.user.id),
+            "node.proxy.reconciled",
+            "node",
+            node_id.to_string(),
+            serde_json::json!({ "reconciled_routes": applied }),
+        )
+        .await;
+
+    Ok(Json(ReconcileNodeProxyResponse {
+        reconciled_routes: applied,
+        success: true,
+        error: None,
+    }))
+}
+
 async fn reconcile_app_routes(
     state: &AppState,
     app: &ApplicationRecord,
     node_id: Uuid,
 ) -> Result<(), String> {
-    let routes = state
-        .repo
-        .list_routes(app.workspace_id, app.id)
-        .await?
-        .into_iter()
-        .map(|r| CaddyRouteSpec {
-            route_id: r.id,
-            host: r.host,
-            path_prefix: r.path_prefix,
-            upstream: format!("127.0.0.1:{}", r.target_port),
-            auto_https: r.auto_https,
-        })
-        .collect();
-
+    let routes = build_node_caddy_routes(state, app.workspace_id, node_id).await?;
     state
         .send_to_node(
             node_id,
-            ServerMessage::ReconcileRoutes(ReconcileRoutesCommand { routes }),
+            ServerMessage::ReconcileRoutes(ReconcileRoutesCommand {
+                request_id: None,
+                routes,
+            }),
         )
         .await
 }
@@ -1420,6 +2240,7 @@ mod tests {
         let sig = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
 
         let hook_res = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
@@ -1433,5 +2254,671 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(hook_res.status(), StatusCode::ACCEPTED);
+
+        let recent_res = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/v1/deployments?limit=10")
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(recent_res.status(), StatusCode::OK);
+        let recent_json: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(recent_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(recent_json["deployments"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn project_crud_lifecycle_and_delete_guard() {
+        let app = build_router(test_state());
+
+        // Setup owner
+        let setup_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/auth/setup")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"email":"crud@upberth.dev","password":"strongpassword123","display_name":"Admin"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(setup_res.status(), StatusCode::OK);
+        let cookie = setup_res
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        // Create project
+        let create_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/projects")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"name":"Alpha","description":"Initial"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_res.status(), StatusCode::CREATED);
+        let project: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(create_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let project_id = project["id"].as_str().unwrap();
+
+        // Read single project
+        let get_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/api/v1/projects/{project_id}"))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_res.status(), StatusCode::OK);
+
+        // Update project
+        let patch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!("/api/v1/projects/{project_id}"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"name":"Alpha Renamed","description":"Updated desc"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch_res.status(), StatusCode::OK);
+        let updated: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(patch_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(updated["name"], "Alpha Renamed");
+        assert_eq!(updated["description"], "Updated desc");
+
+        // Attach an application -> delete should fail with 409 Conflict
+        let app_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/applications")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"project_id":"{project_id}","name":"svc","build_strategy":"prebuilt_image","image":"nginx:alpine"}}"#
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(app_res.status(), StatusCode::CREATED);
+        let created_app: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(app_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let app_id = created_app["id"].as_str().unwrap();
+
+        let blocked_del = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!("/api/v1/projects/{project_id}"))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(blocked_del.status(), StatusCode::CONFLICT);
+
+        // Delete application first, then project deletion succeeds
+        let del_app = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!("/api/v1/applications/{app_id}"))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_app.status(), StatusCode::NO_CONTENT);
+
+        let del_proj = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!("/api/v1/projects/{project_id}"))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_proj.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn node_routes_and_proxy_reconcile() {
+        let state = test_state();
+        let node_id = uuid::Uuid::new_v4();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state
+            .register_node(
+                upberth_protocol::AgentHello {
+                    protocol_version: upberth_protocol::PROTOCOL_VERSION,
+                    node_id,
+                    node_name: "edge-1".into(),
+                    hostname: "edge-1.internal".into(),
+                    agent_version: "0.1.0".into(),
+                    os: "linux".into(),
+                    arch: "x86_64".into(),
+                    capabilities: upberth_protocol::NodeCapabilities {
+                        docker: true,
+                        compose: true,
+                        caddy: true,
+                        tailscale: false,
+                    },
+                },
+                tx,
+            )
+            .await;
+
+        let app = crate::build_router(state.clone());
+
+        // Bootstrap owner
+        let setup_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/auth/setup")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"email":"ops@example.com","password":"password123","display_name":"Ops"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(setup_res.status(), StatusCode::OK);
+        let cookie = setup_res
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        // Create project + app assigned to node_id
+        let proj_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/projects")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"name":"Edge","description":""}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let proj: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(proj_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let project_id = proj["id"].as_str().unwrap();
+
+        let app_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/applications")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"project_id":"{project_id}","node_id":"{node_id}","name":"web","build_strategy":"prebuilt_image","image":"nginx:alpine","container_port":8080}}"#
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(app_res.status(), StatusCode::CREATED);
+        let created_app: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(app_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let app_id = created_app["id"].as_str().unwrap();
+
+        // Add domain route
+        let route_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"host":"app.example.com","path_prefix":"/","auto_https":true}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(route_res.status(), StatusCode::CREATED);
+        let _ = rx.try_recv(); // drain automatic reconcile from create_route
+
+        // List node routes
+        let list_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/api/v1/nodes/{node_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list_res.status(), StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(list_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["routes"].as_array().unwrap().len(), 1);
+        assert_eq!(body["routes"][0]["host"], "app.example.com");
+        assert_eq!(body["routes"][0]["application_name"], "web");
+
+        // Reconcile proxy on node (simulate agent echoing ack)
+        let st_for_agent = state.clone();
+        let agent_task = tokio::spawn(async move {
+            if let Some(upberth_protocol::ServerMessage::ReconcileRoutes(cmd)) = rx.recv().await {
+                assert_eq!(cmd.routes.len(), 1);
+                st_for_agent
+                    .resolve_pending_reconcile(upberth_protocol::ReconcileRoutesResult {
+                        request_id: cmd.request_id,
+                        success: true,
+                        applied_routes: cmd.routes.len(),
+                        error: None,
+                    })
+                    .await;
+            }
+            if let Some(upberth_protocol::ServerMessage::ProxyControl(cmd)) = rx.recv().await {
+                assert_eq!(cmd.action, upberth_protocol::ProxyAction::Start);
+                st_for_agent
+                    .resolve_pending_proxy_control(upberth_protocol::ProxyControlResponse {
+                        request_id: cmd.request_id,
+                        success: true,
+                        running: true,
+                        admin_reachable: true,
+                        output: "Started upberth-proxy".into(),
+                        error: None,
+                    })
+                    .await;
+            }
+        });
+
+        let rec_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/nodes/{node_id}/proxy/reconcile"))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rec_res.status(), StatusCode::OK);
+        let rec_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(rec_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rec_body["reconciled_routes"], 1);
+
+        // Start proxy container control
+        let start_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/nodes/{node_id}/proxy/start"))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(start_res.status(), StatusCode::OK);
+        let start_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(start_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(start_body["running"], true);
+        assert_eq!(start_body["admin_reachable"], true);
+        agent_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn exposure_modes_local_port_local_domain_and_tailscale_validation() {
+        let state = test_state();
+        let node_id = uuid::Uuid::new_v4();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        state
+            .register_node(
+                upberth_protocol::AgentHello {
+                    protocol_version: upberth_protocol::PROTOCOL_VERSION,
+                    node_id,
+                    node_name: "homelab-1".into(),
+                    hostname: "homelab-1.local".into(),
+                    agent_version: "0.1.0".into(),
+                    os: "linux".into(),
+                    arch: "x86_64".into(),
+                    capabilities: upberth_protocol::NodeCapabilities {
+                        docker: true,
+                        compose: true,
+                        caddy: false,
+                        tailscale: true,
+                    },
+                },
+                tx,
+            )
+            .await;
+
+        let app = crate::build_router(state);
+
+        // Bootstrap owner
+        let setup_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/auth/setup")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"email":"lab@example.com","password":"password123","display_name":"Lab"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(setup_res.status(), StatusCode::OK);
+        let cookie = setup_res
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        // Create project + two applications on the same node
+        let proj_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/projects")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"name":"Homelab","description":""}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let proj: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(proj_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let project_id = proj["id"].as_str().unwrap();
+
+        let create_app = |name: &str| {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            let body = format!(
+                r#"{{"project_id":"{project_id}","node_id":"{node_id}","name":"{name}","build_strategy":"prebuilt_image","image":"nginx:alpine","container_port":8080}}"#
+            );
+            async move {
+                let res = app
+                    .oneshot(
+                        Request::builder()
+                            .method(Method::POST)
+                            .uri("/api/v1/applications")
+                            .header(header::COOKIE, &cookie)
+                            .header(header::CONTENT_TYPE, "application/json")
+                            .body(Body::from(body))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(res.status(), StatusCode::CREATED);
+                let json: serde_json::Value = serde_json::from_slice(
+                    &axum::body::to_bytes(res.into_body(), usize::MAX)
+                        .await
+                        .unwrap(),
+                )
+                .unwrap();
+                json["id"].as_str().unwrap().to_string()
+            }
+        };
+
+        let app1_id = create_app("grafana").await;
+        let app2_id = create_app("prometheus").await;
+
+        // 1. LocalPort succeeds and assigns canonical local:<port> host
+        let lp_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app1_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"exposure_mode":"local_port","listen_port":9090}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lp_res.status(), StatusCode::CREATED);
+        let lp_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(lp_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(lp_body["host"], "local:9090");
+        assert_eq!(lp_body["listen_port"], 9090);
+        assert_eq!(lp_body["auto_https"], false);
+
+        // 2. Duplicate LocalPort on same node (different app) returns 409 Conflict with clear message
+        let dup_lp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app2_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"exposure_mode":"local_port","listen_port":9090,"host":"custom-label"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dup_lp.status(), StatusCode::CONFLICT);
+        let dup_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(dup_lp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(dup_body["error"]
+            .as_str()
+            .unwrap()
+            .contains("LAN port 9090 is already in use"));
+
+        // 3. LocalDomain succeeds with HTTP-only default
+        let ld_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app1_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"exposure_mode":"local_domain","host":"grafana.home.lan"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ld_res.status(), StatusCode::CREATED);
+        let ld_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(ld_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ld_body["host"], "grafana.home.lan");
+        assert_eq!(ld_body["auto_https"], false);
+
+        // 4. Tailscale Funnel with invalid port returns 400 Bad Request
+        let bad_funnel = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app1_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"exposure_mode":"tailscale","listen_port":3000,"tailscale_funnel":true}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_funnel.status(), StatusCode::BAD_REQUEST);
+        let bad_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(bad_funnel.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(bad_body["error"]
+            .as_str()
+            .unwrap()
+            .contains("443, 8443, or 10000"));
+
+        // 5. Tailscale Funnel with valid port (8443) and Serve with custom port (3000) succeed
+        let ok_funnel = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app1_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"exposure_mode":"tailscale","host":"homelab.tail123.ts.net","path_prefix":"/grafana","listen_port":8443,"tailscale_funnel":true}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_funnel.status(), StatusCode::CREATED);
+        let ok_funnel_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(ok_funnel.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ok_funnel_body["listen_port"], 8443);
+        assert_eq!(ok_funnel_body["tailscale_funnel"], true);
+
+        let ok_serve = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app2_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"exposure_mode":"tailscale","host":"homelab.tail123.ts.net","path_prefix":"/prom","listen_port":3000,"tailscale_funnel":false}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_serve.status(), StatusCode::CREATED);
     }
 }

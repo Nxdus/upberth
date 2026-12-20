@@ -122,6 +122,12 @@ pub async fn switch_workspace(
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
         .ok_or_else(|| err_json(StatusCode::FORBIDDEN, "You are not a member of that workspace"))?;
 
+    let onboarding_completed = state
+        .team
+        .onboarding_completed(target_workspace_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
     if let Some(cookie) = jar.get(SESSION_COOKIE_NAME) {
         let token_hash = sha256_hex(cookie.value());
         state
@@ -135,7 +141,25 @@ pub async fn switch_workspace(
         initialized: true,
         user: Some(sess.user),
         workspace: Some(target_ws),
+        onboarding_completed,
     }))
+}
+
+pub async fn complete_workspace_onboarding(
+    AuthUser(sess): AuthUser,
+    Path(workspace_id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<StatusCode, ApiErr> {
+    if workspace_id != sess.workspace.id {
+        return Err(err_json(StatusCode::FORBIDDEN, "Switch to that workspace first"));
+    }
+    require_min_role(&sess, "admin")?;
+    state
+        .team
+        .complete_onboarding(workspace_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Serialize)]
@@ -360,6 +384,12 @@ pub async fn accept_invitation(
         .register_memory_invited_user(&sess, &password_hash)
         .await;
 
+    let onboarding_completed = state
+        .team
+        .onboarding_completed(sess.workspace.id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
     let raw_session = generate_token("ub_sess");
     state
         .repo
@@ -395,6 +425,7 @@ pub async fn accept_invitation(
             initialized: true,
             user: Some(sess.user),
             workspace: Some(sess.workspace),
+            onboarding_completed,
         }),
     ))
 }

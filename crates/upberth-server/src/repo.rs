@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use chrono::{DateTime, Duration, Utc};
 use sqlx::{PgPool, Row};
 use tokio::sync::RwLock;
-use upberth_protocol::{BuildStrategy, DeploymentPhase, LogStream};
+use upberth_protocol::{BuildStrategy, DeploymentPhase, LogStream, RouteExposureMode};
 use uuid::Uuid;
 
 use crate::models::{
@@ -11,6 +11,13 @@ use crate::models::{
     EnrolledNode, EnvVarRow, PreviewDeploymentRecord, ProjectRecord, ReleaseConfigSnapshot,
     RouteRecord, UserAuthRecord, UserSummary, WorkspaceSummary,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeleteProjectResult {
+    Deleted,
+    NotFound,
+    HasApplications(usize),
+}
 
 #[derive(Clone)]
 pub struct Repository {
@@ -94,6 +101,8 @@ pub struct CreateApplicationInput {
     pub build_strategy: BuildStrategy,
     pub git_repository: Option<String>,
     pub git_branch: Option<String>,
+    pub github_connection_id: Option<Uuid>,
+    pub github_repo_full_name: Option<String>,
     pub image: Option<String>,
     pub dockerfile_path: Option<String>,
     pub compose_path: Option<String>,
@@ -763,6 +772,40 @@ impl Repository {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub async fn ensure_bootstrap_node(
+        &self,
+        workspace_id: Uuid,
+        node_id: Uuid,
+        name: &str,
+        hostname: &str,
+        agent_version: &str,
+        os: &str,
+        arch: &str,
+    ) -> Result<(), String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO nodes (id, workspace_id, name, hostname, status, agent_version, os, arch, last_heartbeat_at)
+                     VALUES ($1, $2, $3, $4, 'online', $5, $6, $7, NOW())
+                     ON CONFLICT DO NOTHING",
+                )
+                .bind(node_id)
+                .bind(workspace_id)
+                .bind(name)
+                .bind(hostname)
+                .bind(agent_version)
+                .bind(os)
+                .bind(arch)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            Backend::Memory(_) => Ok(()),
+        }
+    }
+
     pub async fn list_workspace_nodes(&self, workspace_id: Uuid) -> Result<Vec<EnrolledNode>, String> {
         match &self.backend {
             Backend::Postgres(pool) => {
@@ -910,6 +953,197 @@ impl Repository {
         }
     }
 
+    pub async fn get_project(
+        &self,
+        workspace_id: Uuid,
+        project_id: Uuid,
+    ) -> Result<Option<ProjectRecord>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT p.id, p.workspace_id, p.slug, p.name, p.description, p.created_at,
+                            e.id AS env_id
+                     FROM projects p
+                     JOIN environments e ON e.project_id = p.id
+                     WHERE p.workspace_id = $1 AND p.id = $2
+                     LIMIT 1",
+                )
+                .bind(workspace_id)
+                .bind(project_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                Ok(row.map(|r| ProjectRecord {
+                    id: r.get("id"),
+                    workspace_id: r.get("workspace_id"),
+                    slug: r.get("slug"),
+                    name: r.get("name"),
+                    description: r.get("description"),
+                    default_environment_id: r.get("env_id"),
+                    created_at: r.get("created_at"),
+                }))
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                Ok(guard
+                    .projects
+                    .iter()
+                    .find(|p| p.workspace_id == workspace_id && p.id == project_id)
+                    .cloned())
+            }
+        }
+    }
+
+    pub async fn update_project(
+        &self,
+        workspace_id: Uuid,
+        project_id: Uuid,
+        name: Option<&str>,
+        description: Option<&str>,
+    ) -> Result<Option<ProjectRecord>, String> {
+        let new_slug = name.map(slugify);
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "UPDATE projects p
+                     SET name = COALESCE($3, p.name),
+                         slug = COALESCE($4, p.slug),
+                         description = COALESCE($5, p.description),
+                         updated_at = now()
+                     FROM environments e
+                     WHERE e.project_id = p.id
+                       AND p.workspace_id = $1
+                       AND p.id = $2
+                     RETURNING p.id, p.workspace_id, p.slug, p.name, p.description, p.created_at,
+                               e.id AS env_id",
+                )
+                .bind(workspace_id)
+                .bind(project_id)
+                .bind(name)
+                .bind(new_slug.as_deref())
+                .bind(description)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                Ok(row.map(|r| ProjectRecord {
+                    id: r.get("id"),
+                    workspace_id: r.get("workspace_id"),
+                    slug: r.get("slug"),
+                    name: r.get("name"),
+                    description: r.get("description"),
+                    default_environment_id: r.get("env_id"),
+                    created_at: r.get("created_at"),
+                }))
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                if let Some(ref slug) = new_slug {
+                    let conflict = guard.projects.iter().any(|p| {
+                        p.workspace_id == workspace_id && p.id != project_id && p.slug == *slug
+                    });
+                    if conflict {
+                        return Err("A project with that name already exists".into());
+                    }
+                }
+                let Some(project) = guard
+                    .projects
+                    .iter_mut()
+                    .find(|p| p.workspace_id == workspace_id && p.id == project_id)
+                else {
+                    return Ok(None);
+                };
+                if let Some(n) = name {
+                    project.name = n.into();
+                    project.slug = new_slug.unwrap_or_else(|| slugify(n));
+                }
+                if let Some(d) = description {
+                    project.description = d.into();
+                }
+                Ok(Some(project.clone()))
+            }
+        }
+    }
+
+    pub async fn delete_project(
+        &self,
+        workspace_id: Uuid,
+        project_id: Uuid,
+    ) -> Result<DeleteProjectResult, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let exists: bool = sqlx::query(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE workspace_id = $1 AND id = $2) AS exists",
+                )
+                .bind(workspace_id)
+                .bind(project_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?
+                .get("exists");
+
+                if !exists {
+                    return Ok(DeleteProjectResult::NotFound);
+                }
+
+                let app_count: i64 = sqlx::query(
+                    "SELECT COUNT(*) AS count
+                     FROM applications a
+                     JOIN environments e ON e.id = a.environment_id
+                     WHERE a.workspace_id = $1 AND e.project_id = $2",
+                )
+                .bind(workspace_id)
+                .bind(project_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?
+                .get("count");
+
+                if app_count > 0 {
+                    return Ok(DeleteProjectResult::HasApplications(app_count as usize));
+                }
+
+                let res = sqlx::query("DELETE FROM projects WHERE workspace_id = $1 AND id = $2")
+                    .bind(workspace_id)
+                    .bind(project_id)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+
+                if res.rows_affected() > 0 {
+                    Ok(DeleteProjectResult::Deleted)
+                } else {
+                    Ok(DeleteProjectResult::NotFound)
+                }
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let exists = guard
+                    .projects
+                    .iter()
+                    .any(|p| p.workspace_id == workspace_id && p.id == project_id);
+                if !exists {
+                    return Ok(DeleteProjectResult::NotFound);
+                }
+                let app_count = guard
+                    .applications
+                    .values()
+                    .filter(|a| {
+                        a.record.workspace_id == workspace_id && a.record.project_id == project_id
+                    })
+                    .count();
+                if app_count > 0 {
+                    return Ok(DeleteProjectResult::HasApplications(app_count));
+                }
+                guard
+                    .projects
+                    .retain(|p| !(p.workspace_id == workspace_id && p.id == project_id));
+                Ok(DeleteProjectResult::Deleted)
+            }
+        }
+    }
+
     pub async fn list_applications(
         &self,
         workspace_id: Uuid,
@@ -919,6 +1153,7 @@ impl Repository {
                 let rows = sqlx::query(
                     "SELECT a.id, a.workspace_id, e.project_id, a.environment_id, a.node_id,
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
+                            a.github_connection_id, a.github_repo_full_name,
                             a.image, a.dockerfile_path, a.compose_path, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
@@ -959,6 +1194,7 @@ impl Repository {
                 let row = sqlx::query(
                     "SELECT a.id, a.workspace_id, e.project_id, a.environment_id, a.node_id,
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
+                            a.github_connection_id, a.github_repo_full_name,
                             a.image, a.dockerfile_path, a.compose_path, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
@@ -995,6 +1231,7 @@ impl Repository {
                 let row = sqlx::query(
                     "SELECT a.id, a.workspace_id, e.project_id, a.environment_id, a.node_id,
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
+                            a.github_connection_id, a.github_repo_full_name,
                             a.image, a.dockerfile_path, a.compose_path, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
@@ -1040,9 +1277,10 @@ impl Repository {
                 let row = sqlx::query(
                     "INSERT INTO applications (
                         workspace_id, environment_id, node_id, slug, name, build_strategy,
-                        git_repository, git_branch, image, dockerfile_path, compose_path,
+                        git_repository, git_branch, github_connection_id, github_repo_full_name,
+                        image, dockerfile_path, compose_path,
                         healthcheck_path, container_port, webhook_secret_ciphertext, webhook_secret_nonce
-                     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+                     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
                      RETURNING id, created_at",
                 )
                 .bind(input.workspace_id)
@@ -1053,6 +1291,8 @@ impl Repository {
                 .bind(input.build_strategy.as_str())
                 .bind(&input.git_repository)
                 .bind(&input.git_branch)
+                .bind(input.github_connection_id)
+                .bind(&input.github_repo_full_name)
                 .bind(&input.image)
                 .bind(&input.dockerfile_path)
                 .bind(&input.compose_path)
@@ -1075,6 +1315,8 @@ impl Repository {
                     build_strategy: input.build_strategy,
                     git_repository: input.git_repository,
                     git_branch: input.git_branch,
+                    github_connection_id: input.github_connection_id,
+                    github_repo_full_name: input.github_repo_full_name,
                     image: input.image,
                     dockerfile_path: input.dockerfile_path,
                     compose_path: input.compose_path,
@@ -1100,6 +1342,8 @@ impl Repository {
                     build_strategy: input.build_strategy,
                     git_repository: input.git_repository,
                     git_branch: input.git_branch,
+                    github_connection_id: input.github_connection_id,
+                    github_repo_full_name: input.github_repo_full_name,
                     image: input.image,
                     dockerfile_path: input.dockerfile_path,
                     compose_path: input.compose_path,
@@ -1431,7 +1675,7 @@ impl Repository {
         match &self.backend {
             Backend::Postgres(pool) => {
                 let rows = sqlx::query(
-                    "SELECT id, workspace_id, application_id, host, path_prefix, target_port, auto_https, created_at
+                    "SELECT id, workspace_id, application_id, host, path_prefix, target_port, compose_service, auto_https, exposure_mode, listen_port, tailscale_funnel, created_at
                      FROM routes
                      WHERE workspace_id = $1 AND application_id = $2
                      ORDER BY host ASC",
@@ -1458,6 +1702,7 @@ impl Repository {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_route(
         &self,
         workspace_id: Uuid,
@@ -1466,6 +1711,10 @@ impl Repository {
         path_prefix: &str,
         target_port: u16,
         auto_https: bool,
+        compose_service: Option<String>,
+        exposure_mode: RouteExposureMode,
+        listen_port: Option<u16>,
+        tailscale_funnel: bool,
     ) -> Result<RouteRecord, String> {
         let host_norm = host.trim().to_lowercase();
         let prefix = if path_prefix.trim().is_empty() {
@@ -1477,8 +1726,8 @@ impl Repository {
         match &self.backend {
             Backend::Postgres(pool) => {
                 let row = sqlx::query(
-                    "INSERT INTO routes (workspace_id, application_id, host, path_prefix, target_port, auto_https)
-                     VALUES ($1, $2, $3, $4, $5, $6)
+                    "INSERT INTO routes (workspace_id, application_id, host, path_prefix, target_port, auto_https, compose_service, exposure_mode, listen_port, tailscale_funnel)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                      RETURNING id, created_at",
                 )
                 .bind(workspace_id)
@@ -1487,6 +1736,10 @@ impl Repository {
                 .bind(prefix)
                 .bind(i32::from(target_port))
                 .bind(auto_https)
+                .bind(&compose_service)
+                .bind(exposure_mode.as_str())
+                .bind(listen_port.map(i32::from))
+                .bind(tailscale_funnel)
                 .fetch_one(pool)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -1498,7 +1751,11 @@ impl Repository {
                     host: host_norm,
                     path_prefix: prefix.into(),
                     target_port,
+                    compose_service,
                     auto_https,
+                    exposure_mode,
+                    listen_port,
+                    tailscale_funnel,
                     created_at: row.get("created_at"),
                 })
             }
@@ -1519,7 +1776,11 @@ impl Repository {
                     host: host_norm,
                     path_prefix: prefix.into(),
                     target_port,
+                    compose_service,
                     auto_https,
+                    exposure_mode,
+                    listen_port,
+                    tailscale_funnel,
                     created_at: Utc::now(),
                 };
                 guard.routes.insert(id, record.clone());
@@ -1965,6 +2226,47 @@ impl Repository {
         }
     }
 
+    pub async fn list_recent_deployments(
+        &self,
+        workspace_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<DeploymentRecord>, String> {
+        let clamped = limit.clamp(1, 50);
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, application_id, node_id, status, commit_sha,
+                            commit_message, image_tag, container_name, config_snapshot, env_keys,
+                            rollback_from_id, preview_pr_number, preview_domain,
+                            started_at, finished_at, created_at
+                     FROM deployments
+                     WHERE workspace_id = $1
+                     ORDER BY created_at DESC
+                     LIMIT $2",
+                )
+                .bind(workspace_id)
+                .bind(clamped)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                Ok(rows.into_iter().map(row_to_deployment).collect())
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<DeploymentRecord> = guard
+                    .deployments
+                    .values()
+                    .filter(|d| d.workspace_id == workspace_id)
+                    .cloned()
+                    .collect();
+                list.sort_by_key(|b| std::cmp::Reverse(b.created_at));
+                list.truncate(clamped as usize);
+                Ok(list)
+            }
+        }
+    }
+
     pub async fn get_deployment(
         &self,
         workspace_id: Uuid,
@@ -2080,6 +2382,8 @@ fn row_to_application(r: sqlx::postgres::PgRow) -> ApplicationRecord {
         build_strategy: BuildStrategy::parse(&strategy_str).unwrap_or(BuildStrategy::Dockerfile),
         git_repository: r.get("git_repository"),
         git_branch: r.get("git_branch"),
+        github_connection_id: r.get("github_connection_id"),
+        github_repo_full_name: r.get("github_repo_full_name"),
         image: r.get("image"),
         dockerfile_path: r.get("dockerfile_path"),
         compose_path: r.get("compose_path"),
@@ -2094,6 +2398,7 @@ fn row_to_application(r: sqlx::postgres::PgRow) -> ApplicationRecord {
 }
 
 fn row_to_route(r: sqlx::postgres::PgRow) -> RouteRecord {
+    let exposure_mode_str: String = r.get("exposure_mode");
     RouteRecord {
         id: r.get("id"),
         workspace_id: r.get("workspace_id"),
@@ -2102,6 +2407,12 @@ fn row_to_route(r: sqlx::postgres::PgRow) -> RouteRecord {
         path_prefix: r.get("path_prefix"),
         target_port: r.get::<i32, _>("target_port").clamp(1, 65535) as u16,
         auto_https: r.get("auto_https"),
+        compose_service: r.get("compose_service"),
+        exposure_mode: RouteExposureMode::parse(&exposure_mode_str).unwrap_or_default(),
+        listen_port: r
+            .get::<Option<i32>, _>("listen_port")
+            .map(|p| p.clamp(1, 65535) as u16),
+        tailscale_funnel: r.get("tailscale_funnel"),
         created_at: r.get("created_at"),
     }
 }

@@ -1,0 +1,668 @@
+"use client"
+
+import * as React from "react"
+import {
+  CheckIcon,
+  CopyIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+  RefreshCwIcon,
+} from "lucide-react"
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { toast } from "@/components/ui/toast"
+import type { DomainSettingsPublic } from "@/lib/api-types"
+
+function cleanHost(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/^\*\./, "")
+    .replace(/\/.*$/, "")
+    .replace(/\.+$/, "")
+    .toLowerCase()
+}
+
+function buildBindZoneFile(
+  names: string[],
+  recordType: "A" | "AAAA",
+  ip: string
+): string {
+  const lines = [
+    ";; Upberth DNS records (BIND zone format)",
+    "$TTL 300",
+    ...names.map((name) => `${name}.\t300\tIN\t${recordType}\t${ip}`),
+    "",
+  ]
+  return lines.join("\n")
+}
+
+function CopyCell({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = React.useState(false)
+  return (
+    <button
+      type="button"
+      title={`Copy ${label}`}
+      onClick={() => {
+        void navigator.clipboard.writeText(value)
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 1200)
+      }}
+      className="group inline-flex items-center gap-1.5 text-left font-mono text-xs hover:text-foreground"
+    >
+      <span>{value}</span>
+      {copied ? (
+        <CheckIcon className="size-3 text-[var(--status-success)]" />
+      ) : (
+        <CopyIcon className="size-3 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+      )}
+    </button>
+  )
+}
+
+function IpCell({
+  value,
+  detecting,
+  onChange,
+  onDetect,
+}: {
+  value: string
+  detecting: boolean
+  onChange: (next: string) => void
+  onDetect: () => void
+}) {
+  const [editing, setEditing] = React.useState(false)
+  const [draft, setDraft] = React.useState(value)
+  const [copied, setCopied] = React.useState(false)
+
+  function startEdit() {
+    setDraft(value)
+    setEditing(true)
+  }
+
+  function commit() {
+    const next = draft.trim()
+    if (next && next !== value) onChange(next)
+    setEditing(false)
+  }
+
+  if (editing) {
+    return (
+      <div className="flex items-center gap-1.5">
+        <Input
+          autoFocus
+          value={draft}
+          placeholder="203.0.113.10"
+          className="h-7 w-44 font-mono text-xs"
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault()
+              commit()
+            } else if (e.key === "Escape") {
+              e.preventDefault()
+              setEditing(false)
+            }
+          }}
+        />
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          title="Detect public IP"
+          // mousedown fires before the input blur, so detect wins over commit
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            onDetect()
+            setEditing(false)
+          }}
+        >
+          <RefreshCwIcon />
+        </Button>
+      </div>
+    )
+  }
+
+  if (!value) {
+    return (
+      <button
+        type="button"
+        onClick={startEdit}
+        className="font-mono text-xs text-muted-foreground hover:text-foreground"
+      >
+        {detecting ? "Detecting…" : "Enter server IP"}
+      </button>
+    )
+  }
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <button
+        type="button"
+        title="Click to copy · double-click to edit"
+        onClick={() => {
+          void navigator.clipboard.writeText(value)
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 1200)
+        }}
+        onDoubleClick={startEdit}
+        className="group inline-flex items-center gap-1.5 font-mono text-xs hover:text-foreground"
+      >
+        <span className={detecting ? "animate-pulse" : undefined}>{value}</span>
+        {copied ? (
+          <CheckIcon className="size-3 text-[var(--status-success)]" />
+        ) : (
+          <CopyIcon className="size-3 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+        )}
+      </button>
+    </div>
+  )
+}
+
+export function DomainSetup({
+  nodeId,
+  compact = false,
+  primaryAction = true,
+  onChanged,
+  onboarding,
+}: {
+  nodeId?: string | null
+  compact?: boolean
+  primaryAction?: boolean
+  onChanged?: (settings: DomainSettingsPublic) => void
+  onboarding?: {
+    formId: string
+    onContinue: () => void
+    onStatusChange: (status: "loading" | "checking" | "ready") => void
+  }
+}) {
+  const onChangedRef = React.useRef(onChanged)
+  React.useEffect(() => {
+    onChangedRef.current = onChanged
+  }, [onChanged])
+
+  const [loading, setLoading] = React.useState(true)
+  const [baseDomain, setBaseDomain] = React.useState("")
+  const [panelDomain, setPanelDomain] = React.useState("")
+  const [autoHttps, setAutoHttps] = React.useState(true)
+  const [serverIp, setServerIp] = React.useState("")
+  const [detectingIp, setDetectingIp] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
+  const [dirty, setDirty] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+  const [connectEnabled, setConnectEnabled] = React.useState(false)
+  const [connecting, setConnecting] = React.useState(false)
+  const onStatusChange = onboarding?.onStatusChange
+  const alertRef = React.useRef<HTMLDivElement>(null)
+
+  React.useEffect(() => {
+    onStatusChange?.(
+      saving ? "checking" : loading || detectingIp ? "loading" : "ready"
+    )
+  }, [detectingIp, loading, onStatusChange, saving])
+
+  React.useEffect(() => {
+    if (onStatusChange && error) alertRef.current?.focus()
+  }, [error, onStatusChange])
+
+  React.useEffect(() => {
+    const controller = new AbortController()
+    fetch("/api/upberth/domains/connect", { signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (!controller.signal.aborted)
+          setConnectEnabled(data?.enabled === true)
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+
+  const hydrate = React.useCallback((s: DomainSettingsPublic) => {
+    setBaseDomain(s.wildcard_domain ?? "")
+    setPanelDomain(s.panel_domain ?? "")
+    setAutoHttps(s.panel_auto_https && s.wildcard_auto_https)
+    setServerIp(s.server_public_ip ?? "")
+    setDirty(false)
+  }, [])
+
+  const detectIp = React.useCallback(async (silent: boolean) => {
+    setDetectingIp(true)
+    try {
+      const res = await fetch("/api/upberth/domains/detect-ip", {
+        cache: "no-store",
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        if (!silent) {
+          toast.add({
+            type: "error",
+            title: "Could not detect public IP",
+            description: (data as { error?: string }).error,
+          })
+        }
+        return
+      }
+      setServerIp((data as { ip: string }).ip)
+      setDirty(true)
+    } finally {
+      setDetectingIp(false)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    let active = true
+    ;(async () => {
+      try {
+        const res = await fetch("/api/upberth/domains/settings", {
+          cache: "no-store",
+        })
+        if (!res.ok || !active) return
+        const data = (await res.json()) as DomainSettingsPublic
+        hydrate(data)
+        onChangedRef.current?.(data)
+        if (!data.server_public_ip) void detectIp(true)
+      } finally {
+        if (active) setLoading(false)
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [hydrate, detectIp])
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault()
+    if (saving || (onboarding && detectingIp)) return
+    setSaving(true)
+    onStatusChange?.("checking")
+    setError(null)
+    try {
+      const settings = {
+        panel_domain: onboarding ? panel : panelDomain.trim(),
+        panel_auto_https: autoHttps,
+        wildcard_domain: onboarding ? base : baseDomain.trim(),
+        wildcard_auto_https: autoHttps,
+        server_public_ip: ip,
+        reconcile_node_id: nodeId ?? null,
+      }
+      let proxied = false
+      if (onboarding) {
+        const check = await fetch("/api/upberth/domains/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(settings),
+        })
+        const result = await check.json().catch(() => ({}))
+        if (!check.ok) {
+          setError(result.error ?? "Could not check DNS. Try again.")
+          return
+        }
+        proxied = result.proxied === true
+      }
+      const res = await fetch("/api/upberth/domains/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(settings),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setError(
+          (data as { error?: string }).error ?? "Failed to save domain settings"
+        )
+        return
+      }
+      const saved = data as {
+        settings: DomainSettingsPublic
+        reconciled_routes: number | null
+      }
+      hydrate(saved.settings)
+      onChangedRef.current?.(saved.settings)
+      toast.add({
+        type: "success",
+        title: onboarding ? "DNS checked and domains saved" : "Domains saved",
+        description: proxied
+          ? "Cloudflare proxy detected. Confirm the origin IP in Cloudflare."
+          : saved.reconciled_routes != null
+            ? `Synced ${saved.reconciled_routes} route(s) to Caddy.`
+            : undefined,
+      })
+      onboarding?.onContinue()
+    } catch {
+      setError("Could not finish domain setup. Try again.")
+    } finally {
+      setSaving(false)
+      onStatusChange?.("ready")
+    }
+  }
+
+  const base = cleanHost(baseDomain)
+  const panel = cleanHost(panelDomain)
+  const scheme = autoHttps ? "https" : "http"
+  const ip = serverIp.trim()
+  const recordType: "A" | "AAAA" = ip.includes(":") ? "AAAA" : "A"
+
+  // The wildcard record already covers a panel domain living under the base domain.
+  const panelCoveredByWildcard = Boolean(
+    base && panel && panel.endsWith(`.${base}`)
+  )
+  const dnsRows: string[] = []
+  if (base) dnsRows.push(`*.${base}`)
+  if (panel && !panelCoveredByWildcard) dnsRows.push(panel)
+
+  async function connectDomain(service: "wildcard" | "panel") {
+    const tab = window.open("about:blank", "_blank")
+    if (tab) tab.opener = null
+    setConnecting(true)
+    try {
+      const response = await fetch("/api/upberth/domains/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          service,
+          draft: onboarding
+            ? { hostname: service === "wildcard" ? base : panel, ip }
+            : undefined,
+        }),
+      })
+      const data = await response.json()
+      if (!response.ok)
+        throw new Error(data.error ?? "Cloudflare approval is unavailable.")
+      if (tab && !tab.closed) {
+        tab.location.replace(data.url)
+      } else {
+        window.location.assign(data.url)
+      }
+    } catch (cause) {
+      tab?.close()
+      toast.add({
+        type: "error",
+        title: "Could not connect to Cloudflare",
+        description: cause instanceof Error ? cause.message : undefined,
+      })
+    } finally {
+      setConnecting(false)
+    }
+  }
+
+  function downloadZoneFile() {
+    if (!ip || dnsRows.length === 0) return
+    const slug = (base || panel || "upberth").replace(/[^a-z0-9.-]/gi, "-")
+    const filename = `${slug}-dns.txt`
+    const content = buildBindZoneFile(dnsRows, recordType, ip)
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+
+    toast.add({
+      type: "success",
+      title: `Downloaded ${filename}`,
+      description: "Upload this BIND zone file in your DNS provider's Import dialog.",
+    })
+  }
+
+  if (loading) {
+    return (
+      <div className="border p-4 font-mono text-xs text-muted-foreground">
+        Loading domain settings…
+      </div>
+    )
+  }
+
+  return (
+    <form
+      id={onboarding?.formId}
+      onSubmit={handleSave}
+      className="flex flex-col gap-5"
+    >
+      {!compact && (
+        <div className="flex flex-col gap-1">
+          <h2 className="font-heading text-sm font-medium">Domains</h2>
+          <p className="text-xs text-muted-foreground">
+            Point one wildcard record at this server, then choose each
+            application&apos;s subdomain from its own Domains tab.
+          </p>
+        </div>
+      )}
+
+      {error && (
+        <Alert
+          ref={alertRef}
+          tabIndex={onboarding ? -1 : undefined}
+          variant="destructive"
+        >
+          <AlertTitle>
+            {onboarding ? "Domain setup incomplete" : "Invalid domain"}
+          </AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+
+      <fieldset disabled={saving} className="flex min-w-0 flex-col gap-5">
+        <section className="flex flex-col gap-4 border p-4">
+          <div className="text-xs font-medium">Your domain</div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel htmlFor="domain-base">Apps domain</FieldLabel>
+              <div className="flex items-center">
+                <span className="flex h-8 items-center border border-r-0 bg-muted px-2 font-mono text-xs text-muted-foreground">
+                  *.
+                </span>
+                <Input
+                  id="domain-base"
+                  placeholder="example.com"
+                  className="font-mono"
+                  value={baseDomain}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    const prevAuto = `upberth.${cleanHost(baseDomain)}`
+                    const nextBase = cleanHost(next)
+                    setBaseDomain(next)
+                    // Suggest upberth.<base> unless the user wrote their own panel domain
+                    if (
+                      nextBase.includes(".") &&
+                      (!panelDomain.trim() || panelDomain.trim() === prevAuto)
+                    ) {
+                      setPanelDomain(`upberth.${nextBase}`)
+                    }
+                    setDirty(true)
+                  }}
+                />
+              </div>
+              <FieldDescription>
+                Apps can then use{" "}
+                <span className="font-mono">
+                  &lt;name&gt;.{base || "example.com"}
+                </span>
+              </FieldDescription>
+            </Field>
+
+            <Field>
+              <FieldLabel htmlFor="domain-panel">
+                Upberth panel{" "}
+                <Badge variant="outline" className="text-[10px] font-normal">
+                  Recommended
+                </Badge>
+              </FieldLabel>
+              <Input
+                id="domain-panel"
+                placeholder={base ? `upberth.${base}` : "upberth.example.com"}
+                className="font-mono"
+                value={panelDomain}
+                onChange={(e) => {
+                  setPanelDomain(e.target.value)
+                  setDirty(true)
+                }}
+              />
+              <FieldDescription>
+                {panel ? (
+                  `Dashboard & webhooks at ${scheme}://${panel}`
+                ) : base ? (
+                  <span className="text-[var(--status-warning)]">
+                    Without it the dashboard stays on HTTP and GitHub webhooks
+                    won&apos;t reach Upberth.
+                  </span>
+                ) : (
+                  "Serve this dashboard on its own HTTPS address."
+                )}
+              </FieldDescription>
+            </Field>
+          </div>
+
+          <label className="flex w-fit cursor-pointer items-center gap-2 text-xs">
+            <Switch
+              checked={autoHttps}
+              onCheckedChange={(v) => {
+                setAutoHttps(Boolean(v))
+                setDirty(true)
+              }}
+            />
+            Automatic HTTPS
+          </label>
+        </section>
+
+        <section className="flex flex-col gap-4 border p-4">
+          {dnsRows.length > 0 && (
+            <>
+              <div className="text-xs font-medium">Add this DNS record</div>
+
+              <div className="border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-20">Type</TableHead>
+                      <TableHead>Name</TableHead>
+                      <TableHead>Value</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {dnsRows.map((name) => (
+                      <TableRow key={name}>
+                        <TableCell>
+                          <Badge
+                            variant="outline"
+                            className="font-mono text-[10px]"
+                          >
+                            {recordType}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <CopyCell value={name} label="name" />
+                        </TableCell>
+                        <TableCell>
+                          <IpCell
+                            value={ip}
+                            detecting={detectingIp}
+                            onChange={(next) => {
+                              setServerIp(next)
+                              setDirty(true)
+                            }}
+                            onDetect={() => void detectIp(false)}
+                          />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+
+              <p className="text-[11px] text-muted-foreground">
+                Using Cloudflare? Proxied (orange) or DNS only both work.
+                Double-click the IP to change it.
+              </p>
+            </>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(dnsRows.length > 0 ? dnsRows : [""]).map((name) => (
+              <Button
+                key={name}
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={
+                  !connectEnabled ||
+                  !name ||
+                  !ip ||
+                  (!onboarding && dirty) ||
+                  detectingIp ||
+                  saving ||
+                  connecting
+                }
+                onClick={() =>
+                  void connectDomain(
+                    name.startsWith("*.") ? "wildcard" : "panel"
+                  )
+                }
+              >
+                {dnsRows.length < 2
+                  ? "Connect with Cloudflare"
+                  : name.startsWith("*.")
+                    ? "Connect wildcard"
+                    : "Connect panel"}
+                <ExternalLinkIcon data-icon="inline-end" />
+              </Button>
+            ))}
+            {dnsRows.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!ip}
+                onClick={downloadZoneFile}
+              >
+                <DownloadIcon data-icon="inline-start" />
+                Zone file (.txt)
+              </Button>
+            )}
+          </div>
+          {!connectEnabled ? (
+            <p className="text-[11px] text-muted-foreground">
+            Upberth&apos;s Domain Connect service is unavailable. You can set up
+            DNS using a zone file.
+            </p>
+          ) : dnsRows.length === 0 || !ip || (!onboarding && dirty) ? (
+            <p className="text-[11px] text-muted-foreground">
+              {onboarding
+                ? "Enter a domain and server IP to connect to Cloudflare."
+                : "Save a domain and server IP before connecting to Cloudflare."}
+            </p>
+          ) : null}
+        </section>
+      </fieldset>
+
+      {!onboarding && (
+        <div className="flex justify-end">
+          <Button
+            type="submit"
+            size="sm"
+            variant={primaryAction && dirty ? "default" : "outline"}
+            disabled={saving || !dirty}
+          >
+            {saving ? "Saving…" : "Save"}
+          </Button>
+        </div>
+      )}
+    </form>
+  )
+}

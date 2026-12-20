@@ -283,8 +283,12 @@ pub async fn restore_backup(cmd: BackupRestoreCommand) -> BackupRestoreResponse 
 
 pub async fn run_docker_prune(cmd: DockerPruneCommand) -> DockerPruneResponse {
     let mut outputs = Vec::new();
+    let mut system_args = vec!["system", "prune", "-f"];
+    if cmd.prune_volumes {
+        system_args.push("--volumes");
+    }
     match Command::new("docker")
-        .args(["system", "prune", "-f"])
+        .args(&system_args)
         .output()
         .await
     {

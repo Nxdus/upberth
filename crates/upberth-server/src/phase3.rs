@@ -5,10 +5,11 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use chrono::Utc;
+use chrono::{DateTime, Datelike, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use upberth_protocol::{
-    BackupRestoreCommand, BackupRunCommand, DockerPruneCommand, DockerPruneResponse, HostMetrics,
+    BackupRestoreCommand, BackupRunCommand, ContainerActionCommand, ContainerActionKind,
+    ContainerActionResponse, DockerPruneCommand, DockerPruneResponse, HostMetrics,
     ManagedServiceKind, ProvisionServiceCommand, ServerMessage,
 };
 use uuid::Uuid;
@@ -20,8 +21,8 @@ use crate::{
     notifier::send_notification,
     ops_store::{
         AlertEventRecord, AlertRuleRecord, BackupPolicyRecord, BackupRunRecord,
-        ManagedServiceRecord, MetricSampleRecord, NotificationChannelPublic,
-        NotificationChannelRow,
+        DockerCleanupPolicyRecord, ManagedServiceRecord, MetricSampleRecord,
+        NotificationChannelPublic, NotificationChannelRow, ServiceConfigUpdate,
     },
     repo::slugify,
     state::AppState,
@@ -68,6 +69,20 @@ pub async fn create_service(
 ) -> Result<(StatusCode, Json<ManagedServiceRecord>), ApiErr> {
     if body.name.trim().is_empty() {
         return Err(err_json(StatusCode::BAD_REQUEST, "Service name is required"));
+    }
+
+    if let Some(node_id) = body.node_id.filter(|_| state.repo.is_postgres()) {
+        let nodes = state
+            .repo
+            .list_workspace_nodes(sess.workspace.id)
+            .await
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        if !nodes.iter().any(|node| node.id == node_id) {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "Select a node enrolled in this workspace.",
+            ));
+        }
     }
 
     let id = Uuid::new_v4();
@@ -171,6 +186,301 @@ pub async fn create_service(
 pub struct ServiceConnectionResponse {
     pub service_id: Uuid,
     pub connection_uri: String,
+    pub internal_uri: String,
+    pub username: String,
+    pub password: String,
+    pub database_name: String,
+    pub host_port: u16,
+}
+
+fn build_service_uris(
+    kind: ManagedServiceKind,
+    username: &str,
+    password: &str,
+    host_port: u16,
+    database_name: &str,
+    container_name: &str,
+) -> (String, String) {
+    match kind {
+        ManagedServiceKind::Postgres => (
+            format!("postgresql://{username}:{password}@127.0.0.1:{host_port}/{database_name}"),
+            format!("postgresql://{username}:{password}@{container_name}:5432/{database_name}"),
+        ),
+        ManagedServiceKind::Redis => (
+            format!("redis://:{password}@127.0.0.1:{host_port}"),
+            format!("redis://:{password}@{container_name}:6379"),
+        ),
+        ManagedServiceKind::Seaweedfs => (
+            format!("http://127.0.0.1:{host_port}"),
+            format!("http://{container_name}:8333"),
+        ),
+    }
+}
+
+pub async fn get_service(
+    AuthUser(sess): AuthUser,
+    Path(service_id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<Json<ManagedServiceRecord>, ApiErr> {
+    let svc = state
+        .ops
+        .get_service_with_secrets(sess.workspace.id, service_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Managed service not found"))?;
+    Ok(Json(svc.record))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateServiceRequest {
+    pub name: Option<String>,
+    pub image: Option<String>,
+    pub host_port: Option<u16>,
+    pub database_name: Option<String>,
+    pub node_id: Option<Option<Uuid>>,
+}
+
+pub async fn update_service(
+    AuthUser(sess): AuthUser,
+    Path(service_id): Path<Uuid>,
+    State(state): State<AppState>,
+    Json(body): Json<UpdateServiceRequest>,
+) -> Result<Json<ManagedServiceRecord>, ApiErr> {
+    let existing = state
+        .ops
+        .get_service_with_secrets(sess.workspace.id, service_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Managed service not found"))?;
+
+    let name = match body.name {
+        Some(n) => {
+            let trimmed = n.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(err_json(StatusCode::BAD_REQUEST, "Service name cannot be empty"));
+            }
+            trimmed
+        }
+        None => existing.record.name.clone(),
+    };
+    let image = match body.image {
+        Some(img) => {
+            let trimmed = img.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(err_json(StatusCode::BAD_REQUEST, "Image cannot be empty"));
+            }
+            trimmed
+        }
+        None => existing.record.image.clone(),
+    };
+    let host_port = body.host_port.unwrap_or(existing.record.host_port);
+    if host_port == 0 {
+        return Err(err_json(StatusCode::BAD_REQUEST, "Host port must be 1-65535"));
+    }
+    let database_name = match body.database_name {
+        Some(db) => {
+            let trimmed = db.trim().to_string();
+            if trimmed.is_empty() {
+                existing.record.database_name.clone()
+            } else {
+                trimmed
+            }
+        }
+        None => existing.record.database_name.clone(),
+    };
+    let node_id = body.node_id.unwrap_or(existing.record.node_id);
+
+    let cred_aad = format!("{}:{}:svc_cred", sess.workspace.id, service_id);
+    let password = state
+        .secrets
+        .decrypt(
+            &existing.credentials.ciphertext,
+            &existing.credentials.nonce,
+            &cred_aad,
+        )
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let (connection_uri, _) = build_service_uris(
+        existing.record.kind,
+        &existing.record.username,
+        &password,
+        host_port,
+        &database_name,
+        &existing.record.container_name,
+    );
+    let uri_aad = format!("{}:{}:svc_uri", sess.workspace.id, service_id);
+    let (uri_ct, uri_nonce) = state
+        .secrets
+        .encrypt(&connection_uri, &uri_aad)
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let encrypted_uri = EncryptedSecret {
+        ciphertext: uri_ct,
+        nonce: uri_nonce,
+    };
+    let updated = state
+        .ops
+        .update_service(
+            sess.workspace.id,
+            service_id,
+            ServiceConfigUpdate {
+                name: &name,
+                image: &image,
+                host_port,
+                database_name: &database_name,
+                node_id,
+                connection_uri: &encrypted_uri,
+            },
+        )
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Managed service not found"))?;
+
+    state
+        .record_audit(
+            sess.workspace.id,
+            Some(sess.user.id),
+            "service.updated",
+            "service",
+            service_id.to_string(),
+            serde_json::json!({
+                "name": updated.name,
+                "image": updated.image,
+                "host_port": updated.host_port,
+            }),
+        )
+        .await;
+
+    Ok(Json(updated))
+}
+
+pub async fn service_container_action(
+    AuthUser(sess): AuthUser,
+    Path((service_id, action)): Path<(Uuid, String)>,
+    State(state): State<AppState>,
+) -> Result<Json<ContainerActionResponse>, ApiErr> {
+    let svc = state
+        .ops
+        .get_service_with_secrets(sess.workspace.id, service_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Managed service not found"))?;
+
+    let Some(node_id) = svc.record.node_id else {
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            "Service is not assigned to a node",
+        ));
+    };
+
+    if action == "redeploy" {
+        let cred_aad = format!("{}:{}:svc_cred", sess.workspace.id, service_id);
+        let password = state
+            .secrets
+            .decrypt(&svc.credentials.ciphertext, &svc.credentials.nonce, &cred_aad)
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+        let request_id = Uuid::new_v4();
+        let _ = state.ops.update_service_status(service_id, "provisioning").await;
+        let cmd = ServerMessage::ProvisionService(Box::new(ProvisionServiceCommand {
+            request_id,
+            service_id,
+            kind: svc.record.kind,
+            slug: svc.record.slug.clone(),
+            image: svc.record.image.clone(),
+            host_port: svc.record.host_port,
+            username: svc.record.username.clone(),
+            password,
+            database_name: svc.record.database_name.clone(),
+        }));
+        state
+            .send_to_node(node_id, cmd)
+            .await
+            .map_err(|e| err_json(StatusCode::SERVICE_UNAVAILABLE, e))?;
+
+        state
+            .record_audit(
+                sess.workspace.id,
+                Some(sess.user.id),
+                "service.redeployed",
+                "service",
+                service_id.to_string(),
+                serde_json::json!({ "image": svc.record.image, "host_port": svc.record.host_port }),
+            )
+            .await;
+
+        return Ok(Json(ContainerActionResponse {
+            request_id,
+            success: true,
+            output: format!("Dispatched redeploy for {}", svc.record.container_name),
+            error: None,
+        }));
+    }
+
+    let kind = match action.as_str() {
+        "start" => ContainerActionKind::Start,
+        "stop" => ContainerActionKind::Stop,
+        "restart" => ContainerActionKind::Restart,
+        "inspect" => ContainerActionKind::Inspect,
+        "logs" => ContainerActionKind::Logs,
+        _ => {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "action must be start, stop, restart, inspect, logs, or redeploy",
+            ));
+        }
+    };
+
+    let request_id = Uuid::new_v4();
+    let rx = state.register_pending_action(request_id).await;
+    state
+        .send_to_node(
+            node_id,
+            ServerMessage::ContainerAction(ContainerActionCommand {
+                request_id,
+                container_name: svc.record.container_name.clone(),
+                action: kind,
+            }),
+        )
+        .await
+        .map_err(|e| err_json(StatusCode::SERVICE_UNAVAILABLE, e))?;
+
+    let resp = match tokio::time::timeout(Duration::from_secs(20), rx).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => return Err(err_json(StatusCode::BAD_GATEWAY, "Agent channel closed")),
+        Err(_) => {
+            return Err(err_json(
+                StatusCode::GATEWAY_TIMEOUT,
+                "Service container action timed out",
+            ))
+        }
+    };
+
+    if resp.success {
+        let next_status = match kind {
+            ContainerActionKind::Start | ContainerActionKind::Restart => Some("running"),
+            ContainerActionKind::Stop => Some("stopped"),
+            ContainerActionKind::Inspect | ContainerActionKind::Logs | ContainerActionKind::Stats => None,
+        };
+        if let Some(status) = next_status {
+            let _ = state.ops.update_service_status(service_id, status).await;
+        }
+    }
+
+    if !matches!(kind, ContainerActionKind::Inspect | ContainerActionKind::Logs) {
+        state
+            .record_audit(
+                sess.workspace.id,
+                Some(sess.user.id),
+                &format!("service.container.{action}"),
+                "service",
+                service_id.to_string(),
+                serde_json::json!({ "success": resp.success }),
+            )
+            .await;
+    }
+
+    Ok(Json(resp))
 }
 
 pub async fn get_service_connection(
@@ -185,15 +495,29 @@ pub async fn get_service_connection(
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
         .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Managed service not found"))?;
 
-    let aad = format!("{}:{}:svc_uri", sess.workspace.id, service_id);
-    let uri = state
+    let cred_aad = format!("{}:{}:svc_cred", sess.workspace.id, service_id);
+    let password = state
         .secrets
-        .decrypt(&svc.connection_uri.ciphertext, &svc.connection_uri.nonce, &aad)
+        .decrypt(&svc.credentials.ciphertext, &svc.credentials.nonce, &cred_aad)
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let (connection_uri, internal_uri) = build_service_uris(
+        svc.record.kind,
+        &svc.record.username,
+        &password,
+        svc.record.host_port,
+        &svc.record.database_name,
+        &svc.record.container_name,
+    );
 
     Ok(Json(ServiceConnectionResponse {
         service_id,
-        connection_uri: uri,
+        connection_uri,
+        internal_uri,
+        username: svc.record.username,
+        password,
+        database_name: svc.record.database_name,
+        host_port: svc.record.host_port,
     }))
 }
 
@@ -497,6 +821,8 @@ pub async fn get_node_metrics(
 pub struct PruneNodeRequest {
     #[serde(default = "default_true")]
     pub include_build_cache: bool,
+    #[serde(default)]
+    pub prune_volumes: bool,
 }
 
 fn default_true() -> bool {
@@ -504,7 +830,7 @@ fn default_true() -> bool {
 }
 
 pub async fn prune_node_docker(
-    AuthUser(_sess): AuthUser,
+    AuthUser(sess): AuthUser,
     Path(node_id): Path<Uuid>,
     State(state): State<AppState>,
     body: Option<Json<PruneNodeRequest>>,
@@ -519,16 +845,320 @@ pub async fn prune_node_docker(
             ServerMessage::DockerPrune(DockerPruneCommand {
                 request_id,
                 include_build_cache: req.include_build_cache,
+                prune_volumes: req.prune_volumes,
             }),
         )
         .await
         .map_err(|e| err_json(StatusCode::SERVICE_UNAVAILABLE, e))?;
 
     match tokio::time::timeout(Duration::from_secs(30), rx).await {
-        Ok(Ok(resp)) => Ok(Json(resp)),
+        Ok(Ok(resp)) => {
+            let status = if resp.success { "succeeded" } else { "failed" };
+            let out = resp
+                .error
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&resp.output);
+            let _ = state
+                .ops
+                .record_cleanup_run(sess.workspace.id, node_id, status, Some(out))
+                .await;
+            state
+                .record_audit(
+                    sess.workspace.id,
+                    Some(sess.user.id),
+                    "node.docker.pruned",
+                    "node",
+                    node_id.to_string(),
+                    serde_json::json!({
+                        "include_build_cache": req.include_build_cache,
+                        "prune_volumes": req.prune_volumes,
+                        "success": resp.success,
+                    }),
+                )
+                .await;
+            Ok(Json(resp))
+        }
         Ok(Err(_)) => Err(err_json(StatusCode::BAD_GATEWAY, "Agent channel closed")),
         Err(_) => Err(err_json(StatusCode::GATEWAY_TIMEOUT, "Docker prune timed out")),
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateCleanupPolicyRequest {
+    pub enabled: bool,
+    pub schedule_cron: String,
+    pub threshold_percent: i32,
+    pub include_build_cache: bool,
+    #[serde(default)]
+    pub prune_volumes: bool,
+}
+
+pub async fn get_node_cleanup_policy(
+    AuthUser(sess): AuthUser,
+    Path(node_id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<Json<DockerCleanupPolicyRecord>, ApiErr> {
+    let policy = state
+        .ops
+        .get_cleanup_policy(sess.workspace.id, node_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(policy))
+}
+
+pub async fn update_node_cleanup_policy(
+    AuthUser(sess): AuthUser,
+    Path(node_id): Path<Uuid>,
+    State(state): State<AppState>,
+    Json(body): Json<UpdateCleanupPolicyRequest>,
+) -> Result<Json<DockerCleanupPolicyRecord>, ApiErr> {
+    let cron = body.schedule_cron.trim().to_string();
+    validate_cron_expr(&cron).map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+    if !(0..=99).contains(&body.threshold_percent) {
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            "threshold_percent must be between 0 and 99",
+        ));
+    }
+
+    let policy = state
+        .ops
+        .upsert_cleanup_policy(DockerCleanupPolicyRecord {
+            node_id,
+            workspace_id: sess.workspace.id,
+            enabled: body.enabled,
+            schedule_cron: cron,
+            threshold_percent: body.threshold_percent,
+            include_build_cache: body.include_build_cache,
+            prune_volumes: body.prune_volumes,
+            last_run_at: None,
+            last_run_status: None,
+            last_run_output: None,
+            updated_at: Utc::now(),
+        })
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    state
+        .record_audit(
+            sess.workspace.id,
+            Some(sess.user.id),
+            "node.cleanup_policy.updated",
+            "node",
+            node_id.to_string(),
+            serde_json::json!({
+                "enabled": policy.enabled,
+                "schedule_cron": policy.schedule_cron,
+                "threshold_percent": policy.threshold_percent,
+                "include_build_cache": policy.include_build_cache,
+                "prune_volumes": policy.prune_volumes,
+            }),
+        )
+        .await;
+
+    Ok(Json(policy))
+}
+
+/// Validates a standard 5-field cron expression (`min hour dom month dow`).
+pub fn validate_cron_expr(expr: &str) -> Result<(), String> {
+    let parts: Vec<&str> = expr.split_whitespace().collect();
+    if parts.len() != 5 {
+        return Err("Cron expression must have 5 fields (min hour day month weekday)".into());
+    }
+    let bounds = [(0u32, 59u32), (0, 23), (1, 31), (1, 12), (0, 6)];
+    for (part, (min, max)) in parts.iter().zip(bounds.iter()) {
+        for segment in part.split(',') {
+            if segment.is_empty() {
+                return Err(format!("Invalid empty cron segment in '{part}'"));
+            }
+            let (base, step) = match segment.split_once('/') {
+                Some((b, s)) => {
+                    let step_val: u32 = s
+                        .parse()
+                        .map_err(|_| format!("Invalid cron step '{s}'"))?;
+                    if step_val == 0 {
+                        return Err("Cron step cannot be 0".into());
+                    }
+                    (b, Some(step_val))
+                }
+                None => (segment, None),
+            };
+            if base == "*" {
+                continue;
+            }
+            if let Some((a, b)) = base.split_once('-') {
+                let start: u32 = a
+                    .parse()
+                    .map_err(|_| format!("Invalid cron range start '{a}'"))?;
+                let end: u32 = b
+                    .parse()
+                    .map_err(|_| format!("Invalid cron range end '{b}'"))?;
+                if start < *min || end > *max || start > end {
+                    return Err(format!(
+                        "Cron range '{base}' out of bounds ({min}-{max})"
+                    ));
+                }
+            } else {
+                let val: u32 = base
+                    .parse()
+                    .map_err(|_| format!("Invalid cron value '{base}'"))?;
+                if val < *min || val > *max {
+                    return Err(format!("Cron value '{val}' out of bounds ({min}-{max})"));
+                }
+                if step.is_some() {
+                    // e.g. 5/15 is accepted as starting at 5 every 15
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn cron_field_matches(part: &str, value: u32, min: u32, max: u32) -> bool {
+    for segment in part.split(',') {
+        let (base, step) = match segment.split_once('/') {
+            Some((b, s)) => match s.parse::<u32>() {
+                Ok(n) if n > 0 => (b, n),
+                _ => return false,
+            },
+            None => (segment, 1),
+        };
+        if base == "*" {
+            if (value - min) % step == 0 {
+                return true;
+            }
+        } else if let Some((a, b)) = base.split_once('-') {
+            if let (Ok(start), Ok(end)) = (a.parse::<u32>(), b.parse::<u32>()) {
+                if value >= start && value <= end && (value - start) % step == 0 {
+                    return true;
+                }
+            }
+        } else if let Ok(v) = base.parse::<u32>() {
+            if step == 1 {
+                if value == v {
+                    return true;
+                }
+            } else if value >= v && value <= max && (value - v) % step == 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Checks whether a validated 5-field cron expression matches the given UTC timestamp.
+pub fn cron_matches_utc(expr: &str, dt: DateTime<Utc>) -> bool {
+    let parts: Vec<&str> = expr.split_whitespace().collect();
+    if parts.len() != 5 {
+        return false;
+    }
+    let dow = dt.weekday().num_days_from_sunday();
+    cron_field_matches(parts[0], dt.minute(), 0, 59)
+        && cron_field_matches(parts[1], dt.hour(), 0, 23)
+        && cron_field_matches(parts[2], dt.day(), 1, 31)
+        && cron_field_matches(parts[3], dt.month(), 1, 12)
+        && cron_field_matches(parts[4], dow, 0, 6)
+}
+
+/// Spawns a background task that evaluates enabled Docker cleanup policies every minute.
+pub fn spawn_cleanup_scheduler(state: AppState) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            let now = Utc::now();
+            let policies = match state.ops.list_enabled_cleanup_policies().await {
+                Ok(p) => p,
+                Err(_) => continue,
+            };
+
+            for policy in policies {
+                if !cron_matches_utc(&policy.schedule_cron, now) {
+                    continue;
+                }
+                if let Some(last) = policy.last_run_at {
+                    if (now - last).num_seconds() < 55 {
+                        continue;
+                    }
+                }
+
+                let node = state.nodes.read().await.get(&policy.node_id).cloned();
+                let Some(node) = node else {
+                    continue;
+                };
+                if node.status != crate::state::NodeStatus::Online {
+                    continue;
+                }
+
+                if policy.threshold_percent > 0 {
+                    let disk_pct = node
+                        .metrics
+                        .as_ref()
+                        .filter(|m| m.disk_total_bytes > 0)
+                        .map(|m| {
+                            ((m.disk_used_bytes as f64 / m.disk_total_bytes as f64) * 100.0)
+                                .round() as i32
+                        })
+                        .unwrap_or(0);
+                    if disk_pct < policy.threshold_percent {
+                        continue;
+                    }
+                }
+
+                let st = state.clone();
+                tokio::spawn(async move {
+                    let request_id = Uuid::new_v4();
+                    let rx = st.register_pending_prune(request_id).await;
+                    if st
+                        .send_to_node(
+                            policy.node_id,
+                            ServerMessage::DockerPrune(DockerPruneCommand {
+                                request_id,
+                                include_build_cache: policy.include_build_cache,
+                                prune_volumes: policy.prune_volumes,
+                            }),
+                        )
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+
+                    match tokio::time::timeout(Duration::from_secs(60), rx).await {
+                        Ok(Ok(resp)) => {
+                            let status = if resp.success { "succeeded" } else { "failed" };
+                            let out = resp
+                                .error
+                                .as_deref()
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or(&resp.output);
+                            let _ = st
+                                .ops
+                                .record_cleanup_run(
+                                    policy.workspace_id,
+                                    policy.node_id,
+                                    status,
+                                    Some(out),
+                                )
+                                .await;
+                        }
+                        _ => {
+                            let _ = st
+                                .ops
+                                .record_cleanup_run(
+                                    policy.workspace_id,
+                                    policy.node_id,
+                                    "failed",
+                                    Some("Scheduled cleanup timed out or agent disconnected"),
+                                )
+                                .await;
+                        }
+                    }
+                });
+            }
+        }
+    });
 }
 
 #[derive(Debug, Serialize)]
@@ -560,16 +1190,24 @@ pub async fn create_alert_rule(
     State(state): State<AppState>,
     Json(body): Json<CreateAlertRuleRequest>,
 ) -> Result<(StatusCode, Json<AlertRuleRecord>), ApiErr> {
-    if !matches!(body.metric.as_str(), "cpu_percent" | "memory_percent") {
+    if !matches!(
+        body.metric.as_str(),
+        "cpu_percent" | "memory_percent" | "temperature_celsius"
+    ) {
         return Err(err_json(
             StatusCode::BAD_REQUEST,
-            "Metric must be cpu_percent or memory_percent",
+            "Metric must be cpu_percent, memory_percent, or temperature_celsius",
         ));
     }
-    if !(1.0..=100.0).contains(&body.threshold) {
+    let max_threshold = if body.metric == "temperature_celsius" {
+        150.0
+    } else {
+        100.0
+    };
+    if !(1.0..=max_threshold).contains(&body.threshold) {
         return Err(err_json(
             StatusCode::BAD_REQUEST,
-            "Threshold must be between 1 and 100",
+            format!("Threshold must be between 1 and {max_threshold}"),
         ));
     }
 
@@ -791,14 +1429,18 @@ pub async fn evaluate_metrics_alerts(
     };
 
     for rule in rules {
-        let value = match rule.metric.as_str() {
-            "cpu_percent" => metrics.cpu_usage_percent,
-            "memory_percent" => mem_pct,
+        let (value, unit) = match rule.metric.as_str() {
+            "cpu_percent" => (metrics.cpu_usage_percent, "%"),
+            "memory_percent" => (mem_pct, "%"),
+            "temperature_celsius" => match metrics.max_temperature_celsius {
+                Some(temp) => (temp, "°C"),
+                None => continue,
+            },
             _ => continue,
         };
         if value >= rule.threshold {
             let message = format!(
-                "Node {node_name}: {} reached {:.1}% (threshold {:.1}%)",
+                "Node {node_name}: {} reached {:.1}{unit} (threshold {:.1}{unit})",
                 rule.metric, value, rule.threshold
             );
             let _ = state
@@ -865,7 +1507,10 @@ mod tests {
     use uuid::Uuid;
 
     use crate::{
-        build_router, config::ServerConfig, phase3::evaluate_metrics_alerts, repo::Repository,
+        build_router,
+        config::ServerConfig,
+        phase3::{cron_matches_utc, evaluate_metrics_alerts, validate_cron_expr},
+        repo::Repository,
         state::AppState,
     };
 
@@ -1024,8 +1669,20 @@ mod tests {
             cpu_usage_percent: 91.4,
             memory_used_bytes: 8_000_000_000,
             memory_total_bytes: 16_000_000_000,
+            disk_used_bytes: 50_000_000_000,
+            disk_total_bytes: 200_000_000_000,
+            network_rx_bytes_per_sec: 512_000,
+            network_tx_bytes_per_sec: 128_000,
+            load_avg_1m: 1.5,
+            load_avg_5m: 1.1,
+            load_avg_15m: 0.9,
             uptime_secs: 1000,
             running_containers: 3,
+            max_temperature_celsius: Some(82.5),
+            temperatures: vec![],
+            fans: vec![],
+            lan_ips: vec![],
+            tailscale: None,
         };
         state.ops.record_metric_sample(node_id, &metrics).await.unwrap();
         evaluate_metrics_alerts(&state, node_id, "prod-01", &metrics).await;
@@ -1065,5 +1722,231 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ch_res.status(), StatusCode::CREATED);
+    }
+
+    #[test]
+    fn cron_validator_and_matcher_work() {
+        assert!(validate_cron_expr("0 3 * * *").is_ok());
+        assert!(validate_cron_expr("*/15 0-6 * * 0").is_ok());
+        assert!(validate_cron_expr("bad cron").is_err());
+        assert!(validate_cron_expr("60 3 * * *").is_err());
+
+        // 2026-12-20 is a Sunday, 03:00 UTC
+        let sunday_3am =
+            chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 12, 20, 3, 0, 0).unwrap();
+        assert!(cron_matches_utc("0 3 * * *", sunday_3am));
+        assert!(cron_matches_utc("0 3 * * 0", sunday_3am));
+        assert!(!cron_matches_utc("0 4 * * *", sunday_3am));
+        assert!(!cron_matches_utc("0 3 * * 1", sunday_3am));
+    }
+
+    #[tokio::test]
+    async fn node_cleanup_policy_get_put_and_validation() {
+        let state = test_state();
+        let app = crate::build_router(state);
+
+        let setup_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/auth/setup")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"email":"clean@example.com","password":"password123","display_name":"Ops"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cookie = setup_res
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        let node_id = Uuid::new_v4();
+        let get_default = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/api/v1/nodes/{node_id}/cleanup-policy"))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(get_default.status(), StatusCode::OK);
+        let def: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(get_default.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(def["enabled"], false);
+        assert_eq!(def["schedule_cron"], "0 3 * * *");
+        assert_eq!(def["threshold_percent"], 80);
+
+        // Invalid cron should be rejected
+        let bad_put = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri(format!("/api/v1/nodes/{node_id}/cleanup-policy"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"enabled":true,"schedule_cron":"not-a-cron","threshold_percent":85,"include_build_cache":true,"prune_volumes":false}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_put.status(), StatusCode::BAD_REQUEST);
+
+        // Valid update persists
+        let ok_put = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri(format!("/api/v1/nodes/{node_id}/cleanup-policy"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"enabled":true,"schedule_cron":"0 */6 * * *","threshold_percent":75,"include_build_cache":true,"prune_volumes":true}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_put.status(), StatusCode::OK);
+        let saved: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(ok_put.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["enabled"], true);
+        assert_eq!(saved["schedule_cron"], "0 */6 * * *");
+        assert_eq!(saved["threshold_percent"], 75);
+        assert_eq!(saved["prune_volumes"], true);
+    }
+
+    #[tokio::test]
+    async fn service_update_rebuilds_connection_uris() {
+        let state = test_state();
+        let app = build_router(state);
+
+        let setup_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/auth/setup")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"email":"svc@example.com","password":"password123","display_name":"Ops"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cookie = setup_res
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        let create_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/services")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"name":"main-db","kind":"postgres","host_port":15432}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(create_res.status(), StatusCode::CREATED);
+        let svc: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(create_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let svc_id = svc["id"].as_str().unwrap();
+
+        let patch_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!("/api/v1/services/{svc_id}"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"name":"analytics-db","image":"postgres:17-alpine","host_port":15440,"database_name":"analytics"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patch_res.status(), StatusCode::OK);
+        let updated: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(patch_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(updated["name"], "analytics-db");
+        assert_eq!(updated["host_port"], 15440);
+        assert_eq!(updated["database_name"], "analytics");
+
+        let conn_res = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/api/v1/services/{svc_id}/connection"))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(conn_res.status(), StatusCode::OK);
+        let conn: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(conn_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(conn["connection_uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("@127.0.0.1:15440/analytics"));
+        assert!(conn["internal_uri"]
+            .as_str()
+            .unwrap()
+            .ends_with(":5432/analytics"));
+        assert!(!conn["password"].as_str().unwrap().is_empty());
     }
 }

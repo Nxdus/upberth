@@ -23,6 +23,8 @@ pub enum AgentMessage {
     BackupResult(BackupRunResponse),
     BackupRestoreResult(BackupRestoreResponse),
     DockerPruneResult(DockerPruneResponse),
+    ProxyControlResult(ProxyControlResponse),
+    FanControlResult(FanControlResponse),
 }
 
 /// Messages sent from `upberth-server` to a connected `upberth-agent`.
@@ -33,6 +35,12 @@ pub enum ServerMessage {
     HeartbeatAck(HeartbeatAck),
     Deploy(Box<DeployCommand>),
     ReconcileRoutes(ReconcileRoutesCommand),
+    DetectComposeServices {
+        request_id: Uuid,
+        project: ComposeProject,
+        #[serde(default)]
+        include_stopped: bool,
+    },
     ContainerAction(ContainerActionCommand),
     TerminalOpen(TerminalOpenCommand),
     TerminalInput(TerminalInputCommand),
@@ -41,6 +49,8 @@ pub enum ServerMessage {
     RunBackup(Box<BackupRunCommand>),
     RestoreBackup(Box<BackupRestoreCommand>),
     DockerPrune(DockerPruneCommand),
+    ProxyControl(ProxyControlCommand),
+    FanControl(FanControlCommand),
     Error { code: String, message: String },
 }
 
@@ -61,6 +71,22 @@ pub struct NodeCapabilities {
     pub docker: bool,
     pub compose: bool,
     pub caddy: bool,
+    #[serde(default)]
+    pub tailscale: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TailscaleStatus {
+    pub installed: bool,
+    pub connected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailscale_ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailnet_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -83,13 +109,47 @@ pub struct HeartbeatAck {
     pub received_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TemperatureSensor {
+    pub label: String,
+    pub temperature_celsius: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_celsius: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critical_celsius: Option<f32>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct HostMetrics {
     pub cpu_usage_percent: f32,
     pub memory_used_bytes: u64,
     pub memory_total_bytes: u64,
+    #[serde(default)]
+    pub disk_used_bytes: u64,
+    #[serde(default)]
+    pub disk_total_bytes: u64,
+    #[serde(default)]
+    pub network_rx_bytes_per_sec: u64,
+    #[serde(default)]
+    pub network_tx_bytes_per_sec: u64,
+    #[serde(default)]
+    pub load_avg_1m: f32,
+    #[serde(default)]
+    pub load_avg_5m: f32,
+    #[serde(default)]
+    pub load_avg_15m: f32,
     pub uptime_secs: u64,
     pub running_containers: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_temperature_celsius: Option<f32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub temperatures: Vec<TemperatureSensor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fans: Vec<FanSensor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lan_ips: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailscale: Option<TailscaleStatus>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -127,6 +187,8 @@ pub struct DeployCommand {
     pub strategy: BuildStrategy,
     pub git_url: Option<String>,
     pub git_ref: Option<String>,
+    #[serde(default)]
+    pub git_token: Option<String>,
     pub image: Option<String>,
     pub dockerfile_path: Option<String>,
     pub compose_path: Option<String>,
@@ -141,7 +203,11 @@ pub struct DeployCommand {
     #[serde(default)]
     pub previous_container_name: Option<String>,
     #[serde(default)]
+    pub compose_project: Option<ComposeProject>,
+    #[serde(default)]
     pub preview_pr_number: Option<u32>,
+    #[serde(default)]
+    pub no_cache: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -233,24 +299,142 @@ pub struct DeployStatusUpdate {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteExposureMode {
+    #[default]
+    Domain,
+    LocalPort,
+    LocalDomain,
+    Tailscale,
+}
+
+impl RouteExposureMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Domain => "domain",
+            Self::LocalPort => "local_port",
+            Self::LocalDomain => "local_domain",
+            Self::Tailscale => "tailscale",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "domain" => Some(Self::Domain),
+            "local_port" => Some(Self::LocalPort),
+            "local_domain" => Some(Self::LocalDomain),
+            "tailscale" => Some(Self::Tailscale),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CaddyRouteSpec {
     pub route_id: Uuid,
     pub host: String,
     pub path_prefix: String,
     pub upstream: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compose_target: Option<ComposeRouteTarget>,
     pub auto_https: bool,
+    #[serde(default)]
+    pub exposure_mode: RouteExposureMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen_port: Option<u16>,
+    #[serde(default)]
+    pub tailscale_funnel: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ReconcileRoutesCommand {
+    #[serde(default)]
+    pub request_id: Option<Uuid>,
     pub routes: Vec<CaddyRouteSpec>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ReconcileRoutesResult {
+    #[serde(default)]
+    pub request_id: Option<Uuid>,
     pub success: bool,
     pub applied_routes: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyAction {
+    Start,
+    Restart,
+    Stop,
+    Status,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProxyControlCommand {
+    pub request_id: Uuid,
+    pub action: ProxyAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProxyControlResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    pub running: bool,
+    pub admin_reachable: bool,
+    pub output: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FanControlMode {
+    Auto,
+    Manual,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FanSensor {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpm: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duty_percent: Option<u8>,
+    pub mode: FanControlMode,
+    pub controllable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum FanControlAction {
+    Status,
+    Set {
+        fan_id: String,
+        mode: FanControlMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duty_percent: Option<u8>,
+    },
+    ResetAll,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FanControlCommand {
+    pub request_id: Uuid,
+    #[serde(flatten)]
+    pub action: FanControlAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FanControlResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    pub supported: bool,
+    #[serde(default)]
+    pub fans: Vec<FanSensor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -261,6 +445,8 @@ pub enum ContainerActionKind {
     Stop,
     Start,
     Inspect,
+    Logs,
+    Stats,
 }
 
 impl ContainerActionKind {
@@ -270,6 +456,8 @@ impl ContainerActionKind {
             "stop" => Some(Self::Stop),
             "start" => Some(Self::Start),
             "inspect" => Some(Self::Inspect),
+            "logs" => Some(Self::Logs),
+            "stats" => Some(Self::Stats),
             _ => None,
         }
     }
@@ -431,6 +619,8 @@ pub struct BackupRestoreResponse {
 pub struct DockerPruneCommand {
     pub request_id: Uuid,
     pub include_build_cache: bool,
+    #[serde(default)]
+    pub prune_volumes: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -460,6 +650,7 @@ mod tests {
                 docker: true,
                 compose: true,
                 caddy: true,
+                tailscale: true,
             },
         });
 
@@ -474,8 +665,32 @@ mod tests {
                 cpu_usage_percent: 12.5,
                 memory_used_bytes: 2 * 1024 * 1024 * 1024,
                 memory_total_bytes: 16 * 1024 * 1024 * 1024,
+                disk_used_bytes: 40 * 1024 * 1024 * 1024,
+                disk_total_bytes: 200 * 1024 * 1024 * 1024,
+                network_rx_bytes_per_sec: 128_000,
+                network_tx_bytes_per_sec: 64_000,
+                load_avg_1m: 0.42,
+                load_avg_5m: 0.35,
+                load_avg_15m: 0.28,
                 uptime_secs: 3600,
                 running_containers: 7,
+                max_temperature_celsius: Some(54.5),
+                temperatures: vec![TemperatureSensor {
+                    label: "CPU Package".into(),
+                    temperature_celsius: 54.5,
+                    max_celsius: Some(62.0),
+                    critical_celsius: Some(100.0),
+                }],
+                fans: vec![],
+                lan_ips: vec!["192.168.1.50".into()],
+                tailscale: Some(TailscaleStatus {
+                    installed: true,
+                    connected: true,
+                    backend_state: Some("Running".into()),
+                    tailscale_ip: Some("100.64.0.10".into()),
+                    dns_name: Some("labit.tail1234.ts.net".into()),
+                    tailnet_name: Some("tail1234.ts.net".into()),
+                }),
             },
         });
         let hb_json = serde_json::to_string(&hb).expect("serialize Heartbeat");
@@ -496,6 +711,7 @@ mod tests {
             strategy: BuildStrategy::Dockerfile,
             git_url: Some("https://github.com/Nxdus/example.git".into()),
             git_ref: Some("main".into()),
+            git_token: None,
             image: None,
             dockerfile_path: Some("Dockerfile".into()),
             compose_path: None,
@@ -508,10 +724,16 @@ mod tests {
                 host: "app.example.com".into(),
                 path_prefix: "/".into(),
                 upstream: "127.0.0.1:41234".into(),
+                compose_target: None,
                 auto_https: true,
+                exposure_mode: RouteExposureMode::Domain,
+                listen_port: None,
+                tailscale_funnel: false,
             }],
+            compose_project: None,
             previous_container_name: Some("upberth-web-app-old12345".into()),
             preview_pr_number: Some(42),
+            no_cache: true,
         }));
 
         let json = serde_json::to_string(&deploy).expect("serialize DeployCommand");
@@ -519,6 +741,7 @@ mod tests {
         assert_eq!(deploy, parsed);
 
         let ack = AgentMessage::ReconcileRoutesAck(ReconcileRoutesResult {
+            request_id: None,
             success: true,
             applied_routes: 1,
             error: None,
@@ -580,9 +803,40 @@ mod tests {
         let prune = ServerMessage::DockerPrune(DockerPruneCommand {
             request_id: Uuid::new_v4(),
             include_build_cache: true,
+            prune_volumes: false,
         });
         let prune_parsed: ServerMessage =
             serde_json::from_str(&serde_json::to_string(&prune).unwrap()).unwrap();
         assert_eq!(prune, prune_parsed);
+
+        let proxy = ServerMessage::ProxyControl(ProxyControlCommand {
+            request_id: Uuid::new_v4(),
+            action: ProxyAction::Start,
+        });
+        let proxy_parsed: ServerMessage =
+            serde_json::from_str(&serde_json::to_string(&proxy).unwrap()).unwrap();
+        assert_eq!(proxy, proxy_parsed);
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ComposeProject {
+    pub name: String,
+    // Legacy project names are based on slugs and can overlap across workspaces.
+    pub legacy_deployments: Option<Vec<Uuid>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ComposeRouteTarget {
+    pub application_id: Uuid,
+    pub project: ComposeProject,
+    pub service: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComposeService {
+    pub name: String,
+    pub container_id: Option<String>,
+    pub ports: Vec<u16>,
 }
