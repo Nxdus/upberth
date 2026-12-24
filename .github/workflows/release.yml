@@ -10,6 +10,11 @@ on:
         description: "Release tag (e.g. v0.1.0)"
         required: true
         type: string
+      skip_images:
+        description: "Skip building and pushing Docker images"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -35,7 +40,7 @@ jobs:
             target: x86_64-apple-darwin
             asset_suffix: darwin-x86_64
             ext: ""
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             asset_suffix: darwin-aarch64
             ext: ""
@@ -113,6 +118,7 @@ jobs:
 
   publish-images:
     name: Publish Docker image (${{ matrix.component }})
+    if: ${{ !inputs.skip_images }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
