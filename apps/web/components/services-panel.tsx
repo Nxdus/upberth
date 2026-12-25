@@ -9,6 +9,7 @@ import {
   ServerIcon,
 } from "lucide-react"
 
+import { TableCardSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -37,6 +38,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Table,
   TableBody,
@@ -192,16 +194,24 @@ export function ServicesPanel({
         </Button>
       </div>
 
-      {servicesStatus !== "ready" ? (
+      {servicesStatus === "loading" ? (
+        <TableCardSkeleton
+          headers={["Service", "Engine", "Node", "Status", "Port"]}
+          columns={["text", "badge", "mono", "status", "short"]}
+          rows={3}
+          label="Loading managed services…"
+        />
+      ) : servicesStatus === "error" ? (
         <Empty className="border bg-card py-12">
           <EmptyHeader>
-            <EmptyTitle>{servicesStatus === "loading" ? "Loading services?" : "Unable to load services"}</EmptyTitle>
+            <EmptyTitle>Unable to load services</EmptyTitle>
           </EmptyHeader>
-          {servicesStatus === "error" && (
-            <EmptyContent>
-              <Button size="sm" variant="outline" disabled={refreshing} onClick={onRetry}>Retry</Button>
-            </EmptyContent>
-          )}
+          <EmptyContent>
+            <Button size="sm" variant="outline" disabled={refreshing} onClick={onRetry}>
+              {refreshing && <Spinner data-icon="inline-start" />}
+              Retry
+            </Button>
+          </EmptyContent>
         </Empty>
       ) : services.length === 0 ? (
         <Empty className="border bg-card py-12">
@@ -397,8 +407,12 @@ export function ServicesPanel({
                 Cancel
               </Button>
               <Button type="submit" size="sm" disabled={submitting}>
-                <PlusIcon data-icon="inline-start" />
-                {submitting ? "Provisioning..." : "Provision Service"}
+                {submitting ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <PlusIcon data-icon="inline-start" />
+                )}
+                {submitting ? "Provisioning…" : "Provision Service"}
               </Button>
             </DialogFooter>
           </form>

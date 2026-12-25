@@ -49,6 +49,12 @@ pub struct BackupPolicyRecord {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone)]
+pub struct BackupPolicyWithSecrets {
+    pub record: BackupPolicyRecord,
+    pub s3_creds: Option<EncryptedSecret>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupRunRecord {
     pub id: Uuid,
@@ -178,6 +184,7 @@ enum OpsBackend {
 struct MemoryOps {
     services: HashMap<Uuid, ManagedServiceWithSecrets>,
     policies: HashMap<Uuid, BackupPolicyRecord>,
+    policy_creds: HashMap<Uuid, EncryptedSecret>,
     runs: HashMap<Uuid, BackupRunRecord>,
     metrics: HashMap<Uuid, Vec<MetricSampleRecord>>,
     alert_rules: HashMap<Uuid, AlertRuleRecord>,
@@ -475,7 +482,11 @@ impl OpsStore {
                 Ok(policy)
             }
             OpsBackend::Memory(mem) => {
-                mem.write().await.policies.insert(policy.id, policy.clone());
+                let mut guard = mem.write().await;
+                guard.policies.insert(policy.id, policy.clone());
+                if let Some(creds) = s3_creds {
+                    guard.policy_creds.insert(policy.id, creds);
+                }
                 Ok(policy)
             }
         }
@@ -544,6 +555,128 @@ impl OpsStore {
         }
     }
 
+    pub async fn get_backup_policy_with_secrets(
+        &self,
+        workspace_id: Uuid,
+        policy_id: Uuid,
+    ) -> Result<Option<BackupPolicyWithSecrets>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT id, workspace_id, service_id, name, schedule_cron, retention_count,
+                            s3_endpoint, s3_bucket, s3_prefix, s3_credentials_ciphertext,
+                            s3_credentials_nonce, enabled, created_at
+                     FROM backup_policies
+                     WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(policy_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.map(row_to_policy_with_secrets))
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                Ok(guard
+                    .policies
+                    .get(&policy_id)
+                    .filter(|p| p.workspace_id == workspace_id)
+                    .cloned()
+                    .map(|record| BackupPolicyWithSecrets {
+                        s3_creds: guard.policy_creds.get(&policy_id).cloned(),
+                        record,
+                    }))
+            }
+        }
+    }
+
+    pub async fn get_backup_policy_with_secrets_by_id(
+        &self,
+        policy_id: Uuid,
+    ) -> Result<Option<BackupPolicyWithSecrets>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT id, workspace_id, service_id, name, schedule_cron, retention_count,
+                            s3_endpoint, s3_bucket, s3_prefix, s3_credentials_ciphertext,
+                            s3_credentials_nonce, enabled, created_at
+                     FROM backup_policies
+                     WHERE id = $1",
+                )
+                .bind(policy_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.map(row_to_policy_with_secrets))
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                Ok(guard
+                    .policies
+                    .get(&policy_id)
+                    .cloned()
+                    .map(|record| BackupPolicyWithSecrets {
+                        s3_creds: guard.policy_creds.get(&policy_id).cloned(),
+                        record,
+                    }))
+            }
+        }
+    }
+
+    pub async fn list_enabled_backup_policies(
+        &self,
+    ) -> Result<Vec<(BackupPolicyWithSecrets, Option<DateTime<Utc>>)>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT p.id, p.workspace_id, p.service_id, p.name, p.schedule_cron,
+                            p.retention_count, p.s3_endpoint, p.s3_bucket, p.s3_prefix,
+                            p.s3_credentials_ciphertext, p.s3_credentials_nonce, p.enabled,
+                            p.created_at, MAX(r.started_at) AS last_run_at
+                     FROM backup_policies p
+                     LEFT JOIN backup_runs r ON r.policy_id = p.id
+                     WHERE p.enabled = TRUE
+                     GROUP BY p.id",
+                )
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows
+                    .into_iter()
+                    .map(|row| {
+                        let last_run_at: Option<DateTime<Utc>> = row.get("last_run_at");
+                        (row_to_policy_with_secrets(row), last_run_at)
+                    })
+                    .collect())
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                let out = guard
+                    .policies
+                    .values()
+                    .filter(|p| p.enabled)
+                    .map(|p| {
+                        let last_run_at = guard
+                            .runs
+                            .values()
+                            .filter(|r| r.policy_id == p.id)
+                            .map(|r| r.started_at)
+                            .max();
+                        (
+                            BackupPolicyWithSecrets {
+                                record: p.clone(),
+                                s3_creds: guard.policy_creds.get(&p.id).cloned(),
+                            },
+                            last_run_at,
+                        )
+                    })
+                    .collect();
+                Ok(out)
+            }
+        }
+    }
+
     pub async fn delete_backup_policy(
         &self,
         workspace_id: Uuid,
@@ -570,6 +703,7 @@ impl OpsStore {
                     .unwrap_or(false);
                 if belongs {
                     guard.policies.remove(&policy_id);
+                    guard.policy_creds.remove(&policy_id);
                     return Ok(true);
                 }
                 Ok(false)
@@ -707,6 +841,75 @@ impl OpsStore {
                 .get(&run_id)
                 .filter(|r| r.workspace_id == workspace_id)
                 .cloned()),
+        }
+    }
+
+    pub async fn get_backup_run_by_id(
+        &self,
+        run_id: Uuid,
+    ) -> Result<Option<BackupRunRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT id, workspace_id, policy_id, service_id, status, object_key,
+                            local_path, size_bytes, sha256, error_message, started_at, finished_at
+                     FROM backup_runs
+                     WHERE id = $1",
+                )
+                .bind(run_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.map(row_to_run))
+            }
+            OpsBackend::Memory(mem) => Ok(mem.read().await.runs.get(&run_id).cloned()),
+        }
+    }
+
+    pub async fn list_succeeded_backup_runs_for_policy(
+        &self,
+        policy_id: Uuid,
+    ) -> Result<Vec<BackupRunRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, policy_id, service_id, status, object_key,
+                            local_path, size_bytes, sha256, error_message, started_at, finished_at
+                     FROM backup_runs
+                     WHERE policy_id = $1 AND status = 'succeeded'
+                     ORDER BY started_at DESC",
+                )
+                .bind(policy_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(row_to_run).collect())
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<BackupRunRecord> = guard
+                    .runs
+                    .values()
+                    .filter(|r| r.policy_id == policy_id && r.status == "succeeded")
+                    .cloned()
+                    .collect();
+                list.sort_by_key(|r| std::cmp::Reverse(r.started_at));
+                Ok(list)
+            }
+        }
+    }
+
+    pub async fn delete_backup_run(&self, run_id: Uuid) -> Result<bool, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let res = sqlx::query("DELETE FROM backup_runs WHERE id = $1")
+                    .bind(run_id)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected() > 0)
+            }
+            OpsBackend::Memory(mem) => Ok(mem.write().await.runs.remove(&run_id).is_some()),
         }
     }
 
@@ -1399,6 +1602,19 @@ fn row_to_policy(r: sqlx::postgres::PgRow) -> BackupPolicyRecord {
         s3_prefix: r.get("s3_prefix"),
         enabled: r.get("enabled"),
         created_at: r.get("created_at"),
+    }
+}
+
+fn row_to_policy_with_secrets(r: sqlx::postgres::PgRow) -> BackupPolicyWithSecrets {
+    let ct: Option<Vec<u8>> = r.get("s3_credentials_ciphertext");
+    let nonce: Option<Vec<u8>> = r.get("s3_credentials_nonce");
+    let s3_creds = match (ct, nonce) {
+        (Some(ciphertext), Some(nonce)) => Some(EncryptedSecret { ciphertext, nonce }),
+        _ => None,
+    };
+    BackupPolicyWithSecrets {
+        record: row_to_policy(r),
+        s3_creds,
     }
 }
 

@@ -20,6 +20,11 @@ import {
   WebhookIcon,
 } from "lucide-react"
 
+import {
+  KpiStripSkeleton,
+  MetricsGridSkeleton,
+  TableCardSkeleton,
+} from "@/components/loading-states"
 import { NodeMetricsGrid } from "@/components/node-metrics-chart"
 import { StatusIndicator } from "@/components/status-indicator"
 import {
@@ -60,6 +65,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Table,
   TableBody,
@@ -137,13 +143,18 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
 }) {
   const [policies, setPolicies] = React.useState<BackupPolicyRecord[]>([])
   const [runs, setRuns] = React.useState<BackupRunRecord[]>([])
+  const [dataStatus, setDataStatus] = React.useState<"loading" | "ready" | "error">("loading")
 
   // Create policy modal
   const [createOpen, setCreateOpen] = React.useState(false)
   const [serviceId, setServiceId] = React.useState("")
   const [name, setName] = React.useState("")
   const [bucket, setBucket] = React.useState("upberth-backups")
+  const [prefix, setPrefix] = React.useState("upberth-backups/")
   const [endpoint, setEndpoint] = React.useState("")
+  const [s3Region, setS3Region] = React.useState("us-east-1")
+  const [s3AccessKey, setS3AccessKey] = React.useState("")
+  const [s3SecretKey, setS3SecretKey] = React.useState("")
   const [cron, setCron] = React.useState("0 2 * * *")
   const [retention, setRetention] = React.useState("7")
   const [creating, setCreating] = React.useState(false)
@@ -160,17 +171,24 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
   )
 
   const loadData = React.useCallback(async () => {
-    const [polRes, runRes] = await Promise.all([
-      fetch("/api/upberth/backups/policies", { cache: "no-store" }),
-      fetch("/api/upberth/backups/runs", { cache: "no-store" }),
-    ])
-    if (polRes.ok) {
-      const p = (await polRes.json()) as { policies: BackupPolicyRecord[] }
+    try {
+      const [polRes, runRes] = await Promise.all([
+        fetch("/api/upberth/backups/policies", { cache: "no-store" }),
+        fetch("/api/upberth/backups/runs", { cache: "no-store" }),
+      ])
+      if (!polRes.ok || !runRes.ok) {
+        setDataStatus((prev) => (prev === "ready" ? prev : "error"))
+        return
+      }
+      const [p, r] = await Promise.all([
+        polRes.json() as Promise<{ policies: BackupPolicyRecord[] }>,
+        runRes.json() as Promise<{ runs: BackupRunRecord[] }>,
+      ])
       setPolicies(p.policies)
-    }
-    if (runRes.ok) {
-      const r = (await runRes.json()) as { runs: BackupRunRecord[] }
       setRuns(r.runs)
+      setDataStatus("ready")
+    } catch {
+      setDataStatus((prev) => (prev === "ready" ? prev : "error"))
     }
   }, [])
 
@@ -213,7 +231,11 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
           service_id: serviceId,
           name: name.trim(),
           s3_bucket: bucket.trim(),
+          s3_prefix: prefix.trim() || null,
           s3_endpoint: endpoint.trim() || null,
+          s3_region: s3Region.trim() || null,
+          s3_access_key: s3AccessKey.trim() || null,
+          s3_secret_key: s3SecretKey.trim() || null,
           schedule_cron: cron.trim(),
           retention_count: Number(retention) || 7,
         }),
@@ -221,6 +243,8 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
       if (res.ok) {
         setCreateOpen(false)
         setName("")
+        setS3AccessKey("")
+        setS3SecretKey("")
         toast.add({ type: "success", title: "Backup policy created" })
         await loadData()
       } else {
@@ -319,18 +343,22 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
         </Button>
       </div>
 
-      {servicesStatus !== "ready" ? (
+      {servicesStatus === "error" ? (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" role="status">
-          {servicesStatus === "loading" ? "Loading managed services?" : "Unable to load managed services. Backup policies need a target service."}
-          {servicesStatus === "error" && (
-            <Button size="sm" variant="outline" disabled={refreshing} onClick={onRetryServices}>Retry loading services</Button>
-          )}
+          Unable to load managed services. Backup policies need a target service.
+          <Button size="sm" variant="outline" disabled={refreshing} onClick={onRetryServices}>
+            {refreshing && <Spinner data-icon="inline-start" />}
+            Retry loading services
+          </Button>
         </div>
-      ) : services.length === 0 && (
+      ) : servicesStatus === "ready" && services.length === 0 ? (
         <p className="text-xs text-muted-foreground">A managed service is required to create a backup policy.</p>
-      )}
+      ) : null}
 
       {/* 3-column summary strip */}
+      {dataStatus === "loading" ? (
+        <KpiStripSkeleton count={3} />
+      ) : (
       <section className="grid grid-cols-1 gap-px border bg-border sm:grid-cols-3">
         <div className="flex flex-col justify-between gap-2 bg-card p-4">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -378,6 +406,7 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
           </div>
         </div>
       </section>
+      )}
 
       <Tabs defaultValue="policies" className="gap-4">
         <div className="border-b">
@@ -394,7 +423,25 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
         </div>
 
         <TabsContent value="policies">
-          {policies.length === 0 ? (
+          {dataStatus === "loading" ? (
+            <TableCardSkeleton
+              headers={["Policy", "Service", "Schedule", "Destination", "Retention", ""]}
+              columns={["text", "text", "mono", "mono", "short", "action"]}
+              rows={3}
+              label="Loading backup policies…"
+            />
+          ) : dataStatus === "error" ? (
+            <Empty className="border bg-card py-12">
+              <EmptyHeader>
+                <EmptyTitle>Unable to load backup policies</EmptyTitle>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button size="sm" variant="outline" onClick={() => void loadData()}>
+                  Retry
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : policies.length === 0 ? (
             <Empty className="border bg-card py-12">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -503,7 +550,25 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
         </TabsContent>
 
         <TabsContent value="history">
-          {runs.length === 0 ? (
+          {dataStatus === "loading" ? (
+            <TableCardSkeleton
+              headers={["Service", "Archive", "Size", "Status", "Started", ""]}
+              columns={["text", "mono", "short", "status", "mono", "action"]}
+              rows={3}
+              label="Loading backup history…"
+            />
+          ) : dataStatus === "error" ? (
+            <Empty className="border bg-card py-12">
+              <EmptyHeader>
+                <EmptyTitle>Unable to load backup history</EmptyTitle>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button size="sm" variant="outline" onClick={() => void loadData()}>
+                  Retry
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : runs.length === 0 ? (
             <Empty className="border bg-card py-12">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -705,6 +770,59 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
                   />
                 </Field>
               </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="bp-prefix">S3 Prefix</FieldLabel>
+                  <Input
+                    id="bp-prefix"
+                    placeholder="upberth-backups/"
+                    className="font-mono"
+                    value={prefix}
+                    onChange={(e) => setPrefix(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="bp-region">S3 Region</FieldLabel>
+                  <Input
+                    id="bp-region"
+                    placeholder="us-east-1"
+                    className="font-mono"
+                    value={s3Region}
+                    onChange={(e) => setS3Region(e.target.value)}
+                  />
+                </Field>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="bp-ak">
+                    S3 Access Key ID (optional)
+                  </FieldLabel>
+                  <Input
+                    id="bp-ak"
+                    placeholder="AKIA..."
+                    className="font-mono"
+                    autoComplete="off"
+                    value={s3AccessKey}
+                    onChange={(e) => setS3AccessKey(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="bp-sk">
+                    S3 Secret Access Key (optional)
+                  </FieldLabel>
+                  <Input
+                    id="bp-sk"
+                    type="password"
+                    placeholder="••••••••"
+                    className="font-mono"
+                    autoComplete="new-password"
+                    value={s3SecretKey}
+                    onChange={(e) => setS3SecretKey(e.target.value)}
+                  />
+                </Field>
+              </div>
             </FieldGroup>
 
             <DialogFooter>
@@ -721,8 +839,12 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
                 size="sm"
                 disabled={creating || !serviceId}
               >
-                <PlusIcon data-icon="inline-start" />
-                {creating ? "Saving..." : "Save Policy"}
+                {creating ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <PlusIcon data-icon="inline-start" />
+                )}
+                {creating ? "Saving…" : "Save Policy"}
               </Button>
             </DialogFooter>
           </form>
@@ -797,12 +919,15 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
     nodes[0]?.node_id ?? ""
   )
   const [samples, setSamples] = React.useState<MetricSampleRecord[]>([])
+  const [metricsStatus, setMetricsStatus] = React.useState<"loading" | "ready" | "error">("loading")
   const [rules, setRules] = React.useState<AlertRuleRecord[]>([])
   const [events, setEvents] = React.useState<AlertEventRecord[]>([])
   const [alertStatus, setAlertStatus] = React.useState<"loading" | "ready" | "error">("loading")
   const [channels, setChannels] = React.useState<NotificationChannelPublic[]>(
     []
   )
+  const [channelsStatus, setChannelsStatus] = React.useState<"loading" | "ready" | "error">("loading")
+  const [refreshing, setRefreshing] = React.useState(false)
 
   // Modals
   const [ruleModalOpen, setRuleModalOpen] = React.useState(false)
@@ -831,50 +956,67 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
 
   const selectedNode = nodes.find((n) => n.node_id === effectiveNodeId) ?? null
 
-  const loadData = React.useCallback(async () => {
-    const reqs: Promise<Response>[] = [
-      fetch("/api/upberth/alerts/rules", { cache: "no-store" }),
-      fetch("/api/upberth/alerts/events", { cache: "no-store" }),
-      fetch("/api/upberth/notifications/channels", { cache: "no-store" }),
-    ]
-    if (effectiveNodeId) {
-      reqs.push(
-        fetch(`/api/upberth/nodes/${effectiveNodeId}/metrics?limit=30`, {
-          cache: "no-store",
-        })
-      )
-    }
-    const [ruleResult, eventResult, channelResult, metricResult] =
-      await Promise.allSettled(reqs)
-    const ruleRes = ruleResult.status === "fulfilled" ? ruleResult.value : null
-    const evRes = eventResult.status === "fulfilled" ? eventResult.value : null
-    const chRes = channelResult.status === "fulfilled" ? channelResult.value : null
-    const metRes = metricResult?.status === "fulfilled" ? metricResult.value : null
+  const loadedNodeRef = React.useRef<string>("")
+  const effectiveMetricsStatus = !effectiveNodeId ? "ready" : metricsStatus
+
+  const loadData = React.useCallback(async (manual = false) => {
+    if (manual) setRefreshing(true)
     try {
-      if (!ruleRes?.ok || !evRes?.ok) throw new Error("Unable to load alerts")
-      const [ruleData, eventData] = await Promise.all([
-        ruleRes.json() as Promise<{ rules: AlertRuleRecord[] }>,
-        evRes.json() as Promise<{ events: AlertEventRecord[] }>,
-      ])
-      setRules(ruleData.rules)
-      setEvents(eventData.events)
-      setAlertStatus("ready")
-    } catch {
-      setAlertStatus("error")
-    }
-    if (chRes?.ok) {
-      setChannels(
-        (
-          (await chRes.json()) as {
-            channels: NotificationChannelPublic[]
-          }
-        ).channels
-      )
-    }
-    if (metRes?.ok) {
-      setSamples(
-        ((await metRes.json()) as { samples: MetricSampleRecord[] }).samples
-      )
+      const reqs: Promise<Response>[] = [
+        fetch("/api/upberth/alerts/rules", { cache: "no-store" }),
+        fetch("/api/upberth/alerts/events", { cache: "no-store" }),
+        fetch("/api/upberth/notifications/channels", { cache: "no-store" }),
+      ]
+      if (effectiveNodeId) {
+        reqs.push(
+          fetch(`/api/upberth/nodes/${effectiveNodeId}/metrics?limit=30`, {
+            cache: "no-store",
+          })
+        )
+      }
+      const [ruleResult, eventResult, channelResult, metricResult] =
+        await Promise.allSettled(reqs)
+      const ruleRes = ruleResult.status === "fulfilled" ? ruleResult.value : null
+      const evRes = eventResult.status === "fulfilled" ? eventResult.value : null
+      const chRes = channelResult.status === "fulfilled" ? channelResult.value : null
+      const metRes = metricResult?.status === "fulfilled" ? metricResult.value : null
+      try {
+        if (!ruleRes?.ok || !evRes?.ok) throw new Error("Unable to load alerts")
+        const [ruleData, eventData] = await Promise.all([
+          ruleRes.json() as Promise<{ rules: AlertRuleRecord[] }>,
+          evRes.json() as Promise<{ events: AlertEventRecord[] }>,
+        ])
+        setRules(ruleData.rules)
+        setEvents(eventData.events)
+        setAlertStatus("ready")
+      } catch {
+        setAlertStatus((prev) => (prev === "ready" ? prev : "error"))
+      }
+      if (chRes?.ok) {
+        setChannels(
+          (
+            (await chRes.json()) as {
+              channels: NotificationChannelPublic[]
+            }
+          ).channels
+        )
+        setChannelsStatus("ready")
+      } else {
+        setChannelsStatus((prev) => (prev === "ready" ? prev : "error"))
+      }
+      if (!effectiveNodeId) {
+        setMetricsStatus("ready")
+      } else if (metRes?.ok) {
+        setSamples(
+          ((await metRes.json()) as { samples: MetricSampleRecord[] }).samples
+        )
+        loadedNodeRef.current = effectiveNodeId
+        setMetricsStatus("ready")
+      } else {
+        setMetricsStatus((prev) => (prev === "ready" ? prev : "error"))
+      }
+    } finally {
+      if (manual) setRefreshing(false)
     }
   }, [effectiveNodeId])
 
@@ -1023,7 +1165,14 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
             <>
               <Select
                 value={effectiveNodeId}
-                onValueChange={(v) => setSelectedNodeId(v ?? "")}
+                onValueChange={(v) => {
+                  const next = v ?? ""
+                  setSelectedNodeId(next)
+                  if (next && next !== loadedNodeRef.current) {
+                    setSamples([])
+                    setMetricsStatus("loading")
+                  }
+                }}
               >
                 <SelectTrigger size="sm" className="w-44">
                   <SelectValue>
@@ -1043,9 +1192,14 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => void loadData()}
+                disabled={refreshing}
+                onClick={() => void loadData(true)}
               >
-                <RefreshCwIcon data-icon="inline-start" />
+                {refreshing ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <RefreshCwIcon data-icon="inline-start" />
+                )}
                 Refresh
               </Button>
             </>
@@ -1095,7 +1249,21 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
 
         {/* METRICS TAB */}
         <TabsContent value="metrics">
-          {samples.length === 0 ? (
+          {effectiveMetricsStatus === "loading" ? (
+            <MetricsGridSkeleton count={6} label="Loading telemetry samples…" />
+          ) : effectiveMetricsStatus === "error" ? (
+            <Empty className="border bg-card py-12">
+              <EmptyHeader>
+                <EmptyTitle>Unable to load telemetry samples</EmptyTitle>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void loadData(true)}>
+                  {refreshing && <Spinner data-icon="inline-start" />}
+                  Retry
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : samples.length === 0 ? (
             <Empty className="border bg-card py-12">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -1115,7 +1283,25 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
 
         {/* ALERT RULES TAB */}
         <TabsContent value="rules">
-          {rules.length === 0 ? (
+          {alertStatus === "loading" ? (
+            <TableCardSkeleton
+              headers={["Rule", "Metric", "Condition", "Status", ""]}
+              columns={["text", "badge", "mono", "status", "action"]}
+              rows={3}
+              label="Loading alert rules…"
+            />
+          ) : alertStatus === "error" ? (
+            <Empty className="border bg-card py-12">
+              <EmptyHeader>
+                <EmptyTitle>Unable to load alert rules</EmptyTitle>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button size="sm" variant="outline" onClick={() => void loadData(true)}>
+                  Retry
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : rules.length === 0 ? (
             <Empty className="border bg-card py-12">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -1189,20 +1375,23 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
 
         {/* ALERT EVENTS TAB */}
         <TabsContent value="events">
-          {alertStatus !== "ready" ? (
+          {alertStatus === "loading" ? (
+            <TableCardSkeleton
+              headers={["Time", "Node", "Metric", "Reading", "Message"]}
+              columns={["mono", "text", "badge", "mono", "text"]}
+              rows={3}
+              label="Loading alert events…"
+            />
+          ) : alertStatus === "error" ? (
             <Empty className="border bg-card py-12">
               <EmptyHeader>
-                <EmptyTitle>
-                  {alertStatus === "loading" ? "Loading alert events…" : "Unable to load alert events"}
-                </EmptyTitle>
+                <EmptyTitle>Unable to load alert events</EmptyTitle>
               </EmptyHeader>
-              {alertStatus === "error" && (
-                <EmptyContent>
-                  <Button size="sm" variant="outline" onClick={() => void loadData()}>
-                    Retry
-                  </Button>
-                </EmptyContent>
-              )}
+              <EmptyContent>
+                <Button size="sm" variant="outline" onClick={() => void loadData(true)}>
+                  Retry
+                </Button>
+              </EmptyContent>
             </Empty>
           ) : events.length === 0 ? (
             <Empty className="border bg-card py-12">
@@ -1273,7 +1462,25 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
 
         {/* NOTIFICATION CHANNELS TAB */}
         <TabsContent value="channels">
-          {channels.length === 0 ? (
+          {channelsStatus === "loading" ? (
+            <TableCardSkeleton
+              headers={["Channel", "Type", "Signing", "Status", ""]}
+              columns={["text", "badge", "mono", "status", "action"]}
+              rows={3}
+              label="Loading notification channels…"
+            />
+          ) : channelsStatus === "error" ? (
+            <Empty className="border bg-card py-12">
+              <EmptyHeader>
+                <EmptyTitle>Unable to load notification channels</EmptyTitle>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button size="sm" variant="outline" onClick={() => void loadData(true)}>
+                  Retry
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : channels.length === 0 ? (
             <Empty className="border bg-card py-12">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -1427,8 +1634,12 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                 Cancel
               </Button>
               <Button type="submit" size="sm" disabled={savingRule}>
-                <PlusIcon data-icon="inline-start" />
-                {savingRule ? "Saving..." : "Create Rule"}
+                {savingRule ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <PlusIcon data-icon="inline-start" />
+                )}
+                {savingRule ? "Saving…" : "Create Rule"}
               </Button>
             </DialogFooter>
           </form>
@@ -1516,8 +1727,12 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                 Cancel
               </Button>
               <Button type="submit" size="sm" disabled={savingChannel}>
-                <PlusIcon data-icon="inline-start" />
-                {savingChannel ? "Adding..." : "Add Channel"}
+                {savingChannel ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <PlusIcon data-icon="inline-start" />
+                )}
+                {savingChannel ? "Adding…" : "Add Channel"}
               </Button>
             </DialogFooter>
           </form>

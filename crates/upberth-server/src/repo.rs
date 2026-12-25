@@ -30,6 +30,9 @@ enum Backend {
     Memory(Arc<RwLock<MemoryStore>>),
 }
 
+type MemoryRecoveryCode = (String, Option<DateTime<Utc>>);
+type MemoryPasswordReset = (Uuid, DateTime<Utc>, Option<DateTime<Utc>>);
+
 #[derive(Default)]
 struct MemoryStore {
     users: Vec<MemoryUser>,
@@ -44,6 +47,18 @@ struct MemoryStore {
     deployments: HashMap<Uuid, DeploymentRecord>,
     deployment_logs: HashMap<Uuid, Vec<DeploymentLogRecord>>,
     previews: HashMap<(Uuid, i32), PreviewDeploymentRecord>,
+    user_totp: HashMap<Uuid, MemoryTotp>,
+    recovery_codes: HashMap<Uuid, Vec<MemoryRecoveryCode>>,
+    password_resets: HashMap<String, MemoryPasswordReset>,
+    mfa_challenges: HashMap<String, (Uuid, Uuid, DateTime<Utc>)>,
+    node_cert_fingerprints: HashMap<Uuid, String>,
+    user_oauth: HashMap<Uuid, (String, String)>,
+}
+
+#[derive(Clone)]
+struct MemoryTotp {
+    secret: EncryptedSecret,
+    enabled: bool,
 }
 
 #[derive(Clone)]
@@ -457,6 +472,618 @@ impl Repository {
         }
     }
 
+    pub async fn delete_user_sessions(&self, user_id: Uuid) -> Result<(), String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                sqlx::query("DELETE FROM sessions WHERE user_id = $1")
+                    .bind(user_id)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            Backend::Memory(mem) => {
+                mem.write().await.sessions.retain(|_, s| s.user_id != user_id);
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn update_user_password(&self, user_id: Uuid, password_hash: &str) -> Result<(), String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                sqlx::query("UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1")
+                    .bind(user_id)
+                    .bind(password_hash)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                if let Some(u) = guard.users.iter_mut().find(|u| u.id == user_id) {
+                    u.password_hash = password_hash.to_string();
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn get_user_totp(
+        &self,
+        user_id: Uuid,
+    ) -> Result<(Option<EncryptedSecret>, bool), String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT totp_secret_ciphertext, totp_secret_nonce, totp_enabled
+                     FROM users WHERE id = $1",
+                )
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                let Some(row) = row else {
+                    return Ok((None, false));
+                };
+                let ct: Option<Vec<u8>> = row.get("totp_secret_ciphertext");
+                let nonce: Option<Vec<u8>> = row.get("totp_secret_nonce");
+                let enabled: bool = row.get("totp_enabled");
+                let secret = match (ct, nonce) {
+                    (Some(ciphertext), Some(nonce)) => Some(EncryptedSecret { ciphertext, nonce }),
+                    _ => None,
+                };
+                Ok((secret, enabled))
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                Ok(match guard.user_totp.get(&user_id) {
+                    Some(t) => (Some(t.secret.clone()), t.enabled),
+                    None => (None, false),
+                })
+            }
+        }
+    }
+
+    pub async fn set_user_totp(
+        &self,
+        user_id: Uuid,
+        secret: Option<&EncryptedSecret>,
+        enabled: bool,
+    ) -> Result<(), String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                sqlx::query(
+                    "UPDATE users
+                     SET totp_secret_ciphertext = $2,
+                         totp_secret_nonce = $3,
+                         totp_enabled = $4,
+                         updated_at = now()
+                     WHERE id = $1",
+                )
+                .bind(user_id)
+                .bind(secret.map(|s| s.ciphertext.clone()))
+                .bind(secret.map(|s| s.nonce.clone()))
+                .bind(enabled)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                match secret {
+                    Some(s) => {
+                        guard.user_totp.insert(
+                            user_id,
+                            MemoryTotp {
+                                secret: s.clone(),
+                                enabled,
+                            },
+                        );
+                    }
+                    None => {
+                        guard.user_totp.remove(&user_id);
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn replace_recovery_codes(
+        &self,
+        user_id: Uuid,
+        code_hashes: &[String],
+    ) -> Result<(), String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+                sqlx::query("DELETE FROM user_recovery_codes WHERE user_id = $1")
+                    .bind(user_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                for hash in code_hashes {
+                    sqlx::query(
+                        "INSERT INTO user_recovery_codes (user_id, code_hash) VALUES ($1, $2)",
+                    )
+                    .bind(user_id)
+                    .bind(hash)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                }
+                tx.commit().await.map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            Backend::Memory(mem) => {
+                let entries = code_hashes.iter().map(|h| (h.clone(), None)).collect();
+                mem.write().await.recovery_codes.insert(user_id, entries);
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn count_unused_recovery_codes(&self, user_id: Uuid) -> Result<usize, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT COUNT(*) AS cnt FROM user_recovery_codes WHERE user_id = $1 AND used_at IS NULL",
+                )
+                .bind(user_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.get::<i64, _>("cnt") as usize)
+            }
+            Backend::Memory(mem) => Ok(mem
+                .read()
+                .await
+                .recovery_codes
+                .get(&user_id)
+                .map(|list| list.iter().filter(|(_, used)| used.is_none()).count())
+                .unwrap_or(0)),
+        }
+    }
+
+    pub async fn consume_recovery_code(
+        &self,
+        user_id: Uuid,
+        code_hash: &str,
+    ) -> Result<bool, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let res = sqlx::query(
+                    "UPDATE user_recovery_codes
+                     SET used_at = now()
+                     WHERE id = (
+                         SELECT id FROM user_recovery_codes
+                         WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL
+                         LIMIT 1
+                     )",
+                )
+                .bind(user_id)
+                .bind(code_hash)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected() > 0)
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let Some(list) = guard.recovery_codes.get_mut(&user_id) else {
+                    return Ok(false);
+                };
+                if let Some((_, used)) = list
+                    .iter_mut()
+                    .find(|(h, used)| h == code_hash && used.is_none())
+                {
+                    *used = Some(Utc::now());
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    pub async fn create_mfa_challenge(
+        &self,
+        user_id: Uuid,
+        workspace_id: Uuid,
+        token_hash: &str,
+        ttl_mins: i64,
+    ) -> Result<(), String> {
+        let expires_at = Utc::now() + Duration::minutes(ttl_mins);
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO mfa_challenges (user_id, workspace_id, token_hash, expires_at)
+                     VALUES ($1, $2, $3, $4)",
+                )
+                .bind(user_id)
+                .bind(workspace_id)
+                .bind(token_hash)
+                .bind(expires_at)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            Backend::Memory(mem) => {
+                mem.write()
+                    .await
+                    .mfa_challenges
+                    .insert(token_hash.to_string(), (user_id, workspace_id, expires_at));
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn peek_mfa_challenge(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<(Uuid, Uuid)>, String> {
+        let now = Utc::now();
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT user_id, workspace_id, expires_at FROM mfa_challenges WHERE token_hash = $1",
+                )
+                .bind(token_hash)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                let Some(row) = row else {
+                    return Ok(None);
+                };
+                let expires_at: DateTime<Utc> = row.get("expires_at");
+                if expires_at < now {
+                    return Ok(None);
+                }
+                Ok(Some((row.get("user_id"), row.get("workspace_id"))))
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                Ok(guard
+                    .mfa_challenges
+                    .get(token_hash)
+                    .filter(|(_, _, exp)| *exp >= now)
+                    .map(|(uid, wid, _)| (*uid, *wid)))
+            }
+        }
+    }
+
+    pub async fn delete_mfa_challenge(&self, token_hash: &str) -> Result<(), String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                sqlx::query("DELETE FROM mfa_challenges WHERE token_hash = $1")
+                    .bind(token_hash)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            Backend::Memory(mem) => {
+                mem.write().await.mfa_challenges.remove(token_hash);
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn create_password_reset_token(
+        &self,
+        user_id: Uuid,
+        token_hash: &str,
+        ttl_mins: i64,
+    ) -> Result<DateTime<Utc>, String> {
+        let expires_at = Utc::now() + Duration::minutes(ttl_mins);
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+                     VALUES ($1, $2, $3)",
+                )
+                .bind(user_id)
+                .bind(token_hash)
+                .bind(expires_at)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(expires_at)
+            }
+            Backend::Memory(mem) => {
+                mem.write()
+                    .await
+                    .password_resets
+                    .insert(token_hash.to_string(), (user_id, expires_at, None));
+                Ok(expires_at)
+            }
+        }
+    }
+
+    pub async fn consume_password_reset_token(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<Uuid>, String> {
+        let now = Utc::now();
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "UPDATE password_reset_tokens
+                     SET used_at = now()
+                     WHERE token_hash = $1 AND used_at IS NULL AND expires_at >= now()
+                     RETURNING user_id",
+                )
+                .bind(token_hash)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.map(|r| r.get("user_id")))
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let Some((uid, exp, used)) = guard.password_resets.get_mut(token_hash) else {
+                    return Ok(None);
+                };
+                if used.is_some() || *exp < now {
+                    return Ok(None);
+                }
+                *used = Some(now);
+                Ok(Some(*uid))
+            }
+        }
+    }
+
+    pub async fn get_user_session_by_id(
+        &self,
+        user_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<Option<AuthenticatedSession>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT u.id AS user_id, u.email, u.display_name, u.is_instance_admin,
+                            w.id AS ws_id, w.slug AS ws_slug, w.name AS ws_name, wm.role
+                     FROM users u
+                     JOIN workspace_members wm ON wm.user_id = u.id
+                     JOIN workspaces w ON w.id = wm.workspace_id
+                     WHERE u.id = $1 AND w.id = $2",
+                )
+                .bind(user_id)
+                .bind(workspace_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.map(|r| AuthenticatedSession {
+                    user: UserSummary {
+                        id: r.get("user_id"),
+                        email: r.get("email"),
+                        display_name: r.get("display_name"),
+                        is_instance_admin: r.get("is_instance_admin"),
+                    },
+                    workspace: WorkspaceSummary {
+                        id: r.get("ws_id"),
+                        slug: r.get("ws_slug"),
+                        name: r.get("ws_name"),
+                        role: r.get("role"),
+                    },
+                }))
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                let Some(u) = guard.users.iter().find(|u| u.id == user_id) else {
+                    return Ok(None);
+                };
+                let Some(w) = guard.workspaces.iter().find(|w| w.id == workspace_id) else {
+                    return Ok(None);
+                };
+                Ok(Some(AuthenticatedSession {
+                    user: UserSummary {
+                        id: u.id,
+                        email: u.email.clone(),
+                        display_name: u.display_name.clone(),
+                        is_instance_admin: u.is_instance_admin,
+                    },
+                    workspace: WorkspaceSummary {
+                        id: w.id,
+                        slug: w.slug.clone(),
+                        name: w.name.clone(),
+                        role: u.role.clone(),
+                    },
+                }))
+            }
+        }
+    }
+
+    pub async fn bind_user_oauth(
+        &self,
+        user_id: Uuid,
+        provider: &str,
+        subject: &str,
+    ) -> Result<(), String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                sqlx::query(
+                    "UPDATE users SET oauth_provider = $2, oauth_subject = $3, updated_at = now()
+                     WHERE id = $1",
+                )
+                .bind(user_id)
+                .bind(provider)
+                .bind(subject)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            Backend::Memory(mem) => {
+                mem.write()
+                    .await
+                    .user_oauth
+                    .insert(user_id, (provider.to_string(), subject.to_string()));
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn create_sso_user(
+        &self,
+        email: &str,
+        display_name: &str,
+        provider: &str,
+        subject: &str,
+    ) -> Result<AuthenticatedSession, String> {
+        let email_norm = email.trim().to_lowercase();
+        let ws_name = format!("{display_name}'s Workspace");
+        let ws_slug = format!("{}-{}", slugify(display_name), &Uuid::new_v4().to_string()[..6]);
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+                let user_id: Uuid = sqlx::query(
+                    "INSERT INTO users (email, display_name, oauth_provider, oauth_subject, is_instance_admin)
+                     VALUES ($1, $2, $3, $4, FALSE) RETURNING id",
+                )
+                .bind(&email_norm)
+                .bind(display_name)
+                .bind(provider)
+                .bind(subject)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?
+                .get("id");
+                let ws_id: Uuid = sqlx::query(
+                    "INSERT INTO workspaces (slug, name) VALUES ($1, $2) RETURNING id",
+                )
+                .bind(&ws_slug)
+                .bind(&ws_name)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?
+                .get("id");
+                sqlx::query(
+                    "INSERT INTO workspace_members (workspace_id, user_id, role)
+                     VALUES ($1, $2, 'owner')",
+                )
+                .bind(ws_id)
+                .bind(user_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+                tx.commit().await.map_err(|e| e.to_string())?;
+                Ok(AuthenticatedSession {
+                    user: UserSummary {
+                        id: user_id,
+                        email: email_norm,
+                        display_name: display_name.to_string(),
+                        is_instance_admin: false,
+                    },
+                    workspace: WorkspaceSummary {
+                        id: ws_id,
+                        slug: ws_slug,
+                        name: ws_name,
+                        role: "owner".to_string(),
+                    },
+                })
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let user_id = Uuid::new_v4();
+                let ws_id = Uuid::new_v4();
+                guard.workspaces.push(MemoryWorkspace {
+                    id: ws_id,
+                    slug: ws_slug.clone(),
+                    name: ws_name.clone(),
+                });
+                guard.users.push(MemoryUser {
+                    id: user_id,
+                    email: email_norm.clone(),
+                    display_name: display_name.to_string(),
+                    password_hash: String::new(),
+                    is_instance_admin: false,
+                    workspace_id: ws_id,
+                    role: "owner".to_string(),
+                });
+                guard
+                    .user_oauth
+                    .insert(user_id, (provider.to_string(), subject.to_string()));
+                Ok(AuthenticatedSession {
+                    user: UserSummary {
+                        id: user_id,
+                        email: email_norm,
+                        display_name: display_name.to_string(),
+                        is_instance_admin: false,
+                    },
+                    workspace: WorkspaceSummary {
+                        id: ws_id,
+                        slug: ws_slug,
+                        name: ws_name,
+                        role: "owner".to_string(),
+                    },
+                })
+            }
+        }
+    }
+
+    pub async fn set_node_cert_fingerprint(
+        &self,
+        workspace_id: Uuid,
+        node_id: Uuid,
+        fingerprint: Option<&str>,
+    ) -> Result<bool, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let res = sqlx::query(
+                    "UPDATE nodes SET cert_fingerprint_sha256 = $3, updated_at = now()
+                     WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(node_id)
+                .bind(fingerprint)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected() > 0)
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let belongs = guard
+                    .nodes
+                    .get(&node_id)
+                    .map(|n| n.record.workspace_id == workspace_id)
+                    .unwrap_or(false);
+                if !belongs {
+                    return Ok(false);
+                }
+                match fingerprint {
+                    Some(fp) => {
+                        guard.node_cert_fingerprints.insert(node_id, fp.to_string());
+                    }
+                    None => {
+                        guard.node_cert_fingerprints.remove(&node_id);
+                    }
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    pub async fn get_node_cert_fingerprint(&self, node_id: Uuid) -> Result<Option<String>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT cert_fingerprint_sha256 FROM nodes WHERE id = $1",
+                )
+                .bind(node_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.and_then(|r| r.get::<Option<String>, _>("cert_fingerprint_sha256")))
+            }
+            Backend::Memory(mem) => Ok(mem.read().await.node_cert_fingerprints.get(&node_id).cloned()),
+        }
+    }
+
     pub async fn update_session_workspace(
         &self,
         token_hash: &str,
@@ -769,6 +1396,21 @@ impl Repository {
                 }
                 Ok(())
             }
+        }
+    }
+
+    pub async fn mark_all_nodes_offline(&self) -> Result<u64, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let res = sqlx::query(
+                    "UPDATE nodes SET status = 'offline', updated_at = NOW() WHERE status = 'online'",
+                )
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected())
+            }
+            Backend::Memory(_) => Ok(0),
         }
     }
 
@@ -1675,7 +2317,7 @@ impl Repository {
         match &self.backend {
             Backend::Postgres(pool) => {
                 let rows = sqlx::query(
-                    "SELECT id, workspace_id, application_id, host, path_prefix, target_port, compose_service, auto_https, exposure_mode, listen_port, tailscale_funnel, created_at
+                    "SELECT id, workspace_id, application_id, host, path_prefix, target_port, compose_service, auto_https, exposure_mode, listen_port, tailscale_funnel, tailscale_protocol, created_at
                      FROM routes
                      WHERE workspace_id = $1 AND application_id = $2
                      ORDER BY host ASC",
@@ -1715,6 +2357,7 @@ impl Repository {
         exposure_mode: RouteExposureMode,
         listen_port: Option<u16>,
         tailscale_funnel: bool,
+        tailscale_protocol: upberth_protocol::TailscaleProtocol,
     ) -> Result<RouteRecord, String> {
         let host_norm = host.trim().to_lowercase();
         let prefix = if path_prefix.trim().is_empty() {
@@ -1726,8 +2369,8 @@ impl Repository {
         match &self.backend {
             Backend::Postgres(pool) => {
                 let row = sqlx::query(
-                    "INSERT INTO routes (workspace_id, application_id, host, path_prefix, target_port, auto_https, compose_service, exposure_mode, listen_port, tailscale_funnel)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                    "INSERT INTO routes (workspace_id, application_id, host, path_prefix, target_port, auto_https, compose_service, exposure_mode, listen_port, tailscale_funnel, tailscale_protocol)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                      RETURNING id, created_at",
                 )
                 .bind(workspace_id)
@@ -1740,6 +2383,7 @@ impl Repository {
                 .bind(exposure_mode.as_str())
                 .bind(listen_port.map(i32::from))
                 .bind(tailscale_funnel)
+                .bind(tailscale_protocol.as_str())
                 .fetch_one(pool)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -1756,6 +2400,9 @@ impl Repository {
                     exposure_mode,
                     listen_port,
                     tailscale_funnel,
+                    tailscale_protocol,
+                    reconcile_status: None,
+                    reconcile_error: None,
                     created_at: row.get("created_at"),
                 })
             }
@@ -1781,10 +2428,151 @@ impl Repository {
                     exposure_mode,
                     listen_port,
                     tailscale_funnel,
+                    tailscale_protocol,
+                    reconcile_status: None,
+                    reconcile_error: None,
                     created_at: Utc::now(),
                 };
                 guard.routes.insert(id, record.clone());
                 Ok(record)
+            }
+        }
+    }
+
+    pub async fn get_route(
+        &self,
+        workspace_id: Uuid,
+        app_id: Uuid,
+        route_id: Uuid,
+    ) -> Result<Option<RouteRecord>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT id, workspace_id, application_id, host, path_prefix, target_port, compose_service, auto_https, exposure_mode, listen_port, tailscale_funnel, tailscale_protocol, created_at
+                     FROM routes
+                     WHERE workspace_id = $1 AND application_id = $2 AND id = $3",
+                )
+                .bind(workspace_id)
+                .bind(app_id)
+                .bind(route_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.map(row_to_route))
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                Ok(guard
+                    .routes
+                    .get(&route_id)
+                    .filter(|r| r.workspace_id == workspace_id && r.application_id == app_id)
+                    .cloned())
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_route(
+        &self,
+        workspace_id: Uuid,
+        app_id: Uuid,
+        route_id: Uuid,
+        host: &str,
+        path_prefix: &str,
+        target_port: u16,
+        auto_https: bool,
+        compose_service: Option<String>,
+        listen_port: Option<u16>,
+        tailscale_funnel: bool,
+        tailscale_protocol: upberth_protocol::TailscaleProtocol,
+    ) -> Result<Option<RouteRecord>, String> {
+        let host_norm = host.trim().to_lowercase();
+        let prefix = if path_prefix.trim().is_empty() {
+            "/"
+        } else {
+            path_prefix.trim()
+        };
+
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "UPDATE routes
+                     SET host = $4,
+                         path_prefix = $5,
+                         target_port = $6,
+                         auto_https = $7,
+                         compose_service = $8,
+                         listen_port = $9,
+                         tailscale_funnel = $10,
+                         tailscale_protocol = $11
+                     WHERE workspace_id = $1 AND application_id = $2 AND id = $3
+                     RETURNING id, workspace_id, application_id, host, path_prefix, target_port, compose_service, auto_https, exposure_mode, listen_port, tailscale_funnel, tailscale_protocol, created_at",
+                )
+                .bind(workspace_id)
+                .bind(app_id)
+                .bind(route_id)
+                .bind(&host_norm)
+                .bind(prefix)
+                .bind(i32::from(target_port))
+                .bind(auto_https)
+                .bind(&compose_service)
+                .bind(listen_port.map(i32::from))
+                .bind(tailscale_funnel)
+                .bind(tailscale_protocol.as_str())
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.map(row_to_route))
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                if guard.routes.values().any(|r| {
+                    r.id != route_id && r.host == host_norm && r.path_prefix == prefix
+                }) {
+                    return Err("route_already_exists".into());
+                }
+                let Some(record) = guard.routes.get_mut(&route_id) else {
+                    return Ok(None);
+                };
+                if record.workspace_id != workspace_id || record.application_id != app_id {
+                    return Ok(None);
+                }
+                record.host = host_norm;
+                record.path_prefix = prefix.into();
+                record.target_port = target_port;
+                record.auto_https = auto_https;
+                record.compose_service = compose_service;
+                record.listen_port = listen_port;
+                record.tailscale_funnel = tailscale_funnel;
+                record.tailscale_protocol = tailscale_protocol;
+                Ok(Some(record.clone()))
+            }
+        }
+    }
+
+    pub async fn list_node_workspace_ids(&self, node_id: Uuid) -> Result<Vec<Uuid>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT DISTINCT workspace_id FROM applications WHERE node_id = $1",
+                )
+                .bind(node_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows.into_iter().map(|r| r.get("workspace_id")).collect())
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut ids: Vec<Uuid> = guard
+                    .applications
+                    .values()
+                    .filter(|a| a.record.node_id == Some(node_id))
+                    .map(|a| a.record.workspace_id)
+                    .collect();
+                ids.sort();
+                ids.dedup();
+                Ok(ids)
             }
         }
     }
@@ -2399,6 +3187,7 @@ fn row_to_application(r: sqlx::postgres::PgRow) -> ApplicationRecord {
 
 fn row_to_route(r: sqlx::postgres::PgRow) -> RouteRecord {
     let exposure_mode_str: String = r.get("exposure_mode");
+    let ts_proto_str: String = r.get("tailscale_protocol");
     RouteRecord {
         id: r.get("id"),
         workspace_id: r.get("workspace_id"),
@@ -2413,6 +3202,10 @@ fn row_to_route(r: sqlx::postgres::PgRow) -> RouteRecord {
             .get::<Option<i32>, _>("listen_port")
             .map(|p| p.clamp(1, 65535) as u16),
         tailscale_funnel: r.get("tailscale_funnel"),
+        tailscale_protocol: upberth_protocol::TailscaleProtocol::parse(&ts_proto_str)
+            .unwrap_or_default(),
+        reconcile_status: None,
+        reconcile_error: None,
         created_at: r.get("created_at"),
     }
 }

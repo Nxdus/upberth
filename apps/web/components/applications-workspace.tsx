@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 
 import { AppDetailPanel } from "@/components/app-detail-panel"
+import { StatusSkeleton, TableCardSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -55,6 +56,8 @@ import {
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Table,
   TableBody,
@@ -332,6 +335,7 @@ export function ApplicationsWorkspace({
   projects,
   apps,
   nodes,
+  workspaceLoading = false,
   selectedProjectId,
   selectedAppId,
   onSelectProject,
@@ -341,10 +345,12 @@ export function ApplicationsWorkspace({
   onProjectUpdated,
   onProjectDeleted,
   onAppDeleted,
+  onRefreshApps,
 }: {
   projects: ProjectRecord[]
   apps: ApplicationRecord[]
   nodes: NodeSnapshot[]
+  workspaceLoading?: boolean
   selectedProjectId: string | null
   selectedAppId: string | null
   onSelectProject: (projectId: string) => void
@@ -354,6 +360,7 @@ export function ApplicationsWorkspace({
   onProjectUpdated: (project: ProjectRecord) => void
   onProjectDeleted: (projectId: string) => void
   onAppDeleted: (deletedId: string) => void
+  onRefreshApps?: () => void
 }) {
   const [actionProject, setActionProject] =
     React.useState<ProjectRecord | null>(null)
@@ -491,7 +498,28 @@ export function ApplicationsWorkspace({
 
       <Separator />
 
-      {projects.length === 0 ? (
+      {workspaceLoading && projects.length === 0 ? (
+        <div
+          className="flex flex-col gap-6 md:flex-row md:items-start"
+          role="status"
+          aria-label="Loading applications…"
+        >
+          <aside className="flex w-full shrink-0 flex-col gap-2 md:w-60 md:border-r md:pr-4">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="ml-3 h-7 w-4/5" />
+          </aside>
+          <div className="flex min-w-0 flex-1 flex-col gap-4">
+            <Skeleton className="h-5 w-32" />
+            <TableCardSkeleton
+              headers={["Application", "Status", "Metrics", "Source", "Node", "Port"]}
+              columns={["text", "status", "mono", "mono", "text", "short"]}
+              rows={3}
+              label="Loading applications…"
+            />
+          </div>
+        </div>
+      ) : projects.length === 0 ? (
         <Empty className="border">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -657,6 +685,7 @@ export function ApplicationsWorkspace({
                     : null
                 }
                 onAppDeleted={onAppDeleted}
+                onRefreshApps={onRefreshApps}
               />
             ) : selectedProject ? (
               <>
@@ -671,7 +700,21 @@ export function ApplicationsWorkspace({
                   )}
                 </div>
 
-                {projectApps.length === 0 ? (
+                {workspaceLoading && projectApps.length === 0 ? (
+                  <TableCardSkeleton
+                    headers={[
+                      "Application",
+                      "Status",
+                      "Metrics",
+                      "Source",
+                      "Node",
+                      "Port",
+                    ]}
+                    columns={["text", "status", "mono", "mono", "text", "short"]}
+                    rows={3}
+                    label="Loading applications…"
+                  />
+                ) : projectApps.length === 0 ? (
                   <Empty className="border">
                     <EmptyHeader>
                       <EmptyMedia variant="icon">
@@ -733,9 +776,7 @@ export function ApplicationsWorkspace({
                                       label={telemetry.statusLabel}
                                     />
                                   ) : (
-                                    <span className="text-xs text-muted-foreground">
-                                      Checking…
-                                    </span>
+                                    <StatusSkeleton label="Checking status…" />
                                   )}
                                 </TableCell>
                                 <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
@@ -833,7 +874,8 @@ export function ApplicationsWorkspace({
             </FieldGroup>
             <DialogFooter>
               <Button type="submit" size="sm" disabled={savingEdit}>
-                {savingEdit ? "Saving..." : "Save Changes"}
+                {savingEdit && <Spinner data-icon="inline-start" />}
+                {savingEdit ? "Saving…" : "Save Changes"}
               </Button>
             </DialogFooter>
           </form>
@@ -874,7 +916,8 @@ export function ApplicationsWorkspace({
               disabled={deleting || actionProjectAppsCount > 0}
               onClick={() => void handleDeleteProject()}
             >
-              {deleting ? "Deleting..." : "Delete Project"}
+              {deleting && <Spinner data-icon="inline-start" />}
+              {deleting ? "Deleting…" : "Delete Project"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

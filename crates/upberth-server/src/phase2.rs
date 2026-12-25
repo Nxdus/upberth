@@ -550,6 +550,7 @@ mod tests {
                 agent_token: "test-token".into(),
                 heartbeat_interval_secs: 5,
                 secure_cookies: false,
+                ..ServerConfig::test_default()
             },
             Repository::in_memory(),
         )

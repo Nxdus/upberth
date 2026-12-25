@@ -25,8 +25,22 @@ export interface TailscaleStatus {
   connected: boolean
   backend_state?: string | null
   tailscale_ip?: string | null
+  tailscale_ips?: string[]
   dns_name?: string | null
   tailnet_name?: string | null
+  auth_url?: string | null
+  https_enabled?: boolean | null
+  funnel_capable?: boolean | null
+  health?: string[]
+}
+
+export interface TailscaleControlResponse {
+  request_id: string
+  success: boolean
+  status?: TailscaleStatus | null
+  auth_url?: string | null
+  output: string
+  error?: string | null
 }
 
 export interface HostMetrics {

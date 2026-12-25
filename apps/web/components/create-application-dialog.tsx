@@ -3,7 +3,6 @@
 import * as React from "react"
 import Link from "next/link"
 import {
-  ArrowLeftIcon,
   ContainerIcon,
   ExternalLinkIcon,
   GitBranchIcon,
@@ -16,6 +15,10 @@ import {
   SparklesIcon,
 } from "lucide-react"
 
+import {
+  RepoPickerSkeleton,
+  SelectLoadingLabel,
+} from "@/components/loading-states"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -29,6 +32,7 @@ import {
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Select,
   SelectContent,
@@ -37,7 +41,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
 import type {
@@ -97,10 +100,14 @@ export function CreateApplicationDialog({
     []
   )
   const [loadingConns, setLoadingConns] = React.useState(false)
+  const [connsLoaded, setConnsLoaded] = React.useState(false)
   const [selectedConnId, setSelectedConnId] = React.useState<string>("")
 
   const [repos, setRepos] = React.useState<GitHubRepoSummary[]>([])
   const [loadingRepos, setLoadingRepos] = React.useState(false)
+  const [loadedReposForConnId, setLoadedReposForConnId] = React.useState<
+    string | null
+  >(null)
   const [reposError, setReposError] = React.useState<string | null>(null)
   const [repoSearch, setRepoSearch] = React.useState("")
   const [selectedRepo, setSelectedRepo] =
@@ -149,6 +156,11 @@ export function CreateApplicationDialog({
     readyConnections.find((c) => c.id === selectedConnId) ??
     readyConnections[0] ??
     null
+  const isConnsLoading = loadingConns || !connsLoaded
+  const isReposLoading =
+    loadingRepos ||
+    (Boolean(selectedConnection?.id) &&
+      loadedReposForConnId !== selectedConnection?.id)
 
   const projectId =
     projectIdOverride && projects.some((p) => p.id === projectIdOverride)
@@ -191,6 +203,7 @@ export function CreateApplicationDialog({
         }
       }
     } finally {
+      setConnsLoaded(true)
       setLoadingConns(false)
     }
   }, [fetchConnectionsData])
@@ -199,18 +212,24 @@ export function CreateApplicationDialog({
     if (!open) return
     let active = true
     ;(async () => {
-      const data = await fetchConnectionsData()
-      if (!active || !data) return
-      setConnections(data.connections)
-      const firstReady = data.connections.find((c) => c.status === "ready")
-      if (firstReady) {
-        setSelectedConnId((prev) =>
-          data.connections.some((c) => c.id === prev && c.status === "ready")
-            ? prev
-            : firstReady.id
-        )
+      try {
+        const data = await fetchConnectionsData()
+        if (!active || !data) return
+        setConnections(data.connections)
+        const firstReady = data.connections.find((c) => c.status === "ready")
+        if (firstReady) {
+          setSelectedConnId((prev) =>
+            data.connections.some((c) => c.id === prev && c.status === "ready")
+              ? prev
+              : firstReady.id
+          )
+        }
+      } finally {
+        if (active) {
+          setConnsLoaded(true)
+          setLoadingConns(false)
+        }
       }
-      setLoadingConns(false)
     })()
     return () => {
       active = false
@@ -235,6 +254,7 @@ export function CreateApplicationDialog({
       }
       setRepos((data as { repositories: GitHubRepoSummary[] }).repositories)
     } finally {
+      setLoadedReposForConnId(connId)
       setLoadingRepos(false)
     }
   }, [])
@@ -242,29 +262,40 @@ export function CreateApplicationDialog({
   React.useEffect(() => {
     const connId = selectedConnection?.id
     if (!open || sourceTab !== "github" || !connId) return
+    if (loadedReposForConnId === connId) return
     let active = true
     ;(async () => {
-      const res = await fetch(
-        `/api/upberth/github/connections/${connId}/repos`,
-        { cache: "no-store" }
-      )
-      const data = await res.json().catch(() => ({}))
-      if (!active) return
-      if (!res.ok) {
-        setReposError(
-          (data as { error?: string }).error ?? "Failed to load repositories"
+      try {
+        const res = await fetch(
+          `/api/upberth/github/connections/${connId}/repos`,
+          { cache: "no-store" }
         )
+        const data = await res.json().catch(() => ({}))
+        if (!active) return
+        if (!res.ok) {
+          setReposError(
+            (data as { error?: string }).error ?? "Failed to load repositories"
+          )
+          setRepos([])
+        } else {
+          setReposError(null)
+          setRepos((data as { repositories: GitHubRepoSummary[] }).repositories)
+        }
+      } catch {
+        if (!active) return
+        setReposError("Failed to load repositories")
         setRepos([])
-      } else {
-        setReposError(null)
-        setRepos((data as { repositories: GitHubRepoSummary[] }).repositories)
+      } finally {
+        if (active) {
+          setLoadedReposForConnId(connId)
+          setLoadingRepos(false)
+        }
       }
-      setLoadingRepos(false)
     })()
     return () => {
       active = false
     }
-  }, [open, sourceTab, selectedConnection?.id])
+  }, [open, sourceTab, selectedConnection?.id, loadedReposForConnId])
 
   const filteredRepos = React.useMemo(() => {
     const q = repoSearch.trim().toLowerCase()
@@ -428,7 +459,9 @@ export function CreateApplicationDialog({
           git_repository:
             effectiveStrategy === "prebuilt_image"
               ? null
-              : (selectedRepo?.clone_url ?? gitUrl.trim()),
+              : sourceTab === "github" && selectedRepo
+                ? selectedRepo.clone_url
+                : gitUrl.trim(),
           git_branch:
             effectiveStrategy === "prebuilt_image"
               ? null
@@ -485,6 +518,8 @@ export function CreateApplicationDialog({
           setSelectedRepo(null)
           setSubmitError(null)
           setPatError(null)
+          setReposError(null)
+          setLoadedReposForConnId(null)
           setProjectIdOverride(null)
           setNodeIdOverride(null)
         }
@@ -505,9 +540,6 @@ export function CreateApplicationDialog({
             const next = (v as SourceTab) ?? "github"
             setSourceTab(next)
             setSubmitError(null)
-            if (next !== "github") {
-              setSelectedRepo(null)
-            }
           }}
         >
           <TabsList variant="line" className="w-full justify-start border-b">
@@ -527,12 +559,12 @@ export function CreateApplicationDialog({
 
           {/* GITHUB IMPORT TAB */}
           <TabsContent value="github" className="pt-4">
-            {loadingConns ? (
-              <div className="flex flex-col gap-2 py-4">
-                <Skeleton className="h-9 w-full" />
-                <Skeleton className="h-12 w-full" />
-                <Skeleton className="h-12 w-full" />
-              </div>
+            {isConnsLoading ? (
+              <RepoPickerSkeleton
+                rows={4}
+                showSearch
+                label="Loading GitHub connections…"
+              />
             ) : readyConnections.length === 0 ? (
               <div className="flex flex-col gap-4 border bg-muted/20 p-4">
                 {pendingConnections.length > 0 ? (
@@ -593,7 +625,11 @@ export function CreateApplicationDialog({
                         disabled={startingManifest}
                         onClick={() => void handleQuickGitHubApp()}
                       >
-                        <GitBranchIcon data-icon="inline-start" />
+                        {startingManifest ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <GitBranchIcon data-icon="inline-start" />
+                        )}
                         {startingManifest
                           ? "Redirecting…"
                           : "Connect GitHub App"}
@@ -638,6 +674,9 @@ export function CreateApplicationDialog({
                               size="sm"
                               disabled={connectingPat}
                             >
+                              {connectingPat && (
+                                <Spinner data-icon="inline-start" />
+                              )}
                               {connectingPat ? "Verifying…" : "Connect"}
                             </Button>
                           </div>
@@ -703,21 +742,23 @@ export function CreateApplicationDialog({
                     size="icon-sm"
                     variant="outline"
                     title="Refresh repositories"
-                    disabled={loadingRepos}
+                    disabled={isReposLoading}
                     onClick={() => {
                       if (selectedConnection) {
                         void loadRepos(selectedConnection.id)
                       }
                     }}
                   >
-                    <RefreshCwIcon
-                      className={loadingRepos ? "animate-spin" : ""}
-                    />
+                    {isReposLoading ? (
+                      <Spinner aria-hidden="true" />
+                    ) : (
+                      <RefreshCwIcon aria-hidden="true" />
+                    )}
                     <span className="sr-only">Refresh</span>
                   </Button>
                 </div>
 
-                {reposError && (
+                {reposError && !isReposLoading && (
                   <Alert variant="destructive">
                     <AlertTitle>Could not load repositories</AlertTitle>
                     <AlertDescription>{reposError}</AlertDescription>
@@ -725,13 +766,8 @@ export function CreateApplicationDialog({
                 )}
 
                 <ScrollArea className="h-64 overflow-hidden border bg-card">
-                  {loadingRepos ? (
-                    <div className="flex flex-col gap-2 p-3">
-                      <Skeleton className="h-10 w-full" />
-                      <Skeleton className="h-10 w-full" />
-                      <Skeleton className="h-10 w-full" />
-                      <Skeleton className="h-10 w-full" />
-                    </div>
+                  {isReposLoading ? (
+                    <RepoPickerSkeleton rows={4} showSearch={false} />
                   ) : filteredRepos.length === 0 ? (
                     <div className="flex h-60 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
                       <span>No matching repositories found.</span>
@@ -817,35 +853,23 @@ export function CreateApplicationDialog({
               /* STEP 2: CONFIGURE IMPORTED REPO */
               <form onSubmit={handleSubmit} className="flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-2 border bg-muted/20 px-3 py-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Button
-                      type="button"
-                      size="icon-xs"
-                      variant="ghost"
-                      title="Back to repositories"
-                      onClick={() => setSelectedRepo(null)}
-                    >
-                      <ArrowLeftIcon />
-                      <span className="sr-only">Back</span>
-                    </Button>
-                    <div className="flex min-w-0 flex-col">
-                      <div className="flex items-center gap-1.5">
-                        {selectedRepo.private ? (
-                          <LockIcon className="size-3 shrink-0 text-muted-foreground" />
-                        ) : (
-                          <GlobeIcon className="size-3 shrink-0 text-muted-foreground" />
-                        )}
-                        <span className="truncate font-mono text-xs font-medium">
-                          {selectedRepo.full_name}
-                        </span>
-                      </div>
-                      {detectedHint && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                          <SparklesIcon className="size-3" />
-                          {detectedHint}
-                        </span>
+                  <div className="flex min-w-0 flex-col">
+                    <div className="flex items-center gap-1.5">
+                      {selectedRepo.private ? (
+                        <LockIcon className="size-3 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <GlobeIcon className="size-3 shrink-0 text-muted-foreground" />
                       )}
+                      <span className="truncate font-mono text-xs font-medium">
+                        {selectedRepo.full_name}
+                      </span>
                     </div>
+                    {detectedHint && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                        <SparklesIcon className="size-3" />
+                        {detectedHint}
+                      </span>
+                    )}
                   </div>
                   <Button
                     type="button"
@@ -910,7 +934,11 @@ export function CreateApplicationDialog({
                       >
                         <SelectTrigger className="w-full font-mono">
                           <SelectValue>
-                            {inspectingRepo ? "Loading…" : gitBranch}
+                            {inspectingRepo ? (
+                              <SelectLoadingLabel />
+                            ) : (
+                              gitBranch
+                            )}
                           </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
@@ -1037,6 +1065,7 @@ export function CreateApplicationDialog({
                     Back
                   </Button>
                   <Button type="submit" size="sm" disabled={submitting}>
+                    {submitting && <Spinner data-icon="inline-start" />}
                     {submitting ? "Creating…" : "Create Application"}
                   </Button>
                 </DialogFooter>
@@ -1188,6 +1217,7 @@ export function CreateApplicationDialog({
 
               <DialogFooter>
                 <Button type="submit" size="sm" disabled={submitting}>
+                  {submitting && <Spinner data-icon="inline-start" />}
                   {submitting ? "Creating…" : "Create Application"}
                 </Button>
               </DialogFooter>
@@ -1294,6 +1324,7 @@ export function CreateApplicationDialog({
 
               <DialogFooter>
                 <Button type="submit" size="sm" disabled={submitting}>
+                  {submitting && <Spinner data-icon="inline-start" />}
                   {submitting ? "Creating…" : "Create Application"}
                 </Button>
               </DialogFooter>

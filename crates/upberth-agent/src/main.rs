@@ -11,6 +11,7 @@ mod ops;
 mod tailscale;
 mod telemetry;
 mod terminal;
+mod updater;
 
 use std::time::Duration;
 
@@ -46,6 +47,28 @@ async fn main() {
     if let Err(err) = enroll::maybe_enroll(&mut cfg, &hostname).await {
         error!(error = %err, "Agent enrollment failed");
         std::process::exit(1);
+    }
+
+    if cfg.enroll_token.is_none() && !cfg.credentials_path().exists() {
+        let saved = config::SavedCredentials {
+            node_id: cfg.node_id,
+            node_name: cfg.node_name.clone(),
+            agent_token: cfg.token.clone(),
+            ws_url: cfg.server_url.clone(),
+            cert_fingerprint_sha256: None,
+        };
+        if let Err(err) = config::save_credentials(&cfg.data_dir, &saved) {
+            warn!(error = %err, "Failed to persist agent node_id; restarts may generate a new ID");
+        }
+    }
+
+    if cfg.tls_client_cert.is_some() || cfg.tls_client_key.is_some() || cfg.tls_ca_cert.is_some() {
+        info!(
+            has_client_cert = cfg.tls_client_cert.is_some(),
+            has_client_key = cfg.tls_client_key.is_some(),
+            has_ca_cert = cfg.tls_ca_cert.is_some(),
+            "mTLS certificate configuration loaded"
+        );
     }
 
     info!(
@@ -190,6 +213,22 @@ async fn run_session(
                                     let _ = tx.send(AgentMessage::FanControlResult(res));
                                 });
                             }
+                            Ok(ServerMessage::TailscaleControl(cmd)) => {
+                                info!("Received Tailscale control command");
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = tailscale::control_tailscale(cmd).await;
+                                    let _ = tx.send(AgentMessage::TailscaleControlResult(res));
+                                });
+                            }
+                            Ok(ServerMessage::AppTailscaleSidecar(cmd)) => {
+                                info!("Received app Tailscale sidecar command");
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = tailscale::control_app_sidecar(cmd).await;
+                                    let _ = tx.send(AgentMessage::AppTailscaleSidecarResult(res));
+                                });
+                            }
                             Ok(ServerMessage::Deploy(cmd)) => {
                                 info!(
                                     deployment_id = %cmd.deployment_id,
@@ -261,6 +300,20 @@ async fn run_session(
                                 tokio::spawn(async move {
                                     let res = ops::run_docker_prune(cmd).await;
                                     let _ = tx.send(AgentMessage::DockerPruneResult(res));
+                                });
+                            }
+                            Ok(ServerMessage::UpdateAgent(cmd)) => {
+                                let tx = out_tx.clone();
+                                let should_restart = cmd.restart;
+                                tokio::spawn(async move {
+                                    let res = updater::run_self_update(cmd).await;
+                                    let ok = res.success;
+                                    let _ = tx.send(AgentMessage::AgentUpdateResult(res));
+                                    if ok && should_restart {
+                                        tokio::time::sleep(Duration::from_millis(500)).await;
+                                        info!("Agent self-update complete; exiting for supervisor restart");
+                                        std::process::exit(0);
+                                    }
                                 });
                             }
                             Ok(ServerMessage::Error { code, message }) => {

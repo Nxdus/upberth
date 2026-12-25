@@ -114,6 +114,41 @@ export type RouteExposureMode =
   | "local_domain"
   | "tailscale"
 
+export type TailscaleProtocol = "https" | "tcp"
+
+export interface AppSidecarRecord {
+  application_id: string
+  workspace_id: string
+  hostname: string
+  target_port: number
+  listen_port: number
+  compose_service?: string | null
+  funnel: boolean
+  protocol: TailscaleProtocol
+  updated_at: string
+}
+
+export interface AppTailscaleSidecarStatus {
+  application_id: string
+  container_name: string
+  running: boolean
+  connected: boolean
+  backend_state?: string | null
+  dns_name?: string | null
+  tailscale_ips?: string[]
+  auth_url?: string | null
+  https_enabled?: boolean | null
+  funnel_capable?: boolean | null
+  serving?: boolean
+  error?: string | null
+}
+
+export interface AppSidecarView {
+  config: AppSidecarRecord | null
+  status: AppTailscaleSidecarStatus | null
+  error?: string | null
+}
+
 export interface RouteRecord {
   id: string
   workspace_id: string
@@ -126,6 +161,9 @@ export interface RouteRecord {
   exposure_mode?: RouteExposureMode
   listen_port?: number | null
   tailscale_funnel?: boolean
+  tailscale_protocol?: TailscaleProtocol
+  reconcile_status?: "active" | "error" | "pending" | string | null
+  reconcile_error?: string | null
   created_at: string
 }
 
@@ -360,6 +398,9 @@ export interface NodeRouteItem {
   exposure_mode?: RouteExposureMode
   listen_port?: number | null
   tailscale_funnel?: boolean
+  tailscale_protocol?: TailscaleProtocol
+  reconcile_status?: string | null
+  reconcile_error?: string | null
   created_at: string
 }
 

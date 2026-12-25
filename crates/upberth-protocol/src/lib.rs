@@ -25,6 +25,9 @@ pub enum AgentMessage {
     DockerPruneResult(DockerPruneResponse),
     ProxyControlResult(ProxyControlResponse),
     FanControlResult(FanControlResponse),
+    TailscaleControlResult(TailscaleControlResponse),
+    AppTailscaleSidecarResult(AppTailscaleSidecarResponse),
+    AgentUpdateResult(AgentUpdateResponse),
 }
 
 /// Messages sent from `upberth-server` to a connected `upberth-agent`.
@@ -51,6 +54,9 @@ pub enum ServerMessage {
     DockerPrune(DockerPruneCommand),
     ProxyControl(ProxyControlCommand),
     FanControl(FanControlCommand),
+    TailscaleControl(TailscaleControlCommand),
+    AppTailscaleSidecar(AppTailscaleSidecarCommand),
+    UpdateAgent(AgentUpdateCommand),
     Error { code: String, message: String },
 }
 
@@ -83,10 +89,45 @@ pub struct TailscaleStatus {
     pub backend_state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tailscale_ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tailscale_ips: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dns_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tailnet_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub https_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub funnel_capable: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub health: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TailscaleProtocol {
+    #[default]
+    Https,
+    Tcp,
+}
+
+impl TailscaleProtocol {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Https => "https",
+            Self::Tcp => "tcp",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "https" | "http" | "" => Some(Self::Https),
+            "tcp" => Some(Self::Tcp),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -345,6 +386,8 @@ pub struct CaddyRouteSpec {
     pub listen_port: Option<u16>,
     #[serde(default)]
     pub tailscale_funnel: bool,
+    #[serde(default)]
+    pub tailscale_protocol: TailscaleProtocol,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -360,6 +403,114 @@ pub struct ReconcileRoutesResult {
     pub request_id: Option<Uuid>,
     pub success: bool,
     pub applied_routes: usize,
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub route_errors: BTreeMap<Uuid, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum TailscaleControlAction {
+    Status,
+    Up {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auth_key: Option<String>,
+    },
+    Down,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TailscaleControlCommand {
+    pub request_id: Uuid,
+    pub action: TailscaleControlAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TailscaleControlResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<TailscaleStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_url: Option<String>,
+    pub output: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppTailscaleSidecarConfig {
+    pub application_id: Uuid,
+    pub hostname: String,
+    pub upstream: String,
+    #[serde(default = "default_sidecar_listen_port")]
+    pub listen_port: u16,
+    #[serde(default)]
+    pub funnel: bool,
+    #[serde(default)]
+    pub protocol: TailscaleProtocol,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compose_target: Option<ComposeRouteTarget>,
+}
+
+fn default_sidecar_listen_port() -> u16 {
+    443
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum AppTailscaleSidecarAction {
+    Status {
+        application_id: Uuid,
+    },
+    Upsert {
+        config: Box<AppTailscaleSidecarConfig>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auth_key: Option<String>,
+    },
+    Remove {
+        application_id: Uuid,
+        #[serde(default)]
+        purge_state: bool,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppTailscaleSidecarCommand {
+    pub request_id: Uuid,
+    pub action: AppTailscaleSidecarAction,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppTailscaleSidecarStatus {
+    pub application_id: Uuid,
+    pub container_name: String,
+    pub running: bool,
+    pub connected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tailscale_ips: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub https_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub funnel_capable: Option<bool>,
+    #[serde(default)]
+    pub serving: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppTailscaleSidecarResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<AppTailscaleSidecarStatus>,
+    pub output: String,
     pub error: Option<String>,
 }
 
@@ -631,6 +782,50 @@ pub struct DockerPruneResponse {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ComposeProject {
+    pub name: String,
+    // Legacy project names are based on slugs and can overlap across workspaces.
+    pub legacy_deployments: Option<Vec<Uuid>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ComposeRouteTarget {
+    pub application_id: Uuid,
+    pub project: ComposeProject,
+    pub service: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AgentUpdateCommand {
+    pub request_id: Uuid,
+    pub target_version: String,
+    pub download_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub restart: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AgentUpdateResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    pub previous_version: String,
+    pub target_version: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComposeService {
+    pub name: String,
+    pub container_id: Option<String>,
+    pub ports: Vec<u16>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -688,8 +883,13 @@ mod tests {
                     connected: true,
                     backend_state: Some("Running".into()),
                     tailscale_ip: Some("100.64.0.10".into()),
+                    tailscale_ips: vec!["100.64.0.10".into()],
                     dns_name: Some("labit.tail1234.ts.net".into()),
                     tailnet_name: Some("tail1234.ts.net".into()),
+                    auth_url: None,
+                    https_enabled: Some(true),
+                    funnel_capable: Some(true),
+                    health: vec![],
                 }),
             },
         });
@@ -729,6 +929,7 @@ mod tests {
                 exposure_mode: RouteExposureMode::Domain,
                 listen_port: None,
                 tailscale_funnel: false,
+                tailscale_protocol: TailscaleProtocol::Https,
             }],
             compose_project: None,
             previous_container_name: Some("upberth-web-app-old12345".into()),
@@ -745,6 +946,7 @@ mod tests {
             success: true,
             applied_routes: 1,
             error: None,
+            route_errors: BTreeMap::new(),
         });
         let ack_json = serde_json::to_string(&ack).expect("serialize ReconcileRoutesAck");
         let ack_parsed: AgentMessage =
@@ -817,26 +1019,4 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&proxy).unwrap()).unwrap();
         assert_eq!(proxy, proxy_parsed);
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ComposeProject {
-    pub name: String,
-    // Legacy project names are based on slugs and can overlap across workspaces.
-    pub legacy_deployments: Option<Vec<Uuid>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ComposeRouteTarget {
-    pub application_id: Uuid,
-    pub project: ComposeProject,
-    pub service: String,
-    pub port: u16,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ComposeService {
-    pub name: String,
-    pub container_id: Option<String>,
-    pub ports: Vec<u16>,
 }

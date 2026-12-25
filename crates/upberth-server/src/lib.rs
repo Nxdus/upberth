@@ -5,7 +5,9 @@ pub mod compose;
 mod domains;
 mod env_detection;
 pub mod github;
+pub mod mailer;
 pub mod models;
+pub mod mtls;
 pub mod notifier;
 pub mod ops_store;
 pub mod phase2;
@@ -13,8 +15,12 @@ pub mod phase3;
 pub mod phase4;
 pub mod repo;
 pub mod routes;
+pub mod s3;
+pub mod sso;
 pub mod state;
+pub mod tailscale_sidecar;
 pub mod team_store;
+pub mod totp;
 pub mod ws;
 
 use axum::{
@@ -34,12 +40,26 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/auth/me", get(auth::auth_me))
         .route("/api/v1/auth/setup", post(auth::setup))
         .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/login/2fa", post(auth::login_two_factor))
         .route("/api/v1/auth/logout", post(auth::logout))
+        .route("/api/v1/auth/providers", get(sso::list_auth_providers))
+        .route("/api/v1/auth/password/forgot", post(auth::forgot_password))
+        .route("/api/v1/auth/password/reset", post(auth::reset_password))
+        .route("/api/v1/auth/2fa/status", get(auth::two_factor_status))
+        .route("/api/v1/auth/2fa/setup", post(auth::two_factor_setup))
+        .route("/api/v1/auth/2fa/enable", post(auth::two_factor_enable))
+        .route("/api/v1/auth/2fa/disable", post(auth::two_factor_disable))
+        .route("/api/v1/auth/oauth/github/start", get(sso::github_start))
+        .route("/api/v1/auth/oauth/github/callback", get(sso::github_callback))
+        .route("/api/v1/auth/oauth/oidc/start", get(sso::oidc_start))
+        .route("/api/v1/auth/oauth/oidc/callback", get(sso::oidc_callback))
         // Nodes & enrollment
         .route("/api/v1/nodes", get(routes::list_nodes))
         .route("/api/v1/workspace/nodes", get(routes::list_workspace_nodes))
         .route("/api/v1/nodes/enroll-token", post(routes::create_enroll_token))
         .route("/api/v1/nodes/enroll", post(routes::enroll_node))
+        .route("/api/v1/nodes/{id}/update-agent", post(mtls::update_node_agent))
+        .route("/api/v1/nodes/{id}/mtls-cert", post(mtls::bind_node_client_cert))
         .route(
             "/api/v1/nodes/{id}/fans",
             get(routes::get_node_fans).post(routes::control_node_fans),
@@ -119,7 +139,13 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/applications/{id}/routes/{route_id}",
-            delete(routes::delete_route),
+            axum::routing::patch(routes::update_route).delete(routes::delete_route),
+        )
+        .route(
+            "/api/v1/applications/{id}/tailscale-sidecar",
+            get(tailscale_sidecar::get_sidecar)
+                .put(tailscale_sidecar::upsert_sidecar)
+                .delete(tailscale_sidecar::delete_sidecar),
         )
         // Deployments & live SSE logs
         .route("/api/v1/deployments", get(routes::list_workspace_deployments))
@@ -242,6 +268,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/nodes/{id}/proxy/{action}",
             post(routes::control_node_proxy),
+        )
+        .route(
+            "/api/v1/nodes/{id}/tailscale/{action}",
+            post(routes::control_node_tailscale),
         )
         .route(
             "/api/v1/nodes/{id}/prune",

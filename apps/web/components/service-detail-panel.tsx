@@ -474,7 +474,7 @@ export function ServiceDetailPanel({
               onClick={() => void runContainerAction("restart")}
             >
               <RotateCcwIcon data-icon="inline-start" />
-              {actionBusy === "restart" ? "Restarting..." : "Restart Container"}
+              {actionBusy === "restart" ? "Restarting…" : "Restart Container"}
             </Button>
           ) : (
             <Button
@@ -483,7 +483,7 @@ export function ServiceDetailPanel({
               onClick={() => void runContainerAction("start")}
             >
               <PlayIcon data-icon="inline-start" />
-              {actionBusy === "start" ? "Starting..." : "Start"}
+              {actionBusy === "start" ? "Starting…" : "Start"}
             </Button>
           )}
 
@@ -731,7 +731,7 @@ export function ServiceDetailPanel({
                       disabled={saving}
                     >
                       <SaveIcon data-icon="inline-start" />
-                      {saving ? "Saving..." : "Save Changes"}
+                      {saving ? "Saving…" : "Save Changes"}
                     </Button>
                     {nodeId !== "none" && (
                       <Button
@@ -1072,7 +1072,7 @@ export function ServiceDetailPanel({
               </Button>
               <Button type="submit" size="sm" disabled={savingPolicy}>
                 <PlusIcon data-icon="inline-start" />
-                {savingPolicy ? "Creating..." : "Create Policy"}
+                {savingPolicy ? "Creating…" : "Create Policy"}
               </Button>
             </DialogFooter>
           </form>
@@ -1101,7 +1101,7 @@ export function ServiceDetailPanel({
               disabled={deleting}
               onClick={() => void handleDeleteService()}
             >
-              {deleting ? "Deleting..." : "Delete Service"}
+              {deleting ? "Deleting…" : "Delete Service"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -19,6 +19,7 @@ import {
   ServerIcon,
 } from "lucide-react"
 
+import { KpiStripSkeleton, TableCardSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -38,6 +39,7 @@ import {
 } from "@/components/ui/empty"
 import { Progress, ProgressLabel } from "@/components/ui/progress"
 import { Separator } from "@/components/ui/separator"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
   TableBody,
@@ -117,6 +119,7 @@ export function OverviewPanel({
   recentDeployments,
   services,
   servicesStatus,
+  workspaceLoading = false,
   onRetryServices,
   alertEvents,
   fetchedAt,
@@ -130,6 +133,7 @@ export function OverviewPanel({
   recentDeployments: DeploymentRecord[]
   services: ManagedServiceRecord[]
   servicesStatus: "loading" | "ready" | "error"
+  workspaceLoading?: boolean
   onRetryServices: () => void
   alertEvents: AlertEventRecord[]
   fetchedAt: string
@@ -232,6 +236,9 @@ export function OverviewPanel({
       </div>
 
       {/* Unified 4-column KPI strip */}
+      {workspaceLoading ? (
+        <KpiStripSkeleton count={4} />
+      ) : (
       <section className="grid grid-cols-2 gap-px border bg-border lg:grid-cols-4">
         <Link
           href="/nodes"
@@ -282,19 +289,30 @@ export function OverviewPanel({
             <DatabaseIcon className="size-3.5" />
           </div>
           <div className="flex flex-col gap-1">
-            <div className="font-heading text-2xl font-semibold tabular-nums">
-              {servicesStatus === "ready" ? runningServices : "?"}
-              <span className="ml-1 font-sans text-xs font-normal text-muted-foreground">
-                {servicesStatus === "ready" && `/ ${services.length}`}
-              </span>
-            </div>
-            <span className="font-mono text-xs text-muted-foreground">
-              {servicesStatus === "loading"
-                ? "loading services"
-                : servicesStatus === "error"
-                  ? "services unavailable"
-                  : services.length === 0 ? "none provisioned" : "managed instances"}
-            </span>
+            {servicesStatus === "loading" ? (
+              <div className="flex flex-col gap-1.5" role="status" aria-label="Loading services…">
+                <Skeleton className="h-7 w-16" />
+                <Skeleton className="h-3.5 w-24" />
+              </div>
+            ) : (
+              <>
+                <div className="font-heading text-2xl font-semibold tabular-nums">
+                  {servicesStatus === "ready" ? runningServices : "—"}
+                  {servicesStatus === "ready" && (
+                    <span className="ml-1 font-sans text-xs font-normal text-muted-foreground">
+                      / {services.length}
+                    </span>
+                  )}
+                </div>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {servicesStatus === "error"
+                    ? "services unavailable"
+                    : services.length === 0
+                      ? "none provisioned"
+                      : "managed instances"}
+                </span>
+              </>
+            )}
           </div>
         </Link>
 
@@ -336,6 +354,7 @@ export function OverviewPanel({
           </div>
         </Link>
       </section>
+      )}
 
       {/* Main asymmetric operational workspace */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
@@ -346,7 +365,14 @@ export function OverviewPanel({
               <CardTitle>Recent Deployments</CardTitle>
             </CardHeader>
             <CardContent>
-              {recentDeployments.length === 0 ? (
+              {workspaceLoading ? (
+                <TableCardSkeleton
+                  headers={["Application", "Status", "Release", "Time", ""]}
+                  columns={["text", "status", "mono", "mono", "action"]}
+                  rows={3}
+                  label="Loading recent deployments…"
+                />
+              ) : recentDeployments.length === 0 ? (
                 <Empty className="border py-8">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
@@ -492,7 +518,19 @@ export function OverviewPanel({
               </CardAction>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
-              {nodes.length === 0 ? (
+              {workspaceLoading ? (
+                <div className="flex flex-col gap-2.5" role="status" aria-label="Loading nodes…">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-col gap-1.5">
+                      <Skeleton className="h-4 w-28" />
+                      <Skeleton className="h-3 w-36" />
+                    </div>
+                    <Skeleton className="h-3.5 w-14" />
+                  </div>
+                  <Skeleton className="h-2 w-full" />
+                  <Skeleton className="h-2 w-full" />
+                </div>
+              ) : nodes.length === 0 ? (
                 <Empty className="border py-6">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
@@ -611,12 +649,28 @@ export function OverviewPanel({
               </CardAction>
             </CardHeader>
             <CardContent>
-              {servicesStatus !== "ready" ? (
+              {workspaceLoading || servicesStatus === "loading" ? (
+                <div className="flex flex-col gap-2.5" role="status" aria-label="Loading services…">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Skeleton className="size-3.5 shrink-0" />
+                      <Skeleton className="h-3.5 w-28" />
+                    </div>
+                    <Skeleton className="h-3.5 w-14" />
+                  </div>
+                  <Separator />
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Skeleton className="size-3.5 shrink-0" />
+                      <Skeleton className="h-3.5 w-24" />
+                    </div>
+                    <Skeleton className="h-3.5 w-14" />
+                  </div>
+                </div>
+              ) : servicesStatus === "error" ? (
                 <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>{servicesStatus === "loading" ? "Loading services?" : "Unable to load services"}</span>
-                  {servicesStatus === "error" && (
-                    <Button size="xs" variant="outline" onClick={onRetryServices}>Retry</Button>
-                  )}
+                  <span>Unable to load services</span>
+                  <Button size="xs" variant="outline" onClick={onRetryServices}>Retry</Button>
                 </div>
               ) : services.length === 0 ? (
                 <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">

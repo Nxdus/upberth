@@ -19,6 +19,7 @@ fn needs_caddy_bridge(route: &CaddyRouteSpec) -> bool {
             route.exposure_mode,
             RouteExposureMode::LocalPort | RouteExposureMode::Tailscale
         )
+        && route.tailscale_protocol != upberth_protocol::TailscaleProtocol::Tcp
 }
 
 fn build_host_route_json(route: &CaddyRouteSpec) -> Value {
@@ -528,13 +529,9 @@ pub async fn reconcile_routes(
         })
         .collect();
 
-    let ts_applied = match crate::tailscale::reconcile_tailscale_routes(&ts_routes).await {
-        Ok(count) => count,
-        Err(err) => {
-            errors.push(err);
-            0
-        }
-    };
+    let ts_outcome = crate::tailscale::reconcile_tailscale_routes(&ts_routes).await;
+    let ts_applied = ts_outcome.applied;
+    errors.extend(ts_outcome.errors);
 
     ReconcileRoutesResult {
         request_id: None,
@@ -545,6 +542,7 @@ pub async fn reconcile_routes(
         } else {
             Some(errors.join("; "))
         },
+        route_errors: ts_outcome.route_errors,
     }
 }
 
@@ -573,6 +571,7 @@ mod tests {
             exposure_mode,
             listen_port,
             tailscale_funnel,
+            tailscale_protocol: upberth_protocol::TailscaleProtocol::Https,
         }
     }
 

@@ -8,7 +8,6 @@ import {
   ClockIcon,
   CopyIcon,
   CpuIcon,
-  DatabaseIcon,
   MemoryStickIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -24,6 +23,7 @@ import {
 import { ApplicationsWorkspace } from "@/components/applications-workspace"
 import { AuthScreen } from "@/components/auth-screen"
 import { CreateApplicationDialog } from "@/components/create-application-dialog"
+import { TableCardSkeleton } from "@/components/loading-states"
 import {
   NODE_SECTION_LABELS,
   NodeDetailPanel,
@@ -84,6 +84,8 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Table,
   TableBody,
@@ -104,6 +106,7 @@ import type {
   WorkspaceSummary,
 } from "@/lib/api-types"
 import type { ControlPlaneOverview, NodeSnapshot } from "@/lib/control-plane"
+import { cn } from "@/lib/utils"
 
 function formatGiB(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GiB`
@@ -120,6 +123,7 @@ function formatUptime(secs: number): string {
 
 const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
   "team",
+  "security",
   "git",
   "domains",
   "keys",
@@ -293,7 +297,9 @@ export function DashboardShell({
   >([])
   const [services, setServices] = React.useState<ManagedServiceRecord[]>([])
   const [servicesStatus, setServicesStatus] = React.useState<"loading" | "ready" | "error">("loading")
+  const [workspaceStatus, setWorkspaceStatus] = React.useState<"loading" | "ready">("loading")
   const servicesRequest = React.useRef(0)
+  const workspaceRequest = React.useRef(0)
   const [alertEvents, setAlertEvents] = React.useState<AlertEventRecord[]>([])
   const [workspaces, setWorkspaces] = React.useState<WorkspaceSummary[]>([])
   const [newWsOpen, setNewWsOpen] = React.useState(false)
@@ -319,6 +325,7 @@ export function DashboardShell({
 
   const fetchWorkspaceData = React.useCallback(async () => {
     const request = ++servicesRequest.current
+    const wsReq = ++workspaceRequest.current
     const loadServices = async () => {
       try {
         const res = await fetch("/api/upberth/services", { cache: "no-store" })
@@ -332,55 +339,74 @@ export function DashboardShell({
       }
     }
 
-    const [
-      ovRes,
-      nodesRes,
-      projRes,
-      appsRes,
-      depsRes,
-      alertsRes,
-      wsRes,
-    ] = await Promise.all([
-      fetch("/api/overview", { cache: "no-store" }),
-      fetch("/api/upberth/workspace/nodes", { cache: "no-store" }),
-      fetch("/api/upberth/projects", { cache: "no-store" }),
-      fetch("/api/upberth/applications", { cache: "no-store" }),
-      fetch("/api/upberth/deployments?limit=10", { cache: "no-store" }),
-      fetch("/api/upberth/alerts/events", { cache: "no-store" }),
-      fetch("/api/upberth/workspaces", { cache: "no-store" }),
-      loadServices(),
-    ])
+    try {
+      const [
+        ovRes,
+        nodesRes,
+        projRes,
+        appsRes,
+        depsRes,
+        alertsRes,
+        wsRes,
+      ] = await Promise.all([
+        fetch("/api/overview", { cache: "no-store" }),
+        fetch("/api/upberth/workspace/nodes", { cache: "no-store" }),
+        fetch("/api/upberth/projects", { cache: "no-store" }),
+        fetch("/api/upberth/applications", { cache: "no-store" }),
+        fetch("/api/upberth/deployments?limit=10", { cache: "no-store" }),
+        fetch("/api/upberth/alerts/events", { cache: "no-store" }),
+        fetch("/api/upberth/workspaces", { cache: "no-store" }),
+        loadServices(),
+      ])
 
-    if (ovRes.ok) {
-      const nextOv = (await ovRes.json()) as ControlPlaneOverview
-      setOverview(nextOv)
-    }
-    if (nodesRes.ok) {
-      const n = (await nodesRes.json()) as { nodes: NodeSnapshot[] }
-      setNodes(n.nodes)
-    }
-    if (projRes.ok) {
-      const p = (await projRes.json()) as { projects: ProjectRecord[] }
-      setProjects(p.projects)
-      setAppProjectId((prev) => prev || p.projects[0]?.id || "")
-    }
-    if (appsRes.ok) {
-      const a = (await appsRes.json()) as {
-        applications: ApplicationRecord[]
+      if (wsReq !== workspaceRequest.current) return
+
+      const [
+        ovData,
+        nodesData,
+        projData,
+        appsData,
+        depsData,
+        alertsData,
+        wsData,
+      ] = await Promise.all([
+        ovRes.ok
+          ? (ovRes.json() as Promise<ControlPlaneOverview>)
+          : Promise.resolve(null),
+        nodesRes.ok
+          ? (nodesRes.json() as Promise<{ nodes: NodeSnapshot[] }>)
+          : Promise.resolve(null),
+        projRes.ok
+          ? (projRes.json() as Promise<{ projects: ProjectRecord[] }>)
+          : Promise.resolve(null),
+        appsRes.ok
+          ? (appsRes.json() as Promise<{ applications: ApplicationRecord[] }>)
+          : Promise.resolve(null),
+        depsRes.ok
+          ? (depsRes.json() as Promise<{ deployments: DeploymentRecord[] }>)
+          : Promise.resolve(null),
+        alertsRes.ok
+          ? (alertsRes.json() as Promise<{ events: AlertEventRecord[] }>)
+          : Promise.resolve(null),
+        wsRes.ok
+          ? (wsRes.json() as Promise<{ workspaces: WorkspaceSummary[] }>)
+          : Promise.resolve(null),
+      ])
+
+      if (wsReq !== workspaceRequest.current) return
+
+      if (ovData) setOverview(ovData)
+      if (nodesData) setNodes(nodesData.nodes)
+      if (projData) {
+        setProjects(projData.projects)
+        setAppProjectId((prev) => prev || projData.projects[0]?.id || "")
       }
-      setApps(a.applications)
-    }
-    if (depsRes.ok) {
-      const d = (await depsRes.json()) as { deployments: DeploymentRecord[] }
-      setRecentDeployments(d.deployments)
-    }
-    if (alertsRes.ok) {
-      const al = (await alertsRes.json()) as { events: AlertEventRecord[] }
-      setAlertEvents(al.events)
-    }
-    if (wsRes.ok) {
-      const w = (await wsRes.json()) as { workspaces: WorkspaceSummary[] }
-      setWorkspaces(w.workspaces)
+      if (appsData) setApps(appsData.applications)
+      if (depsData) setRecentDeployments(depsData.deployments)
+      if (alertsData) setAlertEvents(alertsData.events)
+      if (wsData) setWorkspaces(wsData.workspaces)
+    } finally {
+      if (wsReq === workspaceRequest.current) setWorkspaceStatus("ready")
     }
   }, [])
 
@@ -533,8 +559,10 @@ export function DashboardShell({
   async function handleLogout() {
     await fetch("/api/upberth/auth/logout", { method: "POST" })
     servicesRequest.current++
+    workspaceRequest.current++
     setServices([])
     setServicesStatus("loading")
+    setWorkspaceStatus("loading")
     setAuth({
       initialized: true,
       user: null,
@@ -550,8 +578,10 @@ export function DashboardShell({
     if (res.ok) {
       const nextAuth = (await res.json()) as AuthState
       servicesRequest.current++
+      workspaceRequest.current++
       setServices([])
       setServicesStatus("loading")
+      setWorkspaceStatus("loading")
       setAuth(nextAuth)
       if (pathname.startsWith("/applications/")) {
         router.push("/applications")
@@ -650,6 +680,31 @@ export function DashboardShell({
   const selectedService = routeServiceId
     ? (services.find((s) => s.id === routeServiceId) ?? null)
     : null
+  const dbState = overview.health?.database
+  const databaseStatus =
+    dbState === "connected"
+      ? {
+          indicator: "connected",
+          label: "Database",
+          className: "text-muted-foreground hover:text-foreground",
+          title: "PostgreSQL connected",
+          description: "Data persists across control plane restarts.",
+        }
+      : dbState === "disabled"
+        ? {
+            indicator: "degraded",
+            label: "In-memory",
+            className: "text-foreground",
+            title: "In-memory storage",
+            description: "Data resets when upberth-server restarts.",
+          }
+        : {
+            indicator: "unknown",
+            label: "Database",
+            className: "text-muted-foreground hover:text-foreground",
+            title: "Database status unknown",
+            description: "Storage mode could not be determined.",
+          }
 
   return (
     <SidebarProvider>
@@ -666,7 +721,7 @@ export function DashboardShell({
         onLogout={() => void handleLogout()}
       />
 
-      <SidebarInset className={activeSection === "applications" && selectedApp ? "md:h-svh md:min-h-[36rem]" : undefined}>
+      <SidebarInset className={cn("min-w-0", activeSection === "applications" && selectedApp && "md:h-svh md:min-h-[36rem]")}>
         <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-between gap-2 border-b bg-background px-4">
           <div className="flex min-w-0 items-center gap-2">
             <SidebarTrigger className="-ml-1" />
@@ -782,13 +837,35 @@ export function DashboardShell({
             </Breadcrumb>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <Badge variant="outline" className="hidden sm:inline-flex">
-              <DatabaseIcon data-icon="inline-start" />
-              Database: {overview.health?.database === "disabled"
-                ? "in-memory (resets on restart)"
-                : (overview.health?.database ?? "unknown")}
-            </Badge>
+          <div className="flex shrink-0 items-center gap-3">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    tabIndex={0}
+                    role="status"
+                    aria-label={databaseStatus.title}
+                    className="hidden cursor-default items-center px-1 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring/50 sm:inline-flex"
+                  >
+                    <StatusIndicator
+                      status={databaseStatus.indicator}
+                      label={databaseStatus.label}
+                      className={cn("transition-colors", databaseStatus.className)}
+                    />
+                  </span>
+                }
+              />
+              <TooltipContent
+                side="bottom"
+                align="end"
+                className="flex-col items-start gap-0.5 py-2"
+              >
+                <span className="font-medium">{databaseStatus.title}</span>
+                <span className="text-background/75">
+                  {databaseStatus.description}
+                </span>
+              </TooltipContent>
+            </Tooltip>
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -799,10 +876,11 @@ export function DashboardShell({
                     onClick={() => void loadWorkspaceData()}
                     disabled={refreshing}
                   >
-                    <RefreshCwIcon
-                      aria-hidden="true"
-                      className={refreshing ? "motion-safe:animate-spin" : undefined}
-                    />
+                    {refreshing ? (
+                      <Spinner aria-hidden="true" />
+                    ) : (
+                      <RefreshCwIcon aria-hidden="true" />
+                    )}
                   </Button>
                 }
               />
@@ -820,6 +898,7 @@ export function DashboardShell({
               recentDeployments={recentDeployments}
               services={services}
               servicesStatus={servicesStatus}
+              workspaceLoading={workspaceStatus === "loading"}
               onRetryServices={() => void loadWorkspaceData()}
               alertEvents={alertEvents}
               fetchedAt={overview.fetchedAt}
@@ -842,6 +921,7 @@ export function DashboardShell({
               projects={projects}
               apps={apps}
               nodes={nodes}
+              workspaceLoading={workspaceStatus === "loading"}
               selectedProjectId={selectedProjectId}
               selectedAppId={selectedApp?.id ?? null}
               onSelectProject={(projectId) => {
@@ -878,6 +958,7 @@ export function DashboardShell({
                 const projId = deleted?.project_id ?? selectedProjectId
                 router.push(projId ? `/applications/${projId}` : "/applications")
               }}
+              onRefreshApps={() => void fetchWorkspaceData()}
             />
           )}
 
@@ -922,7 +1003,14 @@ export function DashboardShell({
 
                 <Card>
                   <CardContent className="pt-4">
-                    {nodes.length === 0 ? (
+                    {workspaceStatus === "loading" && nodes.length === 0 ? (
+                      <TableCardSkeleton
+                        headers={["Node", "Status", "Network", "Platform", "CPU", "Memory", "Uptime"]}
+                        columns={["text", "status", "mono", "mono", "short", "mono", "short"]}
+                        rows={2}
+                        label="Loading nodes…"
+                      />
+                    ) : nodes.length === 0 ? (
                       <Empty className="border">
                         <EmptyHeader>
                           <EmptyMedia variant="icon">
@@ -1080,22 +1168,34 @@ export function DashboardShell({
             ))}
 
           {activeSection === "services" &&
-            (routeServiceId && (!selectedService || servicesStatus === "error") ? (
-              <Alert variant={servicesStatus === "loading" ? "default" : "destructive"}>
+            (routeServiceId && servicesStatus === "loading" && !selectedService ? (
+              <Card role="status" aria-label="Loading service…">
+                <CardContent className="flex flex-col gap-4 pt-6">
+                  <div className="flex items-center gap-3">
+                    <Skeleton className="size-8 shrink-0" />
+                    <div className="flex flex-col gap-1.5">
+                      <Skeleton className="h-5 w-40" />
+                      <Skeleton className="h-3.5 w-56" />
+                    </div>
+                  </div>
+                  <Skeleton className="h-32 w-full" />
+                </CardContent>
+              </Card>
+            ) : routeServiceId && (!selectedService || servicesStatus === "error") ? (
+              <Alert variant="destructive">
                 <AlertTitle>
-                  {servicesStatus === "loading"
-                    ? "Loading service?"
-                    : servicesStatus === "error"
-                      ? "Unable to load service"
-                      : "Service not found in this workspace"}
+                  {servicesStatus === "error"
+                    ? "Unable to load service"
+                    : "Service not found in this workspace"}
                 </AlertTitle>
                 <AlertDescription>
-                  {servicesStatus !== "loading" && (
-                    <div className="flex flex-wrap gap-2">
-                      <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void loadWorkspaceData()}>Retry</Button>
-                      <Button size="sm" variant="outline" render={<Link href="/services" />}>Back to services</Button>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void loadWorkspaceData()}>
+                      {refreshing && <Spinner data-icon="inline-start" />}
+                      Retry
+                    </Button>
+                    <Button size="sm" variant="outline" render={<Link href="/services" />}>Back to services</Button>
+                  </div>
                 </AlertDescription>
               </Alert>
             ) : selectedService ? (

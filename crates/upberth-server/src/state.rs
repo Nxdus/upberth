@@ -4,8 +4,9 @@ use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use upberth_protocol::{
-    AgentHello, ContainerActionResponse, DeployLogChunk, DockerPruneResponse, FanControlResponse,
-    HostMetrics, NodeCapabilities, ProxyControlResponse, ReconcileRoutesResult, ServerMessage,
+    AgentHello, AppTailscaleSidecarResponse, ContainerActionResponse, DeployLogChunk,
+    DockerPruneResponse, FanControlResponse, HostMetrics, NodeCapabilities, ProxyControlResponse,
+    ReconcileRoutesResult, ServerMessage, TailscaleControlResponse, TailscaleStatus,
 };
 use uuid::Uuid;
 
@@ -16,6 +17,7 @@ use crate::{
     github::{GitHubStore, PendingManifestState},
     ops_store::OpsStore,
     repo::Repository,
+    tailscale_sidecar::TailscaleSidecarStore,
     team_store::{AuditLogRecord, TeamStore},
 };
 
@@ -59,6 +61,13 @@ pub struct TerminalTicket {
     pub expires_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct RouteReconcileState {
+    pub status: String,
+    pub error: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<ServerConfig>,
@@ -67,6 +76,7 @@ pub struct AppState {
     pub team: TeamStore,
     pub github: GitHubStore,
     pub domains: DomainStore,
+    pub sidecars: TailscaleSidecarStore,
     pub secrets: SecretBox,
     pub nodes: Arc<RwLock<HashMap<Uuid, NodeSnapshot>>>,
     pub bootstrap_nodes: Arc<RwLock<std::collections::HashSet<Uuid>>>,
@@ -76,7 +86,11 @@ pub struct AppState {
     pub pending_prunes: Arc<RwLock<HashMap<Uuid, oneshot::Sender<DockerPruneResponse>>>>,
     pub pending_proxy_controls: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ProxyControlResponse>>>>,
     pub pending_fan_controls: Arc<RwLock<HashMap<Uuid, oneshot::Sender<FanControlResponse>>>>,
+    pub pending_tailscale_controls:
+        Arc<RwLock<HashMap<Uuid, oneshot::Sender<TailscaleControlResponse>>>>,
+    pub pending_sidecars: Arc<RwLock<HashMap<Uuid, oneshot::Sender<AppTailscaleSidecarResponse>>>>,
     pub pending_reconciles: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ReconcileRoutesResult>>>>,
+    pub route_reconcile_state: Arc<RwLock<HashMap<Uuid, RouteReconcileState>>>,
     pub terminal_sessions: Arc<RwLock<HashMap<Uuid, mpsc::UnboundedSender<TerminalRelayMessage>>>>,
     pub terminal_tickets: Arc<RwLock<HashMap<String, TerminalTicket>>>,
     pub pending_github_manifests: Arc<RwLock<HashMap<String, PendingManifestState>>>,
@@ -89,6 +103,7 @@ impl AppState {
         let team = TeamStore::from_pool(repo.pg_pool());
         let github = GitHubStore::from_pool(repo.pg_pool());
         let domains = DomainStore::from_pool(repo.pg_pool());
+        let sidecars = TailscaleSidecarStore::from_pool(repo.pg_pool());
         Self {
             config: Arc::new(config),
             repo,
@@ -96,6 +111,7 @@ impl AppState {
             team,
             github,
             domains,
+            sidecars,
             secrets,
             nodes: Arc::new(RwLock::new(HashMap::new())),
             bootstrap_nodes: Arc::new(RwLock::new(std::collections::HashSet::new())),
@@ -105,7 +121,10 @@ impl AppState {
             pending_prunes: Arc::new(RwLock::new(HashMap::new())),
             pending_proxy_controls: Arc::new(RwLock::new(HashMap::new())),
             pending_fan_controls: Arc::new(RwLock::new(HashMap::new())),
+            pending_tailscale_controls: Arc::new(RwLock::new(HashMap::new())),
+            pending_sidecars: Arc::new(RwLock::new(HashMap::new())),
             pending_reconciles: Arc::new(RwLock::new(HashMap::new())),
+            route_reconcile_state: Arc::new(RwLock::new(HashMap::new())),
             terminal_sessions: Arc::new(RwLock::new(HashMap::new())),
             terminal_tickets: Arc::new(RwLock::new(HashMap::new())),
             pending_github_manifests: Arc::new(RwLock::new(HashMap::new())),
@@ -279,6 +298,117 @@ impl AppState {
         {
             let _ = tx.send(resp);
         }
+    }
+
+    pub async fn register_pending_tailscale_control(
+        &self,
+        request_id: Uuid,
+    ) -> oneshot::Receiver<TailscaleControlResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_tailscale_controls
+            .write()
+            .await
+            .insert(request_id, tx);
+        rx
+    }
+
+    pub async fn resolve_pending_tailscale_control(&self, resp: TailscaleControlResponse) {
+        if let Some(tx) = self
+            .pending_tailscale_controls
+            .write()
+            .await
+            .remove(&resp.request_id)
+        {
+            let _ = tx.send(resp);
+        }
+    }
+
+    pub async fn register_pending_sidecar(
+        &self,
+        request_id: Uuid,
+    ) -> oneshot::Receiver<AppTailscaleSidecarResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_sidecars
+            .write()
+            .await
+            .insert(request_id, tx);
+        rx
+    }
+
+    pub async fn resolve_pending_sidecar(&self, resp: AppTailscaleSidecarResponse) {
+        if let Some(tx) = self
+            .pending_sidecars
+            .write()
+            .await
+            .remove(&resp.request_id)
+        {
+            let _ = tx.send(resp);
+        }
+    }
+
+    pub async fn set_node_tailscale_status(&self, node_id: Uuid, status: TailscaleStatus) {
+        if let Some(node) = self.nodes.write().await.get_mut(&node_id) {
+            if let Some(metrics) = node.metrics.as_mut() {
+                metrics.tailscale = Some(status);
+            }
+        }
+    }
+
+    pub async fn record_reconcile_outcome(&self, route_ids: &[Uuid], res: &ReconcileRoutesResult) {
+        let now = Utc::now();
+        let mut map = self.route_reconcile_state.write().await;
+        for id in route_ids {
+            if let Some(err) = res.route_errors.get(id) {
+                map.insert(
+                    *id,
+                    RouteReconcileState {
+                        status: "error".into(),
+                        error: Some(err.clone()),
+                        updated_at: now,
+                    },
+                );
+            } else if res.success || !res.route_errors.is_empty() {
+                map.insert(
+                    *id,
+                    RouteReconcileState {
+                        status: "active".into(),
+                        error: None,
+                        updated_at: now,
+                    },
+                );
+            } else {
+                map.insert(
+                    *id,
+                    RouteReconcileState {
+                        status: "error".into(),
+                        error: res.error.clone(),
+                        updated_at: now,
+                    },
+                );
+            }
+        }
+        for (id, err) in &res.route_errors {
+            map.insert(
+                *id,
+                RouteReconcileState {
+                    status: "error".into(),
+                    error: Some(err.clone()),
+                    updated_at: now,
+                },
+            );
+        }
+    }
+
+    pub async fn clear_route_reconcile_state(&self, route_id: Uuid) {
+        self.route_reconcile_state.write().await.remove(&route_id);
+    }
+
+    pub async fn get_route_reconcile_state(&self, route_id: Uuid) -> Option<RouteReconcileState> {
+        self.route_reconcile_state
+            .read()
+            .await
+            .get(&route_id)
+            .cloned()
     }
 
     pub async fn register_pending_reconcile(

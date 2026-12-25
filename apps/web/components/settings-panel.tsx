@@ -24,6 +24,11 @@ import {
 
 import { DomainSetup } from "@/components/domain-setup"
 import { GitSourcesSection } from "@/components/git-sources-section"
+import { SecuritySettingsSection } from "@/components/security-settings-section"
+import {
+  TableCardSkeleton,
+  TableRowsSkeleton,
+} from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
 import {
   AlertDialog,
@@ -71,6 +76,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Table,
   TableBody,
@@ -91,6 +98,7 @@ import { cn } from "@/lib/utils"
 
 export type SettingsSection =
   | "team"
+  | "security"
   | "git"
   | "domains"
   | "keys"
@@ -99,6 +107,7 @@ export type SettingsSection =
 
 export const SETTINGS_SECTION_LABELS: Record<SettingsSection, string> = {
   team: "Team & RBAC",
+  security: "Security & 2FA",
   git: "Git Sources",
   domains: "Domains",
   keys: "API Keys & CLI",
@@ -153,6 +162,7 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>
 }> = [
   { id: "team", label: SETTINGS_SECTION_LABELS.team, icon: UsersIcon },
+  { id: "security", label: SETTINGS_SECTION_LABELS.security, icon: ShieldIcon },
   { id: "git", label: SETTINGS_SECTION_LABELS.git, icon: GitBranchIcon },
   { id: "domains", label: SETTINGS_SECTION_LABELS.domains, icon: GlobeIcon },
   { id: "keys", label: SETTINGS_SECTION_LABELS.keys, icon: KeyRoundIcon },
@@ -178,6 +188,7 @@ export function SettingsPanel({
   const [auditLogs, setAuditLogs] = React.useState<AuditLogRecord[]>([])
   const [versionInfo, setVersionInfo] =
     React.useState<SystemVersionInfo | null>(null)
+  const [loading, setLoading] = React.useState(true)
 
   // Invite modal state
   const [inviteOpen, setInviteOpen] = React.useState(false)
@@ -211,37 +222,41 @@ export function SettingsPanel({
   const [auditFilter, setAuditFilter] = React.useState("")
 
   const loadSettings = React.useCallback(async () => {
-    const [memRes, invRes, keyRes, audRes, verRes] = await Promise.all([
-      fetch("/api/upberth/workspace/members", { cache: "no-store" }),
-      fetch("/api/upberth/workspace/invitations", { cache: "no-store" }),
-      fetch("/api/upberth/api-keys", { cache: "no-store" }),
-      fetch("/api/upberth/audit-logs?limit=50", { cache: "no-store" }),
-      fetch("/api/upberth/system/version", { cache: "no-store" }),
-    ])
+    try {
+      const [memRes, invRes, keyRes, audRes, verRes] = await Promise.all([
+        fetch("/api/upberth/workspace/members", { cache: "no-store" }),
+        fetch("/api/upberth/workspace/invitations", { cache: "no-store" }),
+        fetch("/api/upberth/api-keys", { cache: "no-store" }),
+        fetch("/api/upberth/audit-logs?limit=50", { cache: "no-store" }),
+        fetch("/api/upberth/system/version", { cache: "no-store" }),
+      ])
 
-    if (memRes.ok) {
-      setMembers(
-        ((await memRes.json()) as { members: WorkspaceMemberRecord[] }).members
-      )
-    }
-    if (invRes.ok) {
-      setInvitations(
-        ((await invRes.json()) as { invitations: InvitationRecord[] })
-          .invitations
-      )
-    }
-    if (keyRes.ok) {
-      setApiKeys(
-        ((await keyRes.json()) as { api_keys: ApiKeyPublic[] }).api_keys
-      )
-    }
-    if (audRes.ok) {
-      setAuditLogs(
-        ((await audRes.json()) as { audit_logs: AuditLogRecord[] }).audit_logs
-      )
-    }
-    if (verRes.ok) {
-      setVersionInfo((await verRes.json()) as SystemVersionInfo)
+      if (memRes.ok) {
+        setMembers(
+          ((await memRes.json()) as { members: WorkspaceMemberRecord[] }).members
+        )
+      }
+      if (invRes.ok) {
+        setInvitations(
+          ((await invRes.json()) as { invitations: InvitationRecord[] })
+            .invitations
+        )
+      }
+      if (keyRes.ok) {
+        setApiKeys(
+          ((await keyRes.json()) as { api_keys: ApiKeyPublic[] }).api_keys
+        )
+      }
+      if (audRes.ok) {
+        setAuditLogs(
+          ((await audRes.json()) as { audit_logs: AuditLogRecord[] }).audit_logs
+        )
+      }
+      if (verRes.ok) {
+        setVersionInfo((await verRes.json()) as SystemVersionInfo)
+      }
+    } finally {
+      setLoading(false)
     }
   }, [])
 
@@ -444,8 +459,13 @@ export function SettingsPanel({
           {activeSection === "team" && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-heading text-sm font-medium">
-                  Members ({members.length})
+                <h2 className="inline-flex items-center gap-2 font-heading text-sm font-medium">
+                  <span>Members</span>
+                  {loading && members.length === 0 ? (
+                    <Skeleton className="h-4 w-7" />
+                  ) : (
+                    <span>({members.length})</span>
+                  )}
                 </h2>
                 <Button size="sm" onClick={() => setInviteOpen(true)}>
                   <UserPlusIcon data-icon="inline-start" />
@@ -453,7 +473,7 @@ export function SettingsPanel({
                 </Button>
               </div>
 
-              <div className="border bg-card">
+              <div className="overflow-x-auto border bg-card">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -464,7 +484,13 @@ export function SettingsPanel({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {members.map((m) => (
+                    {loading && members.length === 0 ? (
+                      <TableRowsSkeleton
+                        columns={["avatar", "badge", "mono", "action"]}
+                        rows={3}
+                      />
+                    ) : (
+                    members.map((m) => (
                       <TableRow key={m.user_id}>
                         <TableCell>
                           <div className="flex items-center gap-2.5">
@@ -526,7 +552,8 @@ export function SettingsPanel({
                           )}
                         </TableCell>
                       </TableRow>
-                    ))}
+                    ))
+                    )}
                   </TableBody>
                 </Table>
               </div>
@@ -590,7 +617,14 @@ export function SettingsPanel({
                 </Button>
               </div>
 
-              {apiKeys.length === 0 ? (
+              {loading && apiKeys.length === 0 ? (
+                <TableCardSkeleton
+                  headers={["Name", "Prefix", "Role", "Last Used", "Status", ""]}
+                  columns={["text", "mono", "badge", "mono", "status", "action"]}
+                  rows={2}
+                  label="Loading API keys…"
+                />
+              ) : apiKeys.length === 0 ? (
                 <Empty className="border bg-card py-10">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
@@ -733,7 +767,14 @@ export function SettingsPanel({
                 </div>
               </div>
 
-              {filteredAuditLogs.length === 0 ? (
+              {loading && auditLogs.length === 0 ? (
+                <TableCardSkeleton
+                  headers={["Time", "Action", "Target", "Details"]}
+                  columns={["mono", "badge", "mono", "text"]}
+                  rows={5}
+                  label="Loading audit logs…"
+                />
+              ) : filteredAuditLogs.length === 0 ? (
                 <Empty className="border bg-card py-10">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
@@ -747,7 +788,7 @@ export function SettingsPanel({
                   </EmptyHeader>
                 </Empty>
               ) : (
-                <div className="border bg-card">
+                <div className="overflow-x-auto border bg-card">
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -783,6 +824,9 @@ export function SettingsPanel({
             </>
           )}
 
+          {/* SECURITY & 2FA */}
+          {activeSection === "security" && <SecuritySettingsSection />}
+
           {/* GIT SOURCES */}
           {activeSection === "git" && <GitSourcesSection />}
 
@@ -803,9 +847,13 @@ export function SettingsPanel({
                     <ServerIcon className="size-3.5" />
                   </div>
                   <div className="flex flex-col gap-0.5">
-                    <span className="font-heading text-xl font-semibold tabular-nums">
-                      v{versionInfo?.server_version ?? "0.1.0"}
-                    </span>
+                    {loading && !versionInfo ? (
+                      <Skeleton className="h-6 w-20" />
+                    ) : (
+                      <span className="font-heading text-xl font-semibold tabular-nums">
+                        v{versionInfo?.server_version ?? "0.1.0"}
+                      </span>
+                    )}
                     <span className="font-mono text-xs text-muted-foreground">
                       upberth-server
                     </span>
@@ -818,9 +866,13 @@ export function SettingsPanel({
                     <NetworkIcon className="size-3.5" />
                   </div>
                   <div className="flex flex-col gap-0.5">
-                    <span className="font-heading text-xl font-semibold tabular-nums">
-                      v{versionInfo?.protocol_version ?? 1}
-                    </span>
+                    {loading && !versionInfo ? (
+                      <Skeleton className="h-6 w-12" />
+                    ) : (
+                      <span className="font-heading text-xl font-semibold tabular-nums">
+                        v{versionInfo?.protocol_version ?? 1}
+                      </span>
+                    )}
                     <span className="font-mono text-xs text-muted-foreground">
                       Agent WebSocket
                     </span>
@@ -833,9 +885,13 @@ export function SettingsPanel({
                     <ScaleIcon className="size-3.5" />
                   </div>
                   <div className="flex flex-col gap-0.5">
-                    <span className="font-heading text-xl font-semibold">
-                      {versionInfo?.license ?? "AGPL-3.0-only"}
-                    </span>
+                    {loading && !versionInfo ? (
+                      <Skeleton className="h-6 w-32" />
+                    ) : (
+                      <span className="font-heading text-xl font-semibold">
+                        {versionInfo?.license ?? "AGPL-3.0-only"}
+                      </span>
+                    )}
                     <span className="font-mono text-xs text-muted-foreground">
                       Open Source
                     </span>
@@ -848,7 +904,14 @@ export function SettingsPanel({
                   Connected Agents
                 </h3>
 
-                {!versionInfo || versionInfo.agents.length === 0 ? (
+                {loading && !versionInfo ? (
+                  <TableCardSkeleton
+                    headers={["Node", "Agent Version", "Compatibility", "Status"]}
+                    columns={["text", "mono", "text", "status"]}
+                    rows={2}
+                    label="Loading connected agents…"
+                  />
+                ) : !versionInfo || versionInfo.agents.length === 0 ? (
                   <Empty className="border bg-card py-10">
                     <EmptyHeader>
                       <EmptyMedia variant="icon">
@@ -866,6 +929,7 @@ export function SettingsPanel({
                           <TableHead>Agent Version</TableHead>
                           <TableHead>Compatibility</TableHead>
                           <TableHead>Status</TableHead>
+                          <TableHead className="w-24" />
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -899,6 +963,44 @@ export function SettingsPanel({
                               </TableCell>
                               <TableCell>
                                 <StatusIndicator status={a.status} />
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  disabled={a.status !== "online"}
+                                  onClick={async () => {
+                                    const res = await fetch(
+                                      `/api/upberth/nodes/${a.node_id}/update-agent`,
+                                      {
+                                        method: "POST",
+                                        headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({
+                                          target_version: versionInfo.server_version,
+                                        }),
+                                      }
+                                    )
+                                    const data = (await res.json().catch(() => ({}))) as {
+                                      error?: string
+                                    }
+                                    if (res.ok) {
+                                      toast.add({
+                                        type: "success",
+                                        title: "Agent update dispatched",
+                                        description: `${a.node_name} -> v${versionInfo.server_version}`,
+                                      })
+                                    } else {
+                                      toast.add({
+                                        type: "error",
+                                        title: "Agent update failed",
+                                        description: data.error,
+                                      })
+                                    }
+                                  }}
+                                >
+                                  <DownloadIcon data-icon="inline-start" />
+                                  Update
+                                </Button>
                               </TableCell>
                             </TableRow>
                           )
@@ -964,8 +1066,12 @@ export function SettingsPanel({
                 Cancel
               </Button>
               <Button type="submit" size="sm" disabled={inviting}>
-                <UserPlusIcon data-icon="inline-start" />
-                {inviting ? "Creating..." : "Create Invite"}
+                {inviting ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <UserPlusIcon data-icon="inline-start" />
+                )}
+                {inviting ? "Creating…" : "Create Invite"}
               </Button>
             </DialogFooter>
           </form>
@@ -1024,8 +1130,12 @@ export function SettingsPanel({
                 Cancel
               </Button>
               <Button type="submit" size="sm" disabled={creatingKey}>
-                <PlusIcon data-icon="inline-start" />
-                {creatingKey ? "Generating..." : "Generate Key"}
+                {creatingKey ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <PlusIcon data-icon="inline-start" />
+                )}
+                {creatingKey ? "Generating…" : "Generate Key"}
               </Button>
             </DialogFooter>
           </form>
@@ -1139,7 +1249,8 @@ export function SettingsPanel({
               disabled={removingMember}
               onClick={() => void handleRemoveMember()}
             >
-              {removingMember ? "Removing..." : "Remove Member"}
+              {removingMember && <Spinner data-icon="inline-start" />}
+              {removingMember ? "Removing…" : "Remove Member"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1172,7 +1283,8 @@ export function SettingsPanel({
               disabled={revokingKey}
               onClick={() => void handleRevokeKey()}
             >
-              {revokingKey ? "Revoking..." : "Revoke Key"}
+              {revokingKey && <Spinner data-icon="inline-start" />}
+              {revokingKey ? "Revoking…" : "Revoke Key"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

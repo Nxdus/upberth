@@ -1,7 +1,7 @@
-const ANSI_COLOR = new RegExp("\\u001b\\[[0-9;:]*m", "g")
+const ANSI_ESCAPE = new RegExp("\\u001b\\[[0-9;?]*[ -/]*[@-~]", "g")
 
 export function stripLogColors(line: string) {
-  return line.replace(ANSI_COLOR, "")
+  return line.replace(ANSI_ESCAPE, "")
 }
 
 function severityColor(level: unknown): string | undefined {

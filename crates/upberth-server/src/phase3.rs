@@ -20,11 +20,12 @@ use crate::{
     models::EncryptedSecret,
     notifier::send_notification,
     ops_store::{
-        AlertEventRecord, AlertRuleRecord, BackupPolicyRecord, BackupRunRecord,
-        DockerCleanupPolicyRecord, ManagedServiceRecord, MetricSampleRecord,
+        AlertEventRecord, AlertRuleRecord, BackupPolicyRecord, BackupPolicyWithSecrets,
+        BackupRunRecord, DockerCleanupPolicyRecord, ManagedServiceRecord, MetricSampleRecord,
         NotificationChannelPublic, NotificationChannelRow, ServiceConfigUpdate,
     },
     repo::slugify,
+    s3::{self, S3Credentials, S3Target},
     state::AppState,
 };
 
@@ -551,6 +552,9 @@ pub struct CreateBackupPolicyRequest {
     pub s3_endpoint: Option<String>,
     pub s3_bucket: String,
     pub s3_prefix: Option<String>,
+    pub s3_region: Option<String>,
+    pub s3_access_key: Option<String>,
+    pub s3_secret_key: Option<String>,
     pub s3_secret: Option<String>,
 }
 
@@ -578,6 +582,27 @@ pub async fn create_backup_policy(
         ));
     }
 
+    let schedule_cron = body
+        .schedule_cron
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "0 2 * * *".into());
+    if let Err(err) = validate_cron_expr(&schedule_cron) {
+        return Err(err_json(StatusCode::BAD_REQUEST, err));
+    }
+
+    let s3_prefix = {
+        let mut p = body
+            .s3_prefix
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "upberth-backups/".into());
+        if !p.ends_with('/') {
+            p.push('/');
+        }
+        p
+    };
+
     let _svc = state
         .ops
         .get_service_with_secrets(sess.workspace.id, body.service_id)
@@ -586,7 +611,30 @@ pub async fn create_backup_policy(
         .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Target managed service not found"))?;
 
     let id = Uuid::new_v4();
-    let encrypted_creds = match body.s3_secret.filter(|s| !s.trim().is_empty()) {
+    let has_ak = body
+        .s3_access_key
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+    let has_sk = body
+        .s3_secret_key
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
+
+    let secret_payload = if has_ak || has_sk {
+        let creds = S3Credentials::from_parts(
+            body.s3_access_key.unwrap_or_default(),
+            body.s3_secret_key.unwrap_or_default(),
+            body.s3_region,
+        )
+        .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+        Some(serde_json::to_string(&creds).map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?)
+    } else {
+        body.s3_secret.filter(|s| !s.trim().is_empty())
+    };
+
+    let encrypted_creds = match secret_payload {
         Some(secret) => {
             let aad = format!("{}:{}:s3_creds", sess.workspace.id, id);
             let (ciphertext, nonce) = state
@@ -603,17 +651,14 @@ pub async fn create_backup_policy(
         workspace_id: sess.workspace.id,
         service_id: body.service_id,
         name: body.name.trim().into(),
-        schedule_cron: body
-            .schedule_cron
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "0 2 * * *".into()),
+        schedule_cron,
         retention_count: body.retention_count.unwrap_or(7).clamp(1, 365),
-        s3_endpoint: body.s3_endpoint.filter(|s| !s.trim().is_empty()),
+        s3_endpoint: body
+            .s3_endpoint
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
         s3_bucket: body.s3_bucket.trim().into(),
-        s3_prefix: body
-            .s3_prefix
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "upberth-backups/".into()),
+        s3_prefix,
         enabled: true,
         created_at: Utc::now(),
     };
@@ -643,29 +688,63 @@ pub async fn delete_backup_policy(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn trigger_backup_policy(
-    AuthUser(sess): AuthUser,
-    Path(policy_id): Path<Uuid>,
-    State(state): State<AppState>,
-) -> Result<(StatusCode, Json<BackupRunRecord>), ApiErr> {
-    let policy = state
-        .ops
-        .get_backup_policy(sess.workspace.id, policy_id)
-        .await
-        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
-        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Backup policy not found"))?;
+fn decrypt_policy_s3_creds(
+    state: &AppState,
+    pws: &BackupPolicyWithSecrets,
+) -> Result<Option<S3Credentials>, String> {
+    let Some(creds) = &pws.s3_creds else {
+        return Ok(None);
+    };
+    let aad = format!("{}:{}:s3_creds", pws.record.workspace_id, pws.record.id);
+    let raw = state
+        .secrets
+        .decrypt(&creds.ciphertext, &creds.nonce, &aad)?;
+    Ok(Some(S3Credentials::parse_stored(&raw)?))
+}
 
+fn presign_for_policy(
+    state: &AppState,
+    pws: &BackupPolicyWithSecrets,
+    method: &str,
+    object_key: &str,
+    expires_secs: u32,
+) -> Result<Option<String>, String> {
+    let Some(creds) = decrypt_policy_s3_creds(state, pws)? else {
+        return Ok(None);
+    };
+    let target = S3Target {
+        endpoint: pws.record.s3_endpoint.as_deref(),
+        bucket: &pws.record.s3_bucket,
+        key: object_key,
+        creds: &creds,
+    };
+    Ok(Some(s3::presign_url(
+        method,
+        &target,
+        expires_secs,
+        Utc::now(),
+    )?))
+}
+
+pub async fn dispatch_backup_policy(
+    state: &AppState,
+    pws: BackupPolicyWithSecrets,
+) -> Result<BackupRunRecord, String> {
     let svc = state
         .ops
-        .get_service_with_secrets(sess.workspace.id, policy.service_id)
-        .await
-        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
-        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Target service not found"))?;
+        .get_service_with_secrets(pws.record.workspace_id, pws.record.service_id)
+        .await?
+        .ok_or_else(|| "Target service not found".to_string())?;
 
+    let prefix = if pws.record.s3_prefix.is_empty() || pws.record.s3_prefix.ends_with('/') {
+        pws.record.s3_prefix.clone()
+    } else {
+        format!("{}/", pws.record.s3_prefix)
+    };
     let run_id = Uuid::new_v4();
     let object_key = format!(
         "{}{}/{}.dump",
-        policy.s3_prefix,
+        prefix,
         svc.record.slug,
         Utc::now().format("%Y%m%dT%H%M%SZ")
     );
@@ -673,8 +752,8 @@ pub async fn trigger_backup_policy(
         .ops
         .create_backup_run(BackupRunRecord {
             id: run_id,
-            workspace_id: sess.workspace.id,
-            policy_id,
+            workspace_id: pws.record.workspace_id,
+            policy_id: pws.record.id,
             service_id: svc.record.id,
             status: "running".into(),
             object_key: object_key.clone(),
@@ -685,8 +764,24 @@ pub async fn trigger_backup_policy(
             started_at: Utc::now(),
             finished_at: None,
         })
-        .await
-        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        .await?;
+
+    let upload_url = match presign_for_policy(state, &pws, "PUT", &object_key, 900) {
+        Ok(url) => url,
+        Err(err) => {
+            let _ = state
+                .ops
+                .finish_backup_run(run_id, false, 0, None, None, Some(&err))
+                .await;
+            return Ok(state
+                .ops
+                .get_backup_run(pws.record.workspace_id, run_id)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(run));
+        }
+    };
 
     if let Some(node_id) = svc.record.node_id {
         let cmd = ServerMessage::RunBackup(Box::new(BackupRunCommand {
@@ -696,7 +791,7 @@ pub async fn trigger_backup_policy(
             username: svc.record.username,
             database_name: svc.record.database_name,
             object_key,
-            upload_url: None,
+            upload_url,
         }));
         if let Err(err) = state.send_to_node(node_id, cmd).await {
             let _ = state
@@ -718,13 +813,30 @@ pub async fn trigger_backup_policy(
             .await;
     }
 
-    let fresh = state
+    Ok(state
         .ops
-        .get_backup_run(sess.workspace.id, run_id)
+        .get_backup_run(pws.record.workspace_id, run_id)
         .await
         .ok()
         .flatten()
-        .unwrap_or(run);
+        .unwrap_or(run))
+}
+
+pub async fn trigger_backup_policy(
+    AuthUser(sess): AuthUser,
+    Path(policy_id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<(StatusCode, Json<BackupRunRecord>), ApiErr> {
+    let pws = state
+        .ops
+        .get_backup_policy_with_secrets(sess.workspace.id, policy_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Backup policy not found"))?;
+
+    let fresh = dispatch_backup_policy(&state, pws)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     Ok((StatusCode::ACCEPTED, Json(fresh)))
 }
@@ -769,6 +881,24 @@ pub async fn restore_backup_run(
         return Err(err_json(StatusCode::BAD_REQUEST, "Service has no target node"));
     };
 
+    let download_url = match state
+        .ops
+        .get_backup_policy_with_secrets(sess.workspace.id, run.policy_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+    {
+        Some(pws) => presign_for_policy(&state, &pws, "GET", &run.object_key, 900)
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?,
+        None => None,
+    };
+
+    if run.local_path.is_none() && download_url.is_none() {
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            "Backup run has neither a local archive path nor S3 credentials for restore",
+        ));
+    }
+
     let request_id = Uuid::new_v4();
     let cmd = ServerMessage::RestoreBackup(Box::new(BackupRestoreCommand {
         request_id,
@@ -778,7 +908,7 @@ pub async fn restore_backup_run(
         username: svc.record.username,
         database_name: svc.record.database_name,
         local_path: run.local_path,
-        download_url: None,
+        download_url,
     }));
 
     state
@@ -1062,6 +1192,115 @@ pub fn cron_matches_utc(expr: &str, dt: DateTime<Utc>) -> bool {
 }
 
 /// Spawns a background task that evaluates enabled Docker cleanup policies every minute.
+pub async fn enforce_backup_retention(state: &AppState, run_id: Uuid) -> usize {
+    let Ok(Some(run)) = state.ops.get_backup_run_by_id(run_id).await else {
+        return 0;
+    };
+    let Ok(Some(pws)) = state
+        .ops
+        .get_backup_policy_with_secrets_by_id(run.policy_id)
+        .await
+    else {
+        return 0;
+    };
+    let keep = pws.record.retention_count.max(1) as usize;
+    let Ok(succeeded) = state
+        .ops
+        .list_succeeded_backup_runs_for_policy(run.policy_id)
+        .await
+    else {
+        return 0;
+    };
+    if succeeded.len() <= keep {
+        return 0;
+    }
+
+    let s3_creds = match decrypt_policy_s3_creds(state, &pws) {
+        Ok(c) => c,
+        Err(err) => {
+            tracing::warn!(policy_id = %pws.record.id, error = %err, "Failed decrypting S3 credentials during retention prune");
+            None
+        }
+    };
+
+    let mut pruned = 0usize;
+    for old in succeeded.into_iter().skip(keep) {
+        if let Some(creds) = &s3_creds {
+            let target = S3Target {
+                endpoint: pws.record.s3_endpoint.as_deref(),
+                bucket: &pws.record.s3_bucket,
+                key: &old.object_key,
+                creds,
+            };
+            if let Err(err) = s3::delete_object(&target).await {
+                tracing::warn!(
+                    run_id = %old.id,
+                    object_key = %old.object_key,
+                    error = %err,
+                    "Failed deleting expired S3 backup object"
+                );
+            }
+        }
+        if state.ops.delete_backup_run(old.id).await.unwrap_or(false) {
+            pruned += 1;
+        }
+    }
+    pruned
+}
+
+pub fn spawn_backup_scheduler(state: AppState) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            let now = Utc::now();
+            let policies = match state.ops.list_enabled_backup_policies().await {
+                Ok(p) => p,
+                Err(_) => continue,
+            };
+
+            for (pws, last_run_at) in policies {
+                if !cron_matches_utc(&pws.record.schedule_cron, now) {
+                    continue;
+                }
+                if let Some(last) = last_run_at {
+                    if (now - last).num_seconds() < 55 {
+                        continue;
+                    }
+                }
+
+                let Ok(Some(svc)) = state
+                    .ops
+                    .get_service_with_secrets(pws.record.workspace_id, pws.record.service_id)
+                    .await
+                else {
+                    continue;
+                };
+                let Some(node_id) = svc.record.node_id else {
+                    continue;
+                };
+                let is_online = state
+                    .nodes
+                    .read()
+                    .await
+                    .get(&node_id)
+                    .map(|n| n.status == crate::state::NodeStatus::Online)
+                    .unwrap_or(false);
+                if !is_online {
+                    continue;
+                }
+
+                let st = state.clone();
+                tokio::spawn(async move {
+                    if let Err(err) = dispatch_backup_policy(&st, pws).await {
+                        tracing::warn!(error = %err, "Scheduled backup dispatch failed");
+                    }
+                });
+            }
+        }
+    });
+}
+
 pub fn spawn_cleanup_scheduler(state: AppState) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
@@ -1524,6 +1763,7 @@ mod tests {
                 agent_token: "test-token".into(),
                 heartbeat_interval_secs: 5,
                 secure_cookies: false,
+                ..ServerConfig::test_default()
             },
             Repository::in_memory(),
         )
@@ -1948,5 +2188,155 @@ mod tests {
             .unwrap()
             .ends_with(":5432/analytics"));
         assert!(!conn["password"].as_str().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn backup_cron_validation_presign_and_retention_work() {
+        use super::{enforce_backup_retention, presign_for_policy, BackupRunRecord, Utc};
+        let state = test_state();
+        let app = build_router(state.clone());
+
+        let setup_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/auth/setup")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"email":"bk@example.com","display_name":"BK","password":"password123","workspace_name":"BK"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cookie = setup_res
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        let svc_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/services")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"name":"main-pg","kind":"postgres"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let svc: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(svc_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let svc_id = Uuid::parse_str(svc["id"].as_str().unwrap()).unwrap();
+
+        // Invalid cron rejected
+        let bad_cron_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/backups/policies")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"service_id":"{svc_id}","name":"Bad","s3_bucket":"bk","schedule_cron":"not-a-cron"}}"#
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_cron_res.status(), StatusCode::BAD_REQUEST);
+
+        // Policy with S3 creds creates presigned URLs & enforces retention
+        let pol_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/backups/policies")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"service_id":"{svc_id}","name":"PG S3","s3_bucket":"my-bk","s3_prefix":"daily","s3_endpoint":"http://127.0.0.1:18333","s3_region":"us-east-1","s3_access_key":"ak","s3_secret_key":"sk","schedule_cron":"0 3 * * *","retention_count":2}}"#
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(pol_res.status(), StatusCode::CREATED);
+        let pol: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(pol_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let pol_id = Uuid::parse_str(pol["id"].as_str().unwrap()).unwrap();
+        let ws_id = Uuid::parse_str(pol["workspace_id"].as_str().unwrap()).unwrap();
+        assert_eq!(pol["s3_prefix"], "daily/");
+
+        let pws = state
+            .ops
+            .get_backup_policy_with_secrets(ws_id, pol_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let put_url = presign_for_policy(&state, &pws, "PUT", "daily/main-pg/1.dump", 900)
+            .unwrap()
+            .expect("should presign PUT URL");
+        assert!(put_url.starts_with("http://127.0.0.1:18333/my-bk/daily/main-pg/1.dump?"));
+        assert!(put_url.contains("X-Amz-Signature="));
+
+        // Seed 3 succeeded runs and verify retention=2 prunes the oldest
+        let base = Utc::now();
+        let mut ids = Vec::new();
+        for i in 0..3 {
+            let rid = Uuid::new_v4();
+            ids.push(rid);
+            state
+                .ops
+                .create_backup_run(BackupRunRecord {
+                    id: rid,
+                    workspace_id: ws_id,
+                    policy_id: pol_id,
+                    service_id: svc_id,
+                    status: "running".into(),
+                    object_key: format!("daily/main-pg/{i}.dump"),
+                    local_path: None,
+                    size_bytes: 0,
+                    sha256: None,
+                    error_message: None,
+                    started_at: base + chrono::Duration::seconds(i),
+                    finished_at: None,
+                })
+                .await
+                .unwrap();
+            state
+                .ops
+                .finish_backup_run(rid, true, 128, Some("deadbeef"), None, None)
+                .await
+                .unwrap();
+        }
+        let pruned = enforce_backup_retention(&state, ids[2]).await;
+        assert_eq!(pruned, 1);
+        let remaining = state
+            .ops
+            .list_succeeded_backup_runs_for_policy(pol_id)
+            .await
+            .unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().all(|r| r.id != ids[0]));
     }
 }

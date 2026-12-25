@@ -140,6 +140,12 @@ pub struct RouteRecord {
     pub exposure_mode: RouteExposureMode,
     pub listen_port: Option<u16>,
     pub tailscale_funnel: bool,
+    #[serde(default)]
+    pub tailscale_protocol: upberth_protocol::TailscaleProtocol,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconcile_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconcile_error: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 

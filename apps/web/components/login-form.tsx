@@ -16,7 +16,13 @@ import { toast } from "@/components/ui/toast"
 import { UpberthLogo } from "@/components/upberth-logo"
 import type { AuthState } from "@/lib/api-types"
 
-type AuthMode = "setup" | "login" | "invite"
+type AuthMode = "setup" | "login" | "invite" | "2fa" | "forgot" | "reset"
+
+interface AuthProviders {
+  github_sso: boolean
+  oidc_sso: { enabled: boolean; name: string } | null
+  smtp_configured: boolean
+}
 
 export function LoginForm({
   initialized,
@@ -35,8 +41,46 @@ export function LoginForm({
   const [displayName, setDisplayName] = React.useState("")
   const [workspaceName, setWorkspaceName] = React.useState("Personal")
   const [inviteToken, setInviteToken] = React.useState("")
+  const [resetToken, setResetToken] = React.useState("")
+  const [mfaToken, setMfaToken] = React.useState("")
+  const [mfaCode, setMfaCode] = React.useState("")
+  const [providers, setProviders] = React.useState<AuthProviders | null>(null)
   const [submitting, setSubmitting] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [notice, setNotice] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    if (!initialized) return
+    let active = true
+    const params = new URLSearchParams(window.location.search)
+    const inv = params.get("invite")
+    const rst = params.get("reset")
+    const authErr = params.get("auth_error")
+    if (inv || rst || authErr) {
+      queueMicrotask(() => {
+        if (!active) return
+        if (inv) {
+          setInviteToken(inv)
+          setMode("invite")
+        } else if (rst) {
+          setResetToken(rst)
+          setMode("reset")
+        }
+        if (authErr) {
+          setError(`SSO sign-in failed (${authErr}).`)
+        }
+      })
+    }
+    fetch("/api/upberth/auth/providers", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: AuthProviders | null) => {
+        if (active && d) setProviders(d)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [initialized])
 
   const activeMode: AuthMode = initialized
     ? mode === "setup"
@@ -48,7 +92,49 @@ export function LoginForm({
     e.preventDefault()
     setSubmitting(true)
     setError(null)
+    setNotice(null)
     try {
+      if (activeMode === "forgot") {
+        const res = await fetch("/api/upberth/auth/password/forgot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: email.trim() }),
+        })
+        const data = (await res.json().catch(() => ({}))) as {
+          message?: string
+          error?: string
+        }
+        if (!res.ok) {
+          setError(data.error ?? "Could not request password reset")
+          return
+        }
+        setNotice(
+          data.message ??
+            "If an account exists for that email, a reset link has been sent."
+        )
+        return
+      }
+
+      if (activeMode === "reset") {
+        const res = await fetch("/api/upberth/auth/password/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            token: resetToken.trim(),
+            new_password: password,
+          }),
+        })
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        if (!res.ok) {
+          setError(data.error ?? "Could not reset password")
+          return
+        }
+        toast.add({ type: "success", title: "Password updated" })
+        setPassword("")
+        setMode("login")
+        return
+      }
+
       let endpoint = "/api/upberth/auth/login"
       let payload: Record<string, string> = { email, password }
 
@@ -67,6 +153,12 @@ export function LoginForm({
           display_name: displayName.trim() || "Member",
           password,
         }
+      } else if (activeMode === "2fa") {
+        endpoint = "/api/upberth/auth/login/2fa"
+        payload = {
+          mfa_token: mfaToken,
+          code: mfaCode.trim(),
+        }
       }
 
       const res = await fetch(endpoint, {
@@ -79,6 +171,14 @@ export function LoginForm({
         setError(data.error ?? "Authentication failed")
         return
       }
+
+      if (data.requires_2fa && data.mfa_token) {
+        setMfaToken(data.mfa_token as string)
+        setMfaCode("")
+        setMode("2fa")
+        return
+      }
+
       toast.add({
         type: "success",
         title:
@@ -100,6 +200,32 @@ export function LoginForm({
     }
   }
 
+  const title =
+    activeMode === "setup"
+      ? "Create admin account"
+      : activeMode === "invite"
+        ? "Join workspace"
+        : activeMode === "2fa"
+          ? "Two-factor verification"
+          : activeMode === "forgot"
+            ? "Reset your password"
+            : activeMode === "reset"
+              ? "Choose a new password"
+              : "Sign in to Upberth"
+
+  const subtitle =
+    activeMode === "setup"
+      ? "Set up your owner account and initial workspace."
+      : activeMode === "invite"
+        ? "Enter your invitation token to create an account."
+        : activeMode === "2fa"
+          ? "Enter a 6-digit authenticator code or a recovery code."
+          : activeMode === "forgot"
+            ? "We will email you a single-use password reset link."
+            : activeMode === "reset"
+              ? "Enter your reset token and a new password."
+              : "Enter your email and password to continue."
+
   return (
     <form
       onSubmit={handleSubmit}
@@ -112,18 +238,10 @@ export function LoginForm({
             <UpberthLogo className="size-5" />
           </div>
           <h1 className="font-heading text-xl font-semibold tracking-tight">
-            {activeMode === "setup"
-              ? "Create admin account"
-              : activeMode === "invite"
-                ? "Join workspace"
-                : "Sign in to Upberth"}
+            {title}
           </h1>
           <p className="text-xs text-balance text-muted-foreground">
-            {activeMode === "setup"
-              ? "Set up your owner account and initial workspace."
-              : activeMode === "invite"
-                ? "Enter your invitation token to create an account."
-                : "Enter your email and password to continue."}
+            {subtitle}
           </p>
         </div>
 
@@ -131,6 +249,13 @@ export function LoginForm({
           <Alert variant="destructive">
             <AlertTitle>Authentication failed</AlertTitle>
             <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+
+        {notice && (
+          <Alert>
+            <AlertTitle>Check your email</AlertTitle>
+            <AlertDescription>{notice}</AlertDescription>
           </Alert>
         )}
 
@@ -183,7 +308,38 @@ export function LoginForm({
           </>
         )}
 
-        {activeMode !== "invite" && (
+        {activeMode === "reset" && (
+          <Field>
+            <FieldLabel htmlFor="reset-token">Reset token</FieldLabel>
+            <Input
+              id="reset-token"
+              required
+              placeholder="ub_rst_..."
+              className="font-mono"
+              value={resetToken}
+              onChange={(e) => setResetToken(e.target.value)}
+            />
+          </Field>
+        )}
+
+        {activeMode === "2fa" && (
+          <Field>
+            <FieldLabel htmlFor="mfa-code">Verification or recovery code</FieldLabel>
+            <Input
+              id="mfa-code"
+              required
+              autoFocus
+              className="font-mono"
+              placeholder="123456"
+              value={mfaCode}
+              onChange={(e) => setMfaCode(e.target.value)}
+            />
+          </Field>
+        )}
+
+        {(activeMode === "setup" ||
+          activeMode === "login" ||
+          activeMode === "forgot") && (
           <Field>
             <FieldLabel htmlFor="auth-email">Email</FieldLabel>
             <Input
@@ -198,21 +354,40 @@ export function LoginForm({
           </Field>
         )}
 
-        <Field>
-          <FieldLabel htmlFor="auth-password">Password</FieldLabel>
-          <Input
-            id="auth-password"
-            type="password"
-            required
-            minLength={8}
-            autoComplete={
-              activeMode === "login" ? "current-password" : "new-password"
-            }
-            placeholder="At least 8 characters"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </Field>
+        {activeMode !== "2fa" && activeMode !== "forgot" && (
+          <Field>
+            <div className="flex items-center justify-between">
+              <FieldLabel htmlFor="auth-password">
+                {activeMode === "reset" ? "New password" : "Password"}
+              </FieldLabel>
+              {activeMode === "login" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null)
+                    setNotice(null)
+                    setMode("forgot")
+                  }}
+                  className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
+            <Input
+              id="auth-password"
+              type="password"
+              required
+              minLength={8}
+              autoComplete={
+                activeMode === "login" ? "current-password" : "new-password"
+              }
+              placeholder="At least 8 characters"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </Field>
+        )}
 
         <Field>
           <Button type="submit" disabled={submitting} className="w-full">
@@ -222,8 +397,44 @@ export function LoginForm({
                 ? "Create Admin & Workspace"
                 : activeMode === "invite"
                   ? "Accept Invite & Sign up"
-                  : "Sign in"}
+                  : activeMode === "2fa"
+                    ? "Verify & Sign in"
+                    : activeMode === "forgot"
+                      ? "Send reset link"
+                      : activeMode === "reset"
+                        ? "Reset password"
+                        : "Sign in"}
           </Button>
+
+          {activeMode === "login" &&
+            (providers?.github_sso || providers?.oidc_sso?.enabled) && (
+              <div className="mt-2 flex flex-col gap-2">
+                {providers.github_sso && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => {
+                      window.location.href = "/api/upberth/auth/oauth/github/start"
+                    }}
+                  >
+                    Continue with GitHub
+                  </Button>
+                )}
+                {providers.oidc_sso?.enabled && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => {
+                      window.location.href = "/api/upberth/auth/oauth/oidc/start"
+                    }}
+                  >
+                    Continue with {providers.oidc_sso.name}
+                  </Button>
+                )}
+              </div>
+            )}
 
           {initialized && (
             <FieldDescription className="text-center">
@@ -234,6 +445,7 @@ export function LoginForm({
                     type="button"
                     onClick={() => {
                       setError(null)
+                      setNotice(null)
                       setMode("invite")
                     }}
                     className="underline underline-offset-4 hover:text-foreground"
@@ -248,6 +460,7 @@ export function LoginForm({
                     type="button"
                     onClick={() => {
                       setError(null)
+                      setNotice(null)
                       setMode("login")
                     }}
                     className="underline underline-offset-4 hover:text-foreground"
