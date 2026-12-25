@@ -782,6 +782,50 @@ pub struct DockerPruneResponse {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ComposeProject {
+    pub name: String,
+    // Legacy project names are based on slugs and can overlap across workspaces.
+    pub legacy_deployments: Option<Vec<Uuid>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ComposeRouteTarget {
+    pub application_id: Uuid,
+    pub project: ComposeProject,
+    pub service: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AgentUpdateCommand {
+    pub request_id: Uuid,
+    pub target_version: String,
+    pub download_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub restart: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AgentUpdateResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    pub previous_version: String,
+    pub target_version: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ComposeService {
+    pub name: String,
+    pub container_id: Option<String>,
+    pub ports: Vec<u16>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -975,48 +1019,4 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&proxy).unwrap()).unwrap();
         assert_eq!(proxy, proxy_parsed);
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ComposeProject {
-    pub name: String,
-    // Legacy project names are based on slugs and can overlap across workspaces.
-    pub legacy_deployments: Option<Vec<Uuid>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ComposeRouteTarget {
-    pub application_id: Uuid,
-    pub project: ComposeProject,
-    pub service: String,
-    pub port: u16,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct AgentUpdateCommand {
-    pub request_id: Uuid,
-    pub target_version: String,
-    pub download_url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sha256: Option<String>,
-    #[serde(default)]
-    pub restart: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct AgentUpdateResponse {
-    pub request_id: Uuid,
-    pub success: bool,
-    pub previous_version: String,
-    pub target_version: String,
-    pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ComposeService {
-    pub name: String,
-    pub container_id: Option<String>,
-    pub ports: Vec<u16>,
 }
