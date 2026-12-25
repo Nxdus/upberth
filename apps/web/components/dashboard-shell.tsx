@@ -322,6 +322,7 @@ export function DashboardShell({
 
   const [appOpen, setAppOpen] = React.useState(false)
   const [appProjectId, setAppProjectId] = React.useState("")
+  const [hasSystemUpdate, setHasSystemUpdate] = React.useState(false)
 
   const fetchWorkspaceData = React.useCallback(async () => {
     const request = ++servicesRequest.current
@@ -348,6 +349,7 @@ export function DashboardShell({
         depsRes,
         alertsRes,
         wsRes,
+        updatesRes,
       ] = await Promise.all([
         fetch("/api/overview", { cache: "no-store" }),
         fetch("/api/upberth/workspace/nodes", { cache: "no-store" }),
@@ -356,6 +358,7 @@ export function DashboardShell({
         fetch("/api/upberth/deployments?limit=10", { cache: "no-store" }),
         fetch("/api/upberth/alerts/events", { cache: "no-store" }),
         fetch("/api/upberth/workspaces", { cache: "no-store" }),
+        fetch("/api/upberth/system/updates", { cache: "no-store" }),
         loadServices(),
       ])
 
@@ -369,6 +372,7 @@ export function DashboardShell({
         depsData,
         alertsData,
         wsData,
+        updatesData,
       ] = await Promise.all([
         ovRes.ok
           ? (ovRes.json() as Promise<ControlPlaneOverview>)
@@ -391,6 +395,12 @@ export function DashboardShell({
         wsRes.ok
           ? (wsRes.json() as Promise<{ workspaces: WorkspaceSummary[] }>)
           : Promise.resolve(null),
+        updatesRes.ok
+          ? (updatesRes.json() as Promise<{
+              update_available?: boolean
+              outdated_agents?: number
+            }>)
+          : Promise.resolve(null),
       ])
 
       if (wsReq !== workspaceRequest.current) return
@@ -405,6 +415,14 @@ export function DashboardShell({
       if (depsData) setRecentDeployments(depsData.deployments)
       if (alertsData) setAlertEvents(alertsData.events)
       if (wsData) setWorkspaces(wsData.workspaces)
+      if (updatesData) {
+        setHasSystemUpdate(
+          Boolean(
+            updatesData.update_available ||
+              (updatesData.outdated_agents ?? 0) > 0
+          )
+        )
+      }
     } finally {
       if (wsReq === workspaceRequest.current) setWorkspaceStatus("ready")
     }
@@ -719,6 +737,7 @@ export function DashboardShell({
           showOnboarding ? () => router.push("/onboarding") : undefined
         }
         onLogout={() => void handleLogout()}
+        hasUpdate={hasSystemUpdate}
       />
 
       <SidebarInset className={cn("min-w-0", activeSection === "applications" && selectedApp && "md:h-svh md:min-h-[36rem]")}>
@@ -1252,6 +1271,7 @@ export function DashboardShell({
               key={auth.workspace?.id ?? "default"}
               activeSection={settingsSection}
               onSelectSection={(next) => router.push(`/settings/${next}`)}
+              onUpdateAvailableChange={setHasSystemUpdate}
             />
           )}
         </div>

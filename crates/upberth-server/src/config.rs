@@ -35,6 +35,9 @@ pub struct ServerConfig {
     pub secure_cookies: bool,
     pub mtls_required: bool,
     pub agent_release_base_url: Option<String>,
+    pub release_repo: String,
+    pub updater_url: Option<String>,
+    pub updater_token: Option<String>,
     pub smtp: Option<SmtpConfig>,
     pub github_oauth: Option<GitHubOAuthConfig>,
     pub oidc_sso: Option<OidcSsoConfig>,
@@ -77,6 +80,22 @@ impl ServerConfig {
         let agent_release_base_url = std::env::var("UPBERTH_AGENT_RELEASE_BASE_URL")
             .ok()
             .filter(|v| !v.trim().is_empty());
+
+        let release_repo = std::env::var("UPBERTH_RELEASE_REPO")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "Nxdus/upberth".into());
+
+        let updater_url = std::env::var("UPBERTH_UPDATER_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty());
+
+        let updater_token = std::env::var("UPBERTH_UPDATER_TOKEN")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
 
         let smtp = std::env::var("SMTP_HOST")
             .ok()
@@ -154,6 +173,9 @@ impl ServerConfig {
             secure_cookies,
             mtls_required,
             agent_release_base_url,
+            release_repo,
+            updater_url,
+            updater_token,
             smtp,
             github_oauth,
             oidc_sso,
@@ -175,6 +197,9 @@ impl ServerConfig {
             secure_cookies: false,
             mtls_required: false,
             agent_release_base_url: None,
+            release_repo: "Nxdus/upberth".into(),
+            updater_url: None,
+            updater_token: None,
             smtp: None,
             github_oauth: None,
             oidc_sso: None,

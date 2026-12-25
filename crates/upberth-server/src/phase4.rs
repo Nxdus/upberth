@@ -664,6 +664,11 @@ pub async fn system_version(
     State(state): State<AppState>,
 ) -> Json<serde_json::Value> {
     let nodes = state.list_nodes().await;
+    let settings = state.updates.get_settings().await.ok();
+    let latest_version = settings.as_ref().and_then(|s| s.latest_version.clone());
+    let current = env!("CARGO_PKG_VERSION");
+    let update_available =
+        crate::updates::compute_update_available(current, latest_version.as_deref());
     let agent_versions: Vec<serde_json::Value> = nodes
         .into_iter()
         .map(|n| {
@@ -671,13 +676,18 @@ pub async fn system_version(
                 "node_id": n.node_id,
                 "node_name": n.node_name,
                 "agent_version": n.agent_version,
+                "os": n.os,
+                "arch": n.arch,
+                "runtime_mode": n.runtime_mode.unwrap_or_else(|| "binary".into()),
                 "status": n.status,
             })
         })
         .collect();
 
     Json(serde_json::json!({
-        "server_version": env!("CARGO_PKG_VERSION"),
+        "server_version": current,
+        "latest_version": latest_version,
+        "update_available": update_available,
         "protocol_version": PROTOCOL_VERSION,
         "license": "AGPL-3.0-only",
         "agents": agent_versions,

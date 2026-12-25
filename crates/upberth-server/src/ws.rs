@@ -252,6 +252,21 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                         info!(request_id = %res.request_id, success = res.success, "Backup restore finished");
                     }
                     Ok(AgentMessage::AgentUpdateResult(res)) => {
+                        let status = if res.success { "succeeded" } else { "failed" };
+                        let msg = if res.message.is_empty() {
+                            None
+                        } else {
+                            Some(res.message.as_str())
+                        };
+                        let _ = state
+                            .updates
+                            .finish_run_by_request_id(
+                                res.request_id,
+                                status,
+                                msg,
+                                res.error.as_deref(),
+                            )
+                            .await;
                         if res.success {
                             info!(
                                 request_id = %res.request_id,
@@ -267,6 +282,7 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                                 "Agent self-update failed"
                             );
                         }
+                        state.resolve_pending_agent_update(res).await;
                     }
                     Ok(AgentMessage::DockerPruneResult(res)) => {
                         state.resolve_pending_prune(res).await;

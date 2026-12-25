@@ -27,8 +27,30 @@ services:
       UPBERTH_MASTER_KEY: ${UPBERTH_MASTER_KEY:?Set a 32+ char UPBERTH_MASTER_KEY in .env}
       UPBERTH_AGENT_TOKEN: ${UPBERTH_AGENT_TOKEN:?Set UPBERTH_AGENT_TOKEN in .env}
       UPBERTH_SECURE_COOKIES: ${UPBERTH_SECURE_COOKIES:-false}
+      UPBERTH_UPDATER_URL: ${UPBERTH_UPDATER_URL:-http://updater:8090}
+      UPBERTH_UPDATER_TOKEN: ${UPBERTH_UPDATER_TOKEN:-}
+      UPBERTH_RELEASE_REPO: ${UPBERTH_RELEASE_REPO:-Nxdus/upberth}
     ports:
       - "${UPBERTH_API_PORT:-8080}:8080"
+
+  updater:
+    image: ${UPBERTH_UPDATER_IMAGE:-ghcr.io/nxdus/upberth-updater:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      UPBERTH_UPDATER_BIND_ADDR: 0.0.0.0:8090
+      UPBERTH_UPDATER_TOKEN: ${UPBERTH_UPDATER_TOKEN:?Set UPBERTH_UPDATER_TOKEN in .env}
+      UPBERTH_COMPOSE_DIR: /opt/upberth
+      UPBERTH_COMPOSE_FILE: docker-compose.yml
+      UPBERTH_COMPOSE_PROJECT: ${UPBERTH_COMPOSE_PROJECT:-}
+      UPBERTH_HEAD_HEALTH_URL: http://server:8080/health
+      UPBERTH_BACKUP_DIR: /backups
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/opt/upberth
+      - upberth_update_backups:/backups
 
   web:
     image: ${UPBERTH_WEB_IMAGE:-ghcr.io/nxdus/upberth-web:latest}
@@ -43,3 +65,4 @@ services:
 
 volumes:
   upberth_pg_data:
+  upberth_update_backups:

@@ -517,6 +517,7 @@ mod tests {
                     agent_version: "0.1.0".into(),
                     os: "linux".into(),
                     arch: "x86_64".into(),
+                    runtime_mode: None,
                     capabilities: upberth_protocol::NodeCapabilities {
                         docker: true,
                         compose: true,

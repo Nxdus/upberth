@@ -4,9 +4,10 @@ use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use upberth_protocol::{
-    AgentHello, AppTailscaleSidecarResponse, ContainerActionResponse, DeployLogChunk,
-    DockerPruneResponse, FanControlResponse, HostMetrics, NodeCapabilities, ProxyControlResponse,
-    ReconcileRoutesResult, ServerMessage, TailscaleControlResponse, TailscaleStatus,
+    AgentHello, AgentUpdateResponse, AppTailscaleSidecarResponse, ContainerActionResponse,
+    DeployLogChunk, DockerPruneResponse, FanControlResponse, HostMetrics, NodeCapabilities,
+    ProxyControlResponse, ReconcileRoutesResult, ServerMessage, TailscaleControlResponse,
+    TailscaleStatus,
 };
 use uuid::Uuid;
 
@@ -19,6 +20,7 @@ use crate::{
     repo::Repository,
     tailscale_sidecar::TailscaleSidecarStore,
     team_store::{AuditLogRecord, TeamStore},
+    updates::UpdateStore,
 };
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -37,6 +39,7 @@ pub struct NodeSnapshot {
     pub agent_version: String,
     pub os: String,
     pub arch: String,
+    pub runtime_mode: Option<String>,
     pub capabilities: NodeCapabilities,
     pub metrics: Option<HostMetrics>,
     pub connected_at: DateTime<Utc>,
@@ -77,6 +80,7 @@ pub struct AppState {
     pub github: GitHubStore,
     pub domains: DomainStore,
     pub sidecars: TailscaleSidecarStore,
+    pub updates: UpdateStore,
     pub secrets: SecretBox,
     pub nodes: Arc<RwLock<HashMap<Uuid, NodeSnapshot>>>,
     pub bootstrap_nodes: Arc<RwLock<std::collections::HashSet<Uuid>>>,
@@ -89,6 +93,7 @@ pub struct AppState {
     pub pending_tailscale_controls:
         Arc<RwLock<HashMap<Uuid, oneshot::Sender<TailscaleControlResponse>>>>,
     pub pending_sidecars: Arc<RwLock<HashMap<Uuid, oneshot::Sender<AppTailscaleSidecarResponse>>>>,
+    pub pending_agent_updates: Arc<RwLock<HashMap<Uuid, oneshot::Sender<AgentUpdateResponse>>>>,
     pub pending_reconciles: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ReconcileRoutesResult>>>>,
     pub route_reconcile_state: Arc<RwLock<HashMap<Uuid, RouteReconcileState>>>,
     pub terminal_sessions: Arc<RwLock<HashMap<Uuid, mpsc::UnboundedSender<TerminalRelayMessage>>>>,
@@ -104,6 +109,7 @@ impl AppState {
         let github = GitHubStore::from_pool(repo.pg_pool());
         let domains = DomainStore::from_pool(repo.pg_pool());
         let sidecars = TailscaleSidecarStore::from_pool(repo.pg_pool());
+        let updates = UpdateStore::from_pool(repo.pg_pool());
         Self {
             config: Arc::new(config),
             repo,
@@ -112,6 +118,7 @@ impl AppState {
             github,
             domains,
             sidecars,
+            updates,
             secrets,
             nodes: Arc::new(RwLock::new(HashMap::new())),
             bootstrap_nodes: Arc::new(RwLock::new(std::collections::HashSet::new())),
@@ -123,6 +130,7 @@ impl AppState {
             pending_fan_controls: Arc::new(RwLock::new(HashMap::new())),
             pending_tailscale_controls: Arc::new(RwLock::new(HashMap::new())),
             pending_sidecars: Arc::new(RwLock::new(HashMap::new())),
+            pending_agent_updates: Arc::new(RwLock::new(HashMap::new())),
             pending_reconciles: Arc::new(RwLock::new(HashMap::new())),
             route_reconcile_state: Arc::new(RwLock::new(HashMap::new())),
             terminal_sessions: Arc::new(RwLock::new(HashMap::new())),
@@ -160,6 +168,7 @@ impl AppState {
                 agent_version: hello.agent_version,
                 os: hello.os,
                 arch: hello.arch,
+                runtime_mode: hello.runtime_mode,
                 capabilities: hello.capabilities,
                 metrics: None,
                 connected_at: now,
@@ -231,6 +240,29 @@ impl AppState {
         let (tx, rx) = oneshot::channel();
         self.pending_actions.write().await.insert(request_id, tx);
         rx
+    }
+
+    pub async fn register_pending_agent_update(
+        &self,
+        request_id: Uuid,
+    ) -> oneshot::Receiver<AgentUpdateResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_agent_updates
+            .write()
+            .await
+            .insert(request_id, tx);
+        rx
+    }
+
+    pub async fn resolve_pending_agent_update(&self, resp: AgentUpdateResponse) {
+        if let Some(tx) = self
+            .pending_agent_updates
+            .write()
+            .await
+            .remove(&resp.request_id)
+        {
+            let _ = tx.send(resp);
+        }
     }
 
     pub async fn resolve_pending_action(&self, resp: ContainerActionResponse) {

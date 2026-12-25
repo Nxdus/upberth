@@ -142,6 +142,7 @@ else
   PG_PASS=$(rand_hex 24)
   MASTER_KEY=$(rand_hex 32)
   AGENT_TOKEN=$(rand_hex 24)
+  UPDATER_TOKEN=$(rand_hex 24)
 
   umask 077
   cat > "$ENV_FILE" <<EOF
@@ -153,12 +154,14 @@ POSTGRES_DB=upberth
 UPBERTH_PUBLIC_URL=${PUBLIC_URL}
 UPBERTH_MASTER_KEY=${MASTER_KEY}
 UPBERTH_AGENT_TOKEN=${AGENT_TOKEN}
+UPBERTH_UPDATER_TOKEN=${UPDATER_TOKEN}
 UPBERTH_SECURE_COOKIES=${SECURE_COOKIES}
 
 UPBERTH_API_PORT=${API_PORT}
 UPBERTH_WEB_PORT=${WEB_PORT}
 UPBERTH_SERVER_IMAGE=ghcr.io/nxdus/upberth-server:${VERSION}
 UPBERTH_WEB_IMAGE=ghcr.io/nxdus/upberth-web:${VERSION}
+UPBERTH_UPDATER_IMAGE=ghcr.io/nxdus/upberth-updater:${VERSION}
 EOF
   log "Generated ${ENV_FILE} with random secrets."
 fi

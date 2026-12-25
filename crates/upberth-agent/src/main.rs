@@ -32,6 +32,26 @@ use upberth_protocol::{
 
 #[tokio::main]
 async fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--docker-self-update-helper") {
+        tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| "upberth_agent=info".into()),
+            )
+            .with(tracing_subscriber::fmt::layer())
+            .init();
+        let (Some(old_id), Some(new_image)) = (args.get(2), args.get(3)) else {
+            eprintln!("Usage: upberth-agent --docker-self-update-helper <old_id> <new_image>");
+            std::process::exit(2);
+        };
+        if let Err(err) = updater::run_docker_self_update_helper(old_id, new_image).await {
+            tracing::error!(error = %err, "Docker self-update helper failed");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -134,6 +154,7 @@ async fn run_session(
         agent_version: env!("CARGO_PKG_VERSION").into(),
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
+        runtime_mode: Some(updater::detect_runtime_mode()),
         capabilities: TelemetryCollector::detect_capabilities(),
     });
     out_tx.send(hello)?;
@@ -304,12 +325,11 @@ async fn run_session(
                             }
                             Ok(ServerMessage::UpdateAgent(cmd)) => {
                                 let tx = out_tx.clone();
-                                let should_restart = cmd.restart;
                                 tokio::spawn(async move {
-                                    let res = updater::run_self_update(cmd).await;
+                                    let (res, should_exit) = updater::run_self_update(cmd).await;
                                     let ok = res.success;
                                     let _ = tx.send(AgentMessage::AgentUpdateResult(res));
-                                    if ok && should_restart {
+                                    if ok && should_exit {
                                         tokio::time::sleep(Duration::from_millis(500)).await;
                                         info!("Agent self-update complete; exiting for supervisor restart");
                                         std::process::exit(0);
