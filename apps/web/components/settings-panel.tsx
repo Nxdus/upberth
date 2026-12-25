@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import Link from "next/link"
 import {
   CheckIcon,
   CopyIcon,
@@ -10,11 +9,8 @@ import {
   GitBranchIcon,
   GlobeIcon,
   KeyRoundIcon,
-  NetworkIcon,
   PlusIcon,
-  ScaleIcon,
   SearchIcon,
-  ServerIcon,
   ShieldIcon,
   TerminalIcon,
   Trash2Icon,
@@ -25,6 +21,7 @@ import {
 import { DomainSetup } from "@/components/domain-setup"
 import { GitSourcesSection } from "@/components/git-sources-section"
 import { SecuritySettingsSection } from "@/components/security-settings-section"
+import { SystemUpdatesSection } from "@/components/system-updates-section"
 import {
   TableCardSkeleton,
   TableRowsSkeleton,
@@ -173,9 +170,11 @@ const NAV_ITEMS: Array<{
 export function SettingsPanel({
   activeSection: controlledSection,
   onSelectSection,
+  onUpdateAvailableChange,
 }: {
   activeSection?: SettingsSection
   onSelectSection?: (section: SettingsSection) => void
+  onUpdateAvailableChange?: (hasUpdate: boolean) => void
 }) {
   const [internalSection, setInternalSection] =
     React.useState<SettingsSection>("team")
@@ -835,182 +834,10 @@ export function SettingsPanel({
 
           {/* SYSTEM & VERSIONS */}
           {activeSection === "system" && (
-            <>
-              <h2 className="font-heading text-sm font-medium">
-                System &amp; Versions
-              </h2>
-
-              <section className="grid grid-cols-1 gap-px border bg-border sm:grid-cols-3">
-                <div className="flex flex-col justify-between gap-2 bg-card p-4">
-                  <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>Control Plane</span>
-                    <ServerIcon className="size-3.5" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    {loading && !versionInfo ? (
-                      <Skeleton className="h-6 w-20" />
-                    ) : (
-                      <span className="font-heading text-xl font-semibold tabular-nums">
-                        v{versionInfo?.server_version ?? "0.1.0"}
-                      </span>
-                    )}
-                    <span className="font-mono text-xs text-muted-foreground">
-                      upberth-server
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col justify-between gap-2 bg-card p-4">
-                  <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>Wire Protocol</span>
-                    <NetworkIcon className="size-3.5" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    {loading && !versionInfo ? (
-                      <Skeleton className="h-6 w-12" />
-                    ) : (
-                      <span className="font-heading text-xl font-semibold tabular-nums">
-                        v{versionInfo?.protocol_version ?? 1}
-                      </span>
-                    )}
-                    <span className="font-mono text-xs text-muted-foreground">
-                      Agent WebSocket
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col justify-between gap-2 bg-card p-4">
-                  <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>License</span>
-                    <ScaleIcon className="size-3.5" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    {loading && !versionInfo ? (
-                      <Skeleton className="h-6 w-32" />
-                    ) : (
-                      <span className="font-heading text-xl font-semibold">
-                        {versionInfo?.license ?? "AGPL-3.0-only"}
-                      </span>
-                    )}
-                    <span className="font-mono text-xs text-muted-foreground">
-                      Open Source
-                    </span>
-                  </div>
-                </div>
-              </section>
-
-              <section className="flex flex-col gap-3">
-                <h3 className="font-heading text-xs font-medium text-muted-foreground">
-                  Connected Agents
-                </h3>
-
-                {loading && !versionInfo ? (
-                  <TableCardSkeleton
-                    headers={["Node", "Agent Version", "Compatibility", "Status"]}
-                    columns={["text", "mono", "text", "status"]}
-                    rows={2}
-                    label="Loading connected agents…"
-                  />
-                ) : !versionInfo || versionInfo.agents.length === 0 ? (
-                  <Empty className="border bg-card py-10">
-                    <EmptyHeader>
-                      <EmptyMedia variant="icon">
-                        <CpuIcon />
-                      </EmptyMedia>
-                      <EmptyTitle>No agents connected</EmptyTitle>
-                    </EmptyHeader>
-                  </Empty>
-                ) : (
-                  <div className="border bg-card">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Node</TableHead>
-                          <TableHead>Agent Version</TableHead>
-                          <TableHead>Compatibility</TableHead>
-                          <TableHead>Status</TableHead>
-                          <TableHead className="w-24" />
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {versionInfo.agents.map((a) => {
-                          const matchesServer =
-                            a.agent_version === versionInfo.server_version
-                          return (
-                            <TableRow key={a.node_id}>
-                              <TableCell className="font-medium">
-                                <Link
-                                  href={`/nodes/${a.node_id}`}
-                                  className="hover:underline"
-                                >
-                                  {a.node_name}
-                                </Link>
-                              </TableCell>
-                              <TableCell className="font-mono text-xs">
-                                v{a.agent_version}
-                              </TableCell>
-                              <TableCell>
-                                {matchesServer ? (
-                                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                                    <CheckIcon className="size-3.5 text-status-success" />
-                                    Up to date
-                                  </span>
-                                ) : (
-                                  <Badge variant="outline">
-                                    Update available
-                                  </Badge>
-                                )}
-                              </TableCell>
-                              <TableCell>
-                                <StatusIndicator status={a.status} />
-                              </TableCell>
-                              <TableCell className="text-right">
-                                <Button
-                                  size="xs"
-                                  variant="outline"
-                                  disabled={a.status !== "online"}
-                                  onClick={async () => {
-                                    const res = await fetch(
-                                      `/api/upberth/nodes/${a.node_id}/update-agent`,
-                                      {
-                                        method: "POST",
-                                        headers: { "Content-Type": "application/json" },
-                                        body: JSON.stringify({
-                                          target_version: versionInfo.server_version,
-                                        }),
-                                      }
-                                    )
-                                    const data = (await res.json().catch(() => ({}))) as {
-                                      error?: string
-                                    }
-                                    if (res.ok) {
-                                      toast.add({
-                                        type: "success",
-                                        title: "Agent update dispatched",
-                                        description: `${a.node_name} -> v${versionInfo.server_version}`,
-                                      })
-                                    } else {
-                                      toast.add({
-                                        type: "error",
-                                        title: "Agent update failed",
-                                        description: data.error,
-                                      })
-                                    }
-                                  }}
-                                >
-                                  <DownloadIcon data-icon="inline-start" />
-                                  Update
-                                </Button>
-                              </TableCell>
-                            </TableRow>
-                          )
-                        })}
-                      </TableBody>
-                    </Table>
-                  </div>
-                )}
-              </section>
-            </>
+            <SystemUpdatesSection
+              license={versionInfo?.license}
+              onUpdateAvailableChange={onUpdateAvailableChange}
+            />
           )}
         </div>
       </div>

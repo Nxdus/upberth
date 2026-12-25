@@ -376,14 +376,105 @@ export interface AuditLogRecord {
 
 export interface SystemVersionInfo {
   server_version: string
+  latest_version?: string | null
+  update_available?: boolean
   protocol_version: number
   license: string
   agents: Array<{
     node_id: string
     node_name: string
     agent_version: string
+    os?: string
+    arch?: string
+    runtime_mode?: string
     status: string
   }>
+}
+
+export interface SystemUpdateSettings {
+  auto_check_enabled: boolean
+  auto_update_head: boolean
+  auto_update_agents: boolean
+  allow_major_updates: boolean
+  check_interval_hours: number
+  maintenance_window_start: string
+  maintenance_window_end: string
+  maintenance_timezone: string
+  release_repo: string | null
+  release_base_url: string | null
+  image_registry_prefix: string | null
+}
+
+export interface UpdaterSidecarJob {
+  job_id: string
+  status: string
+  step: string
+  previous_version?: string | null
+  target_version: string
+  backup_path?: string | null
+  message?: string | null
+  error?: string | null
+  started_at: string
+  finished_at?: string | null
+}
+
+export interface UpdaterSidecarStatus {
+  configured: boolean
+  connected: boolean
+  updater_version: string | null
+  docker_available: boolean
+  compose_file_exists: boolean
+  busy: boolean
+  last_job: UpdaterSidecarJob | null
+  error: string | null
+}
+
+export interface SystemUpdateRun {
+  id: string
+  target_type: string
+  node_id: string | null
+  node_name: string | null
+  previous_version: string | null
+  target_version: string
+  status: string
+  triggered_by: string
+  actor_user_id: string | null
+  message: string | null
+  error: string | null
+  backup_path: string | null
+  request_id: string | null
+  started_at: string
+  finished_at: string | null
+}
+
+export interface SystemUpdateAgent {
+  node_id: string
+  node_name: string
+  agent_version: string
+  os: string
+  arch: string
+  runtime_mode: string
+  status: string
+  update_available: boolean
+}
+
+export interface SystemUpdatesResponse {
+  server_version: string
+  protocol_version?: number
+  latest_version: string | null
+  latest_release_url?: string | null
+  latest_release_notes?: string | null
+  latest_published_at?: string | null
+  last_checked_at?: string | null
+  update_available: boolean
+  outdated_agents: number
+  can_manage: boolean
+  effective_release_repo?: string
+  effective_image_prefix?: string
+  updater?: UpdaterSidecarStatus
+  settings?: SystemUpdateSettings
+  agents?: SystemUpdateAgent[]
+  history?: SystemUpdateRun[]
 }
 
 export interface NodeRouteItem {

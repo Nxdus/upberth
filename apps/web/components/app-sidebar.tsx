@@ -95,6 +95,7 @@ export function AppSidebar({
   onOpenNewWorkspace,
   onOpenOnboarding,
   onLogout,
+  hasUpdate,
 }: {
   activeSection: NavSection
   onSelectSection: (section: NavSection) => void
@@ -104,6 +105,7 @@ export function AppSidebar({
   onOpenNewWorkspace: () => void
   onOpenOnboarding?: () => void
   onLogout: () => void
+  hasUpdate?: boolean
 }) {
   const { isMobile, setOpenMobile } = useSidebar()
   const { resolvedTheme, setTheme } = useTheme()
@@ -294,12 +296,17 @@ export function AppSidebar({
               <SidebarMenuItem>
                 <SidebarMenuButton
                   isActive={activeSection === "settings"}
-                  tooltip="Settings"
+                  tooltip={hasUpdate ? "Settings (Update available)" : "Settings"}
                   render={<Link href={NAV_SECTION_HREFS.settings} />}
                   onClick={closeMobileSidebar}
                 >
                   <SettingsIcon />
                   <span>Settings</span>
+                  {hasUpdate && (
+                    <span className="ml-auto inline-flex items-center gap-1 bg-status-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-status-warning group-data-[collapsible=icon]:hidden">
+                      Update
+                    </span>
+                  )}
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>

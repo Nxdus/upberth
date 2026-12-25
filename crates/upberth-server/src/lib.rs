@@ -21,6 +21,7 @@ pub mod state;
 pub mod tailscale_sidecar;
 pub mod team_store;
 pub mod totp;
+pub mod updates;
 pub mod ws;
 
 use axum::{
@@ -336,6 +337,27 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/audit-logs", get(phase4::list_audit_logs))
         .route("/api/v1/audit-logs/export", get(phase4::export_audit_logs))
         .route("/api/v1/system/version", get(phase4::system_version))
+        .route("/api/v1/system/updates", get(updates::get_system_updates))
+        .route(
+            "/api/v1/system/updates/check",
+            post(updates::post_check_updates),
+        )
+        .route(
+            "/api/v1/system/updates/settings",
+            put(updates::put_update_settings),
+        )
+        .route(
+            "/api/v1/system/updates/head",
+            post(updates::post_update_head),
+        )
+        .route(
+            "/api/v1/system/updates/agents",
+            post(updates::post_update_agents_rolling),
+        )
+        .route(
+            "/api/v1/system/updates/history",
+            get(updates::get_update_history),
+        )
         // Agent WebSocket
         .route("/agent/ws", get(ws::agent_ws_handler))
         .layer(CorsLayer::permissive())

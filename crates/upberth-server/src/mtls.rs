@@ -7,7 +7,6 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
-use upberth_protocol::{AgentUpdateCommand, ServerMessage};
 use uuid::Uuid;
 
 use crate::{auth::AuthUser, phase4::require_min_role, state::AppState};
@@ -99,15 +98,7 @@ pub struct UpdateAgentDispatchResponse {
 }
 
 pub fn default_agent_download_url(base: &str, version: &str, os: &str, arch: &str) -> String {
-    let ext = if os == "windows" { ".exe" } else { "" };
-    format!(
-        "{}/v{}/upberth-agent-{}-{}{}",
-        base.trim_end_matches('/'),
-        version.trim_start_matches('v'),
-        os,
-        arch,
-        ext
-    )
+    crate::updates::agent_download_url("Nxdus/upberth", Some(base), version, os, arch)
 }
 
 pub async fn update_node_agent(
@@ -124,6 +115,12 @@ pub async fn update_node_agent(
         restart: None,
     });
 
+    let target_version = req
+        .target_version
+        .map(|v| v.trim().trim_start_matches('v').to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+
     let node = state
         .nodes
         .read()
@@ -132,49 +129,43 @@ pub async fn update_node_agent(
         .cloned()
         .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Connected node not found"))?;
 
-    let target_version = req
-        .target_version
-        .map(|v| v.trim().trim_start_matches('v').to_string())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
-
-    let download_url = match req.download_url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()) {
-        Some(url) => url,
-        None => {
-            let base = state
-                .config
-                .agent_release_base_url
-                .as_deref()
-                .ok_or_else(|| {
-                    err_json(
-                        StatusCode::BAD_REQUEST,
-                        "Provide download_url or configure UPBERTH_AGENT_RELEASE_BASE_URL",
-                    )
-                })?;
-            default_agent_download_url(base, &target_version, &node.os, &node.arch)
-        }
-    };
-
-    if !download_url.starts_with("https://") && !download_url.starts_with("http://") {
-        return Err(err_json(
-            StatusCode::BAD_REQUEST,
-            "download_url must start with http:// or https://",
-        ));
-    }
-
-    let request_id = Uuid::new_v4();
-    let cmd = ServerMessage::UpdateAgent(AgentUpdateCommand {
-        request_id,
-        target_version: target_version.clone(),
-        download_url: download_url.clone(),
-        sha256: req.sha256.filter(|s| !s.trim().is_empty()),
-        restart: req.restart.unwrap_or(true),
-    });
-
-    state
-        .send_to_node(node_id, cmd)
+    let settings = state
+        .updates
+        .get_settings()
         .await
-        .map_err(|e| err_json(StatusCode::SERVICE_UNAVAILABLE, e))?;
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let release_repo = crate::updates::effective_release_repo(&state, &settings).await;
+    let release_base = crate::updates::effective_release_base_url(&state, &settings);
+
+    let download_url = req
+        .download_url
+        .clone()
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| {
+            crate::updates::agent_download_url(
+                &release_repo,
+                release_base.as_deref(),
+                &target_version,
+                &node.os,
+                &node.arch,
+            )
+        });
+
+    let run = crate::updates::dispatch_agent_update_internal(
+        &state,
+        node_id,
+        &target_version,
+        req.download_url,
+        req.sha256,
+        req.restart.unwrap_or(true),
+        "manual",
+        Some(sess.user.id),
+    )
+    .await
+    .map_err(|(code, msg)| err_json(code, msg))?;
+
+    let request_id = run.request_id.unwrap_or(run.id);
 
     state
         .record_audit(

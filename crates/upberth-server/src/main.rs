@@ -53,6 +53,7 @@ async fn main() {
     let state = AppState::new(config, repo);
     upberth_server::phase3::spawn_cleanup_scheduler(state.clone());
     upberth_server::phase3::spawn_backup_scheduler(state.clone());
+    upberth_server::updates::spawn_update_scheduler(state.clone());
     let app = build_router(state);
 
     let listener = TcpListener::bind(bind_addr)

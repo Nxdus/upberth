@@ -69,6 +69,8 @@ pub struct AgentHello {
     pub agent_version: String,
     pub os: String,
     pub arch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_mode: Option<String>,
     pub capabilities: NodeCapabilities,
 }
 
@@ -806,6 +808,12 @@ pub struct AgentUpdateCommand {
     pub sha256: Option<String>,
     #[serde(default)]
     pub restart: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub require_sha256: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -841,6 +849,7 @@ mod tests {
             agent_version: "0.1.0".into(),
             os: "linux".into(),
             arch: "x86_64".into(),
+            runtime_mode: Some("binary".into()),
             capabilities: NodeCapabilities {
                 docker: true,
                 compose: true,

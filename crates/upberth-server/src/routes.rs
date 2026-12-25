@@ -107,6 +107,7 @@ pub async fn list_workspace_nodes(
                 agent_version: node.agent_version,
                 os: node.os,
                 arch: node.arch,
+                runtime_mode: None,
                 capabilities: NodeCapabilities::default(),
                 metrics: None,
                 connected_at: node.last_heartbeat_at.unwrap_or_else(Utc::now),
@@ -2984,6 +2985,7 @@ mod tests {
                     agent_version: "0.1.0".into(),
                     os: "linux".into(),
                     arch: "x86_64".into(),
+                    runtime_mode: None,
                     capabilities: upberth_protocol::NodeCapabilities {
                         docker: true,
                         compose: true,
@@ -3204,6 +3206,7 @@ mod tests {
                     agent_version: "0.1.0".into(),
                     os: "linux".into(),
                     arch: "x86_64".into(),
+                    runtime_mode: None,
                     capabilities: upberth_protocol::NodeCapabilities {
                         docker: true,
                         compose: true,
