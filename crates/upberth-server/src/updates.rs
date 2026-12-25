@@ -1061,16 +1061,30 @@ pub async fn trigger_head_update_internal(
     Ok(run)
 }
 
+#[derive(Debug, Clone)]
+pub struct DispatchAgentUpdateParams {
+    pub node_id: Uuid,
+    pub target_version: String,
+    pub download_url_override: Option<String>,
+    pub sha256_override: Option<String>,
+    pub restart: bool,
+    pub triggered_by: String,
+    pub actor_user_id: Option<Uuid>,
+}
+
 pub async fn dispatch_agent_update_internal(
     state: &AppState,
-    node_id: Uuid,
-    target_version: &str,
-    download_url_override: Option<String>,
-    sha256_override: Option<String>,
-    restart: bool,
-    triggered_by: &str,
-    actor_user_id: Option<Uuid>,
+    params: DispatchAgentUpdateParams,
 ) -> Result<UpdateRunRecord, (StatusCode, String)> {
+    let DispatchAgentUpdateParams {
+        node_id,
+        target_version,
+        download_url_override,
+        sha256_override,
+        restart,
+        triggered_by,
+        actor_user_id,
+    } = params;
     let node = state
         .nodes
         .read()
@@ -1156,7 +1170,7 @@ pub async fn dispatch_agent_update_internal(
         previous_version: Some(node.agent_version.clone()),
         target_version: target_clean,
         status: "running".into(),
-        triggered_by: triggered_by.into(),
+        triggered_by,
         actor_user_id,
         message: Some(format!("Dispatched ({runtime_mode}) to {}", node.node_name)),
         error: None,
@@ -1182,13 +1196,15 @@ pub fn spawn_rolling_agent_updates(
         for node_id in node_ids {
             let run = match dispatch_agent_update_internal(
                 &state,
-                node_id,
-                &target_version,
-                None,
-                None,
-                true,
-                &triggered_by,
-                actor_user_id,
+                DispatchAgentUpdateParams {
+                    node_id,
+                    target_version: target_version.clone(),
+                    download_url_override: None,
+                    sha256_override: None,
+                    restart: true,
+                    triggered_by: triggered_by.clone(),
+                    actor_user_id,
+                },
             )
             .await
             {

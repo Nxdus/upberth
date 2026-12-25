@@ -154,13 +154,15 @@ pub async fn update_node_agent(
 
     let run = crate::updates::dispatch_agent_update_internal(
         &state,
-        node_id,
-        &target_version,
-        req.download_url,
-        req.sha256,
-        req.restart.unwrap_or(true),
-        "manual",
-        Some(sess.user.id),
+        crate::updates::DispatchAgentUpdateParams {
+            node_id,
+            target_version: target_version.clone(),
+            download_url_override: req.download_url,
+            sha256_override: req.sha256,
+            restart: req.restart.unwrap_or(true),
+            triggered_by: "manual".into(),
+            actor_user_id: Some(sess.user.id),
+        },
     )
     .await
     .map_err(|(code, msg)| err_json(code, msg))?;
