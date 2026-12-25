@@ -142,8 +142,30 @@ export function SystemUpdatesSection({
   )
 
   React.useEffect(() => {
-    void load()
-  }, [load])
+    let active = true
+    void (async () => {
+      try {
+        const res = await fetch("/api/upberth/system/updates", {
+          cache: "no-store",
+        })
+        if (!res.ok || !active) return
+        const payload = (await res.json()) as SystemUpdatesResponse
+        if (!active) return
+        setData(payload)
+        onUpdateAvailableChange?.(
+          Boolean(payload.update_available || payload.outdated_agents > 0)
+        )
+        if (payload.settings) {
+          setPolicyDraft((prev) => prev ?? payload.settings ?? null)
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [onUpdateAvailableChange])
 
   // Poll while Head updater sidecar or any run is actively running.
   React.useEffect(() => {
