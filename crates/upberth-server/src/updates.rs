@@ -1447,7 +1447,7 @@ pub async fn put_update_settings(
             Some(sess.user.id),
             "system.update_settings_updated",
             "system",
-            "updates",
+            "updates".to_string(),
             serde_json::json!({
                 "auto_check_enabled": saved.auto_check_enabled,
                 "auto_update_head": saved.auto_update_head,
@@ -1521,7 +1521,7 @@ pub async fn post_update_head(
             Some(sess.user.id),
             "system.head_update_dispatched",
             "system",
-            "head",
+            "head".to_string(),
             serde_json::json!({
                 "run_id": run.id,
                 "target_version": target,
@@ -1578,7 +1578,7 @@ pub async fn post_update_agents_rolling(
             Some(sess.user.id),
             "system.agents_rolling_update_dispatched",
             "system",
-            "agents",
+            "agents".to_string(),
             serde_json::json!({
                 "count": count,
                 "node_ids": node_ids,
