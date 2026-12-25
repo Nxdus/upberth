@@ -100,6 +100,7 @@ jobs:
       - name: Download all binary artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: binaries-*
           path: dist
           merge-multiple: true
 
