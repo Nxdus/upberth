@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use sha2::{Digest, Sha256};
 use tokio::process::Command;
 use upberth_protocol::{
     BackupRestoreCommand, BackupRestoreResponse, BackupRunCommand, BackupRunResponse,
@@ -169,17 +170,35 @@ pub async fn run_backup(cmd: BackupRunCommand, data_dir: &Path) -> BackupRunResp
         };
     }
 
+    let digest = hex::encode(Sha256::digest(&bytes));
+
     if let Some(upload_url) = cmd.upload_url.as_deref().filter(|u| !u.is_empty()) {
         let client = reqwest::Client::new();
-        if let Err(err) = client.put(upload_url).body(bytes.clone()).send().await {
-            return BackupRunResponse {
-                run_id: cmd.run_id,
-                success: false,
-                size_bytes: bytes.len() as u64,
-                sha256: None,
-                local_path: Some(output_path.to_string_lossy().to_string()),
-                error: Some(format!("S3 upload failed: {err}")),
-            };
+        match client.put(upload_url).body(bytes.clone()).send().await {
+            Ok(resp) if resp.status().is_success() => {}
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                let snippet: String = body.chars().take(240).collect();
+                return BackupRunResponse {
+                    run_id: cmd.run_id,
+                    success: false,
+                    size_bytes: bytes.len() as u64,
+                    sha256: Some(digest),
+                    local_path: Some(output_path.to_string_lossy().to_string()),
+                    error: Some(format!("S3 upload returned HTTP {status}: {snippet}")),
+                };
+            }
+            Err(err) => {
+                return BackupRunResponse {
+                    run_id: cmd.run_id,
+                    success: false,
+                    size_bytes: bytes.len() as u64,
+                    sha256: Some(digest),
+                    local_path: Some(output_path.to_string_lossy().to_string()),
+                    error: Some(format!("S3 upload failed: {err}")),
+                };
+            }
         }
     }
 
@@ -187,30 +206,58 @@ pub async fn run_backup(cmd: BackupRunCommand, data_dir: &Path) -> BackupRunResp
         run_id: cmd.run_id,
         success: true,
         size_bytes: bytes.len() as u64,
-        sha256: Some(format!("len:{}", bytes.len())),
+        sha256: Some(digest),
         local_path: Some(output_path.to_string_lossy().to_string()),
         error: None,
     }
 }
 
-pub async fn restore_backup(cmd: BackupRestoreCommand) -> BackupRestoreResponse {
-    let Some(local_path) = cmd.local_path.as_deref() else {
-        return BackupRestoreResponse {
-            request_id: cmd.request_id,
-            success: false,
-            output: String::new(),
-            error: Some("No local backup archive path recorded for restore".into()),
-        };
-    };
+async fn load_restore_bytes(
+    local_path: Option<&str>,
+    download_url: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let mut local_err = None;
+    if let Some(path) = local_path.map(str::trim).filter(|p| !p.is_empty()) {
+        match std::fs::read(path) {
+            Ok(b) => return Ok(b),
+            Err(err) => local_err = Some(format!("Unable to read backup file {path}: {err}")),
+        }
+    }
 
-    let bytes = match std::fs::read(local_path) {
+    if let Some(url) = download_url.map(str::trim).filter(|u| !u.is_empty()) {
+        let resp = reqwest::Client::new()
+            .get(url)
+            .send()
+            .await
+            .map_err(|err| format!("S3 download failed: {err}"))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            let snippet: String = body.chars().take(240).collect();
+            return Err(format!("S3 download returned HTTP {status}: {snippet}"));
+        }
+        return resp
+            .bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|err| format!("Failed reading S3 download body: {err}"));
+    }
+
+    Err(local_err.unwrap_or_else(|| {
+        "No local backup archive path or S3 download URL provided for restore".into()
+    }))
+}
+
+pub async fn restore_backup(cmd: BackupRestoreCommand) -> BackupRestoreResponse {
+    let bytes = match load_restore_bytes(cmd.local_path.as_deref(), cmd.download_url.as_deref()).await
+    {
         Ok(b) => b,
         Err(err) => {
             return BackupRestoreResponse {
                 request_id: cmd.request_id,
                 success: false,
                 output: String::new(),
-                error: Some(format!("Unable to read backup file {local_path}: {err}")),
+                error: Some(err),
             };
         }
     };
@@ -245,7 +292,15 @@ pub async fn restore_backup(cmd: BackupRestoreCommand) -> BackupRestoreResponse 
                 }
             };
             if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(&bytes).await;
+                if let Err(err) = stdin.write_all(&bytes).await {
+                    return BackupRestoreResponse {
+                        request_id: cmd.request_id,
+                        success: false,
+                        output: String::new(),
+                        error: Some(format!("Failed writing backup stream to psql: {err}")),
+                    };
+                }
+                drop(stdin);
             }
             match child.wait_with_output().await {
                 Ok(out) if out.status.success() => BackupRestoreResponse {
@@ -330,5 +385,44 @@ pub async fn run_docker_prune(cmd: DockerPruneCommand) -> DockerPruneResponse {
         success: true,
         output: outputs.join("\n"),
         error: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn restore_downloads_from_s3_url_when_local_file_is_missing() {
+        let payload = b"-- fake postgres dump\nSELECT 1;\n".to_vec();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = payload.clone();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = sock.write_all(header.as_bytes()).await;
+                let _ = sock.write_all(&body).await;
+            }
+        });
+
+        let url = format!("http://{addr}/bucket/test.dump");
+        let loaded = load_restore_bytes(Some("/nonexistent/missing.dump"), Some(&url))
+            .await
+            .expect("should fall back to S3 download URL");
+        assert_eq!(loaded, payload);
+    }
+
+    #[tokio::test]
+    async fn restore_fails_when_neither_local_nor_url_available() {
+        let err = load_restore_bytes(None, None).await.unwrap_err();
+        assert!(err.contains("No local backup archive path"));
     }
 }

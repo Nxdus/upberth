@@ -509,7 +509,7 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
           <CardFooter className="justify-end">
             <Button type="submit" size="sm" disabled={savingPolicy}>
               <SaveIcon data-icon="inline-start" />
-              {savingPolicy ? "Saving..." : "Save Schedule"}
+              {savingPolicy ? "Saving…" : "Save Schedule"}
             </Button>
           </CardFooter>
         </Card>

@@ -27,6 +27,10 @@ import {
 } from "lucide-react"
 
 import { DomainSetup } from "@/components/domain-setup"
+import {
+  MetricsGridSkeleton,
+  TableCardSkeleton,
+} from "@/components/loading-states"
 import { NodeCleanupPanel } from "@/components/node-cleanup-panel"
 import { NodeFanControlCard } from "@/components/node-fan-control-card"
 import { NodeMetricsGrid } from "@/components/node-metrics-chart"
@@ -47,8 +51,10 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { Input } from "@/components/ui/input"
 import { Progress } from "@/components/ui/progress"
 import { Separator } from "@/components/ui/separator"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Table,
   TableBody,
@@ -70,7 +76,10 @@ import type {
   ProxyControlResponse,
   ReconcileNodeProxyResponse,
 } from "@/lib/api-types"
-import type { NodeSnapshot } from "@/lib/control-plane"
+import type {
+  NodeSnapshot,
+  TailscaleControlResponse,
+} from "@/lib/control-plane"
 import { cn } from "@/lib/utils"
 
 export type NodeDetailSection =
@@ -224,24 +233,37 @@ function getNodeRoutePresentation(route: NodeRouteItem, node: NodeSnapshot) {
   }
 
   if (mode === "tailscale") {
-    const dns =
+    const isTcp = route.tailscale_protocol === "tcp"
+    const rawDns =
       node.metrics?.tailscale?.dns_name?.replace(/\.$/, "") ||
       route.host ||
       null
+    const dns =
+      rawDns && rawDns !== "tailscale" ? rawDns.replace(/:\d+$/, "") : null
     const portSuffix =
-      route.listen_port && route.listen_port !== 443
-        ? `:${route.listen_port}`
+      isTcp || (route.listen_port && route.listen_port !== 443)
+        ? `:${route.listen_port ?? 443}`
         : ""
-    const href = dns ? `https://${dns}${portSuffix}${path}` : null
+    const href = !isTcp && dns ? `https://${dns}${portSuffix}${path}` : null
     return {
       mode,
-      badgeLabel: route.tailscale_funnel ? "Tailscale Funnel" : "Tailscale",
+      badgeLabel: route.tailscale_funnel
+        ? isTcp
+          ? "Funnel TCP"
+          : "Tailscale Funnel"
+        : isTcp
+          ? "Tailscale TCP"
+          : "Tailscale",
       badgeVariant: (route.tailscale_funnel ? "default" : "secondary") as
         | "default"
         | "secondary",
       href,
-      display: href ?? `Tailscale${portSuffix}${path}`,
-      tlsLabel: `HTTPS :${route.listen_port ?? 443}`,
+      display: isTcp
+        ? dns
+          ? `tcp://${dns}${portSuffix}`
+          : `Tailscale TCP${portSuffix}`
+        : (href ?? `Tailscale${portSuffix}${path}`),
+      tlsLabel: `${isTcp ? "TCP" : "HTTPS"} :${route.listen_port ?? 443}`,
     }
   }
 
@@ -279,7 +301,9 @@ export function NodeDetailPanel({
   refreshing: boolean
 }) {
   const [samples, setSamples] = React.useState<MetricSampleRecord[]>([])
+  const [metricsStatus, setMetricsStatus] = React.useState<"loading" | "ready" | "error">("loading")
   const [nodeRoutes, setNodeRoutes] = React.useState<NodeRouteItem[]>([])
+  const [routesStatus, setRoutesStatus] = React.useState<"loading" | "ready" | "error">("loading")
   const [reconcilingProxy, setReconcilingProxy] = React.useState(false)
   const [proxyStatus, setProxyStatus] =
     React.useState<ProxyControlResponse | null>(null)
@@ -287,6 +311,57 @@ export function NodeDetailPanel({
     "start" | "restart" | "stop" | "status" | null
   >(null)
   const [proxyError, setProxyError] = React.useState<string | null>(null)
+  const [tsBusy, setTsBusy] = React.useState<"up" | "down" | null>(null)
+  const [tsAuthKey, setTsAuthKey] = React.useState("")
+  const [tsAuthUrl, setTsAuthUrl] = React.useState<string | null>(null)
+
+  async function handleTailscaleControl(action: "up" | "down") {
+    setTsBusy(action)
+    try {
+      const res = await fetch(
+        `/api/upberth/nodes/${node.node_id}/tailscale/${action}`,
+        {
+          method: "POST",
+          headers:
+            action === "up"
+              ? { "Content-Type": "application/json" }
+              : undefined,
+          body:
+            action === "up"
+              ? JSON.stringify({ auth_key: tsAuthKey.trim() || undefined })
+              : undefined,
+        }
+      )
+      const data = (await res.json().catch(() => ({}))) as Partial<
+        TailscaleControlResponse & { error?: string }
+      >
+      if (data.auth_url) setTsAuthUrl(data.auth_url)
+      if (!res.ok || data.success === false) {
+        toast.add({
+          type: "error",
+          title: `Tailscale ${action} failed`,
+          description: data.error ?? undefined,
+        })
+      } else {
+        setTsAuthKey("")
+        toast.add({
+          type: "success",
+          title:
+            action === "up"
+              ? data.auth_url
+                ? "Login URL ready"
+                : "Tailscale connected"
+              : "Tailscale disconnected",
+          description: data.auth_url
+            ? "Open the login URL to finish connecting."
+            : undefined,
+        })
+      }
+      onRefresh()
+    } finally {
+      setTsBusy(null)
+    }
+  }
 
   const projectById = React.useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
@@ -318,10 +393,16 @@ export function NodeDetailPanel({
     if (metricsRes.ok) {
       const m = (await metricsRes.json()) as { samples: MetricSampleRecord[] }
       setSamples(m.samples)
+      setMetricsStatus("ready")
+    } else {
+      setMetricsStatus((prev) => (prev === "ready" ? prev : "error"))
     }
     if (routesRes.ok) {
       const r = (await routesRes.json()) as { routes: NodeRouteItem[] }
       setNodeRoutes(r.routes)
+      setRoutesStatus("ready")
+    } else {
+      setRoutesStatus((prev) => (prev === "ready" ? prev : "error"))
     }
   }, [node.node_id])
 
@@ -493,7 +574,11 @@ export function NodeDetailPanel({
               void loadNodeExtras()
             }}
           >
-            <RefreshCwIcon data-icon="inline-start" />
+            {refreshing ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <RefreshCwIcon data-icon="inline-start" />
+            )}
             Validate &amp; Sync
           </Button>
         </div>
@@ -574,12 +659,12 @@ export function NodeDetailPanel({
                     <MemoryStickIcon className="size-3.5" />
                   </div>
                   <div className="flex flex-col gap-2">
-                    <div className="flex items-baseline justify-between gap-1">
+                    <div className="flex flex-col gap-0.5">
                       <span className="font-heading text-xl font-semibold tabular-nums">
                         {metrics ? `${memPct.toFixed(0)}%` : "—"}
                       </span>
                       {metrics && (
-                        <span className="truncate font-mono text-xs text-muted-foreground tabular-nums">
+                        <span className="font-mono text-xs text-muted-foreground tabular-nums">
                           {formatGiB(metrics.memory_used_bytes)} /{" "}
                           {formatGiB(metrics.memory_total_bytes)}
                         </span>
@@ -614,8 +699,8 @@ export function NodeDetailPanel({
                 </div>
               </section>
 
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                <Card className="lg:col-span-7">
+              <div className="flex flex-col gap-5">
+                <Card>
                   <CardHeader>
                     <CardTitle>System Specification</CardTitle>
                   </CardHeader>
@@ -660,37 +745,120 @@ export function NodeDetailPanel({
                     {metrics &&
                       (metrics.tailscale?.installed ? (
                         <>
-                          <div className="flex items-center justify-between gap-4 py-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-3 py-2.5">
                             <span className="text-muted-foreground">
                               Tailscale
                             </span>
-                            <StatusIndicator
-                              status={
-                                metrics.tailscale.connected
-                                  ? "online"
-                                  : "offline"
-                              }
-                              label={
-                                metrics.tailscale.connected
-                                  ? "Connected"
-                                  : "Disconnected"
-                              }
-                            />
+                            <div className="flex flex-wrap items-center gap-2">
+                              <StatusIndicator
+                                status={
+                                  metrics.tailscale.connected
+                                    ? "online"
+                                    : "offline"
+                                }
+                                label={
+                                  metrics.tailscale.connected
+                                    ? "Connected"
+                                    : metrics.tailscale.backend_state ||
+                                      "Disconnected"
+                                }
+                              />
+                              {metrics.tailscale.connected ? (
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  disabled={tsBusy !== null}
+                                  onClick={() => handleTailscaleControl("down")}
+                                >
+                                  {tsBusy === "down" ? (
+                                    <Spinner data-icon="inline-start" />
+                                  ) : (
+                                    <SquareIcon data-icon="inline-start" />
+                                  )}
+                                  Disconnect
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="xs"
+                                  variant="outline"
+                                  disabled={tsBusy !== null}
+                                  onClick={() => handleTailscaleControl("up")}
+                                >
+                                  {tsBusy === "up" ? (
+                                    <Spinner data-icon="inline-start" />
+                                  ) : (
+                                    <PlayIcon data-icon="inline-start" />
+                                  )}
+                                  Connect
+                                </Button>
+                              )}
+                            </div>
                           </div>
-                          {metrics.tailscale.tailscale_ip && (
-                            <div className="group/row flex items-center justify-between gap-4 py-2.5">
+                          {!metrics.tailscale.connected && (
+                            <div className="flex flex-col gap-2 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <Input
+                                  type="password"
+                                  placeholder="Optional auth key (tskey-auth-...)"
+                                  aria-label="Tailscale auth key"
+                                  value={tsAuthKey}
+                                  onChange={(e) => setTsAuthKey(e.target.value)}
+                                  className="h-7 font-mono text-xs"
+                                  disabled={tsBusy !== null}
+                                />
+                                {(tsAuthUrl || metrics.tailscale.auth_url) && (
+                                  <a
+                                    href={
+                                      tsAuthUrl ??
+                                      metrics.tailscale.auth_url ??
+                                      "#"
+                                    }
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex shrink-0 items-center gap-1 text-xs font-medium underline"
+                                  >
+                                    Login URL
+                                    <ExternalLinkIcon className="size-3" />
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                          {metrics.tailscale.tailnet_name && (
+                            <div className="flex items-center justify-between gap-4 py-2.5">
+                              <span className="text-muted-foreground">
+                                Tailnet
+                              </span>
+                              <span className="font-mono">
+                                {metrics.tailscale.tailnet_name}
+                              </span>
+                            </div>
+                          )}
+                          {((metrics.tailscale.tailscale_ips?.length ?? 0) > 0 ||
+                            metrics.tailscale.tailscale_ip) && (
+                            <div className="group/row flex items-start justify-between gap-4 py-2.5">
                               <span className="text-muted-foreground">
                                 Tailscale IP
                               </span>
-                              <div className="flex min-w-0 items-center gap-1 font-mono">
-                                <span className="truncate">
-                                  {metrics.tailscale.tailscale_ip}
-                                </span>
-                                <CopyIconButton
-                                  value={metrics.tailscale.tailscale_ip}
-                                  label="Tailscale IP"
-                                  className="opacity-70 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
-                                />
+                              <div className="flex min-w-0 flex-col items-end gap-0.5 font-mono">
+                                {(metrics.tailscale.tailscale_ips?.length
+                                  ? metrics.tailscale.tailscale_ips
+                                  : metrics.tailscale.tailscale_ip
+                                    ? [metrics.tailscale.tailscale_ip]
+                                    : []
+                                ).map((ip) => (
+                                  <div
+                                    key={ip}
+                                    className="flex min-w-0 items-center gap-1"
+                                  >
+                                    <span className="truncate">{ip}</span>
+                                    <CopyIconButton
+                                      value={ip}
+                                      label="Tailscale IP"
+                                      className="opacity-70 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
+                                    />
+                                  </div>
+                                ))}
                               </div>
                             </div>
                           )}
@@ -717,6 +885,57 @@ export function NodeDetailPanel({
                               </div>
                             </div>
                           )}
+                          {(metrics.tailscale.https_enabled != null ||
+                            metrics.tailscale.funnel_capable != null) && (
+                            <div className="flex flex-wrap items-center justify-between gap-4 py-2.5">
+                              <span className="text-muted-foreground">
+                                Tailscale Capabilities
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {metrics.tailscale.https_enabled != null && (
+                                  <Badge
+                                    variant={
+                                      metrics.tailscale.https_enabled
+                                        ? "secondary"
+                                        : "outline"
+                                    }
+                                  >
+                                    HTTPS:{" "}
+                                    {metrics.tailscale.https_enabled
+                                      ? "Enabled"
+                                      : "Disabled"}
+                                  </Badge>
+                                )}
+                                {metrics.tailscale.funnel_capable != null && (
+                                  <Badge
+                                    variant={
+                                      metrics.tailscale.funnel_capable
+                                        ? "secondary"
+                                        : "outline"
+                                    }
+                                  >
+                                    Funnel ACL:{" "}
+                                    {metrics.tailscale.funnel_capable
+                                      ? "Allowed"
+                                      : "Not enabled"}
+                                  </Badge>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                          {(metrics.tailscale.health?.length ?? 0) > 0 && (
+                            <div className="flex flex-col gap-1 py-2.5 text-xs text-muted-foreground">
+                              {metrics.tailscale.health?.map((msg) => (
+                                <div
+                                  key={msg}
+                                  className="flex items-start gap-1.5"
+                                >
+                                  <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0 text-[var(--status-warning)]" />
+                                  <span>{msg}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </>
                       ) : (
                         <div className="flex items-start justify-between gap-4 py-2.5">
@@ -727,10 +946,15 @@ export function NodeDetailPanel({
                             <span className="text-muted-foreground">
                               Not installed
                             </span>
-                            <span className="text-[11px] text-muted-foreground/75">
-                              Install Tailscale on this host to enable *.ts.net
-                              routes
-                            </span>
+                            <a
+                              href="https://tailscale.com/download"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/85 underline"
+                            >
+                              Install Tailscale to enable *.ts.net routes
+                              <ExternalLinkIcon className="size-3" />
+                            </a>
                           </div>
                         </div>
                       ))}
@@ -765,12 +989,12 @@ export function NodeDetailPanel({
                   </CardContent>
                 </Card>
 
-                <Card className="lg:col-span-5">
+                <Card>
                   <CardHeader>
                     <CardTitle>Capabilities</CardTitle>
                   </CardHeader>
-                  <CardContent className="flex flex-col divide-y text-xs">
-                    <div className="flex items-center justify-between gap-4 py-2.5 first:pt-0">
+                  <CardContent className="grid grid-cols-1 divide-y text-xs lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+                    <div className="flex items-center justify-between gap-4 py-2.5 first:pt-0 lg:py-0 lg:pr-4">
                       <span className="font-medium">Docker Engine</span>
                       <StatusIndicator
                         status={node.capabilities.docker ? "active" : "offline"}
@@ -781,7 +1005,7 @@ export function NodeDetailPanel({
                         }
                       />
                     </div>
-                    <div className="flex items-center justify-between gap-4 py-2.5">
+                    <div className="flex items-center justify-between gap-4 py-2.5 lg:px-4 lg:py-0">
                       <span className="font-medium">Docker Compose</span>
                       <StatusIndicator
                         status={
@@ -794,7 +1018,7 @@ export function NodeDetailPanel({
                         }
                       />
                     </div>
-                    <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0">
+                    <div className="flex items-center justify-between gap-4 py-2.5 last:pb-0 lg:py-0 lg:pl-4">
                       <span className="font-medium">Caddy Reverse Proxy</span>
                       <StatusIndicator
                         status={node.capabilities.caddy ? "active" : "offline"}
@@ -982,9 +1206,13 @@ export function NodeDetailPanel({
                         disabled={!isOnline || Boolean(proxyActionBusy)}
                         onClick={() => void handleProxyAction("restart")}
                       >
-                        <RotateCcwIcon data-icon="inline-start" />
+                        {proxyActionBusy === "restart" ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <RotateCcwIcon data-icon="inline-start" />
+                        )}
                         {proxyActionBusy === "restart"
-                          ? "Restarting..."
+                          ? "Restarting…"
                           : "Restart"}
                       </Button>
                       <Button
@@ -993,8 +1221,12 @@ export function NodeDetailPanel({
                         disabled={!isOnline || Boolean(proxyActionBusy)}
                         onClick={() => void handleProxyAction("stop")}
                       >
-                        <SquareIcon data-icon="inline-start" />
-                        {proxyActionBusy === "stop" ? "Stopping..." : "Stop"}
+                        {proxyActionBusy === "stop" ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <SquareIcon data-icon="inline-start" />
+                        )}
+                        {proxyActionBusy === "stop" ? "Stopping…" : "Stop"}
                       </Button>
                       <Button
                         size="sm"
@@ -1005,8 +1237,12 @@ export function NodeDetailPanel({
                         }
                         onClick={() => void handleReconcileProxy()}
                       >
-                        <RefreshCwIcon data-icon="inline-start" />
-                        {reconcilingProxy ? "Syncing..." : "Reconcile Routes"}
+                        {reconcilingProxy ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <RefreshCwIcon data-icon="inline-start" />
+                        )}
+                        {reconcilingProxy ? "Syncing…" : "Reconcile Routes"}
                       </Button>
                     </>
                   ) : (
@@ -1015,9 +1251,13 @@ export function NodeDetailPanel({
                       disabled={!isOnline || Boolean(proxyActionBusy)}
                       onClick={() => void handleProxyAction("start")}
                     >
-                      <PlayIcon data-icon="inline-start" />
+                      {proxyActionBusy === "start" ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : (
+                        <PlayIcon data-icon="inline-start" />
+                      )}
                       {proxyActionBusy === "start"
-                        ? "Starting Proxy..."
+                        ? "Starting Proxy…"
                         : "Start Proxy"}
                     </Button>
                   )}
@@ -1094,7 +1334,14 @@ export function NodeDetailPanel({
                 onChanged={() => void loadNodeExtras()}
               />
 
-              {nodeRoutes.length === 0 ? (
+              {routesStatus === "loading" ? (
+                <TableCardSkeleton
+                  headers={["Mode", "URL / Target", "Application", "Upstream", "TLS / Port"]}
+                  columns={["badge", "mono", "text", "mono", "badge"]}
+                  rows={2}
+                  label="Loading node routes…"
+                />
+              ) : nodeRoutes.length === 0 ? (
                 <Empty className="border bg-card py-10">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
@@ -1193,7 +1440,9 @@ export function NodeDetailPanel({
                 </Button>
               </div>
 
-              {samples.length === 0 ? (
+              {metricsStatus === "loading" ? (
+                <MetricsGridSkeleton count={6} label="Loading node metrics…" />
+              ) : samples.length === 0 ? (
                 <Empty className="border bg-card py-10">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">

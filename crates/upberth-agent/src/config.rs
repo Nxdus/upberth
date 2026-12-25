@@ -13,6 +13,9 @@ pub struct AgentConfig {
     pub token: String,
     pub caddy_admin_url: String,
     pub data_dir: PathBuf,
+    pub tls_client_cert: Option<PathBuf>,
+    pub tls_client_key: Option<PathBuf>,
+    pub tls_ca_cert: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,6 +24,8 @@ pub struct SavedCredentials {
     pub node_name: String,
     pub agent_token: String,
     pub ws_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert_fingerprint_sha256: Option<String>,
 }
 
 impl AgentConfig {
@@ -66,6 +71,19 @@ impl AgentConfig {
         let caddy_admin_url = std::env::var("UPBERTH_CADDY_ADMIN_URL")
             .unwrap_or_else(|_| "http://127.0.0.1:2019".into());
 
+        let tls_client_cert = std::env::var("UPBERTH_TLS_CLIENT_CERT")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from);
+        let tls_client_key = std::env::var("UPBERTH_TLS_CLIENT_KEY")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from);
+        let tls_ca_cert = std::env::var("UPBERTH_TLS_CA_CERT")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from);
+
         Self {
             control_plane_url,
             enroll_token,
@@ -75,6 +93,9 @@ impl AgentConfig {
             token,
             caddy_admin_url,
             data_dir,
+            tls_client_cert,
+            tls_client_key,
+            tls_ca_cert,
         }
     }
 

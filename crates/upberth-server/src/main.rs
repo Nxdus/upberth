@@ -31,7 +31,17 @@ async fn main() {
                 .expect("Failed to run PostgreSQL migrations");
 
             info!("PostgreSQL connected and migrations applied");
-            Repository::postgres(pool)
+            let repo = Repository::postgres(pool);
+            match repo.mark_all_nodes_offline().await {
+                Ok(count) if count > 0 => {
+                    info!(count, "Reset stale online nodes to offline on startup");
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    warn!(error = %err, "Failed to reset stale node statuses on startup");
+                }
+            }
+            repo
         }
         None => {
             warn!("DATABASE_URL not set; running in ephemeral in-memory dev mode without PostgreSQL");
@@ -42,6 +52,7 @@ async fn main() {
     let bind_addr = config.bind_addr;
     let state = AppState::new(config, repo);
     upberth_server::phase3::spawn_cleanup_scheduler(state.clone());
+    upberth_server::phase3::spawn_backup_scheduler(state.clone());
     let app = build_router(state);
 
     let listener = TcpListener::bind(bind_addr)

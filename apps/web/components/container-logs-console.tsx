@@ -8,10 +8,12 @@ import {
   ScrollTextIcon,
 } from "lucide-react"
 
+import { LogLinesSkeleton } from "@/components/loading-states"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
 import type { ContainerActionResponse } from "@/lib/api-types"
@@ -152,9 +154,11 @@ export function ContainerLogsConsole({
         <Alert variant="destructive">
           <AlertTriangleIcon />
           <AlertTitle>Unable to load runtime logs</AlertTitle>
-          <AlertDescription className="font-mono text-xs break-all">
-            {error} {rawOutput && "Showing the last logs loaded successfully."}
-            <Button size="xs" variant="outline" className="mt-2 w-fit" disabled={loading} onClick={() => void fetchLogs()}>Retry loading logs</Button>
+          <AlertDescription className="flex flex-col items-start gap-2 font-mono text-xs break-all">
+            <span>
+              {error} {rawOutput && "Showing the last logs loaded successfully."}
+            </span>
+            <Button size="xs" variant="outline" className="w-fit" disabled={loading} onClick={() => void fetchLogs()}>Retry loading logs</Button>
           </AlertDescription>
         </Alert>
       )}
@@ -181,7 +185,7 @@ export function ContainerLogsConsole({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
               <Switch
                 checked={autoRefresh}
                 disabled={disabled}
@@ -199,10 +203,11 @@ export function ContainerLogsConsole({
                     disabled={disabled || loading}
                     onClick={() => void fetchLogs()}
                   >
-                    <RefreshCwIcon
-                      aria-hidden="true"
-                      className={loading ? "motion-safe:animate-spin" : undefined}
-                    />
+                    {loading ? (
+                      <Spinner aria-hidden="true" />
+                    ) : (
+                      <RefreshCwIcon aria-hidden="true" />
+                    )}
                   </Button>
                 }
               />
@@ -238,10 +243,10 @@ export function ContainerLogsConsole({
           <div className="flex flex-col gap-0.5 p-3.5 font-mono text-xs leading-relaxed">
             {disabled ? (
               <span className="text-muted-foreground">{disabledMessage}</span>
-            ) : parsedLines.length === 0 ? error ? null : (
-              <span className="text-muted-foreground">
-                {loaded && !loading ? "No log output yet." : "Loading container logs..."}
-              </span>
+            ) : parsedLines.length === 0 ? error ? null : loaded && !loading ? (
+              <span className="text-muted-foreground">No log output yet.</span>
+            ) : (
+              <LogLinesSkeleton rows={8} />
             ) : (
               parsedLines.map((entry, idx) => (
                 <div

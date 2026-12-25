@@ -11,8 +11,10 @@ import {
 } from "lucide-react"
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts"
 
+import { MetricsGridSkeleton } from "@/components/loading-states"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Card,
   CardAction,
@@ -29,12 +31,6 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart"
-import {
-  Empty,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
 
 const CHART_CONFIG = {
   cpu: { label: "CPU", color: "var(--status-info)" },
@@ -103,7 +99,13 @@ const timeLabel = (time: number) =>
     hour12: false,
   })
 
-export function ApplicationMetrics({ url }: { url: string }) {
+export function ApplicationMetrics({
+  url,
+  active = true,
+}: {
+  url: string
+  active?: boolean
+}) {
   const chartId = React.useId().replace(/:/g, "")
   const [samples, setSamples] = React.useState<Sample[]>([])
   const [error, setError] = React.useState("")
@@ -111,6 +113,7 @@ export function ApplicationMetrics({ url }: { url: string }) {
   const [refresh, setRefresh] = React.useState(0)
 
   React.useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     let timer: number
 
@@ -173,15 +176,15 @@ export function ApplicationMetrics({ url }: { url: string }) {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [url, refresh])
+  }, [url, refresh, active])
 
   const latest = samples.at(-1)
 
   return (
-    <>
+    <div className="@container flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-end gap-2">
         {latest && (
-          <p className="mr-auto text-muted-foreground">
+          <p className="mr-auto font-mono text-xs text-muted-foreground tabular-nums">
             Last sampled at {timeLabel(latest.time)}
           </p>
         )}
@@ -191,7 +194,11 @@ export function ApplicationMetrics({ url }: { url: string }) {
           disabled={pending}
           onClick={() => setRefresh((value) => value + 1)}
         >
-          <RefreshCwIcon data-icon="inline-start" />
+          {pending ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <RefreshCwIcon data-icon="inline-start" />
+          )}
           Refresh
         </Button>
       </div>
@@ -204,35 +211,30 @@ export function ApplicationMetrics({ url }: { url: string }) {
         </Alert>
       )}
       {!latest && !error && (
-        <Empty className="border bg-card py-12">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ActivityIcon />
-            </EmptyMedia>
-            <EmptyTitle role="status">Loading metrics…</EmptyTitle>
-          </EmptyHeader>
-        </Empty>
+        <MetricsGridSkeleton count={4} label="Loading application metrics…" />
       )}
-      {latest && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {latest && active && (
+        <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
           {CHARTS.map(({ title, icon: Icon, keys, format }) => (
             <Card key={title} className="min-w-0">
-              <CardHeader>
-                <CardTitle className="inline-flex items-center gap-2">
-                  <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                  {title}
-                </CardTitle>
-                <CardAction className="text-right font-mono text-xs tabular-nums">
-                  {keys
-                    .map((key) => {
-                      const value = latest[key]
-                      if (value === null) return "—"
-                      if (key === "memory")
-                        return `${format(value)} · ${latest.memoryUsage}`
-                      return format(value)
-                    })
-                    .join(" / ")}
-                </CardAction>
+              <CardHeader className="gap-1">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <CardTitle className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap">
+                    <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                    {title}
+                  </CardTitle>
+                  <CardAction className="col-auto row-auto justify-self-auto font-mono text-xs whitespace-nowrap tabular-nums">
+                    {keys
+                      .map((key) => {
+                        const value = latest[key]
+                        if (value === null) return "—"
+                        if (key === "memory")
+                          return `${format(value)} · ${latest.memoryUsage}`
+                        return format(value)
+                      })
+                      .join(" / ")}
+                  </CardAction>
+                </div>
                 {keys.length > 1 && (
                   <CardDescription>
                     Totals since container start
@@ -339,6 +341,6 @@ export function ApplicationMetrics({ url }: { url: string }) {
           ))}
         </div>
       )}
-    </>
+    </div>
   )
 }

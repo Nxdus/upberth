@@ -9,11 +9,13 @@ import {
   RefreshCwIcon,
 } from "lucide-react"
 
+import { DomainSetupSkeleton } from "@/components/loading-states"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import {
   Table,
@@ -422,9 +424,7 @@ export function DomainSetup({
 
   if (loading) {
     return (
-      <div className="border p-4 font-mono text-xs text-muted-foreground">
-        Loading domain settings…
-      </div>
+      <DomainSetupSkeleton compact={compact} showSubmit={!onboarding} />
     )
   }
 
@@ -659,6 +659,7 @@ export function DomainSetup({
             variant={primaryAction && dirty ? "default" : "outline"}
             disabled={saving || !dirty}
           >
+            {saving && <Spinner data-icon="inline-start" />}
             {saving ? "Saving…" : "Save"}
           </Button>
         </div>

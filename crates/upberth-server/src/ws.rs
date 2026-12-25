@@ -49,6 +49,25 @@ pub async fn agent_ws_handler(
         }
     };
 
+    let presented_fp = crate::mtls::extract_client_cert_fingerprint(&headers);
+    if let Some(node_id) = bound_node_id {
+        if let Ok(Some(expected_fp)) = state.repo.get_node_cert_fingerprint(node_id).await {
+            match presented_fp.as_deref() {
+                Some(actual) if crate::mtls::fingerprints_match(&expected_fp, actual) => {}
+                _ => {
+                    warn!(node_id = %node_id, "Rejected agent WebSocket: mTLS certificate fingerprint mismatch");
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+            }
+        } else if state.config.mtls_required && presented_fp.is_none() {
+            warn!(node_id = %node_id, "Rejected agent WebSocket: mTLS client certificate required");
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+    } else if state.config.mtls_required && presented_fp.is_none() {
+        warn!("Rejected bootstrap agent WebSocket: mTLS client certificate required");
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+
     ws.on_upgrade(move |socket| handle_agent_socket(socket, state, bound_node_id))
 }
 
@@ -120,6 +139,13 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                         if out_tx.send(welcome).is_err() {
                             break;
                         }
+
+                        // Re-sync routes (including Compose Tailscale bridges & Serve rules)
+                        // whenever an agent connects or restarts.
+                        let sync_state = state.clone();
+                        tokio::spawn(async move {
+                            crate::routes::sync_node_routes_on_connect(&sync_state, node_id).await;
+                        });
                     }
                     Ok(AgentMessage::Heartbeat(hb)) => {
                         let node_id = connected_node_id.unwrap_or(hb.node_id);
@@ -211,9 +237,36 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                                 res.error.as_deref(),
                             )
                             .await;
+                        if res.success {
+                            let st = state.clone();
+                            let run_id = res.run_id;
+                            tokio::spawn(async move {
+                                let pruned = crate::phase3::enforce_backup_retention(&st, run_id).await;
+                                if pruned > 0 {
+                                    info!(run_id = %run_id, pruned, "Pruned expired backup runs");
+                                }
+                            });
+                        }
                     }
                     Ok(AgentMessage::BackupRestoreResult(res)) => {
                         info!(request_id = %res.request_id, success = res.success, "Backup restore finished");
+                    }
+                    Ok(AgentMessage::AgentUpdateResult(res)) => {
+                        if res.success {
+                            info!(
+                                request_id = %res.request_id,
+                                from = %res.previous_version,
+                                to = %res.target_version,
+                                message = %res.message,
+                                "Agent self-update succeeded"
+                            );
+                        } else {
+                            warn!(
+                                request_id = %res.request_id,
+                                error = ?res.error,
+                                "Agent self-update failed"
+                            );
+                        }
                     }
                     Ok(AgentMessage::DockerPruneResult(res)) => {
                         state.resolve_pending_prune(res).await;
@@ -228,6 +281,17 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                     }
                     Ok(AgentMessage::FanControlResult(res)) => {
                         state.resolve_pending_fan_control(res).await;
+                    }
+                    Ok(AgentMessage::TailscaleControlResult(res)) => {
+                        if let (Some(node_id), Some(ts_status)) =
+                            (connected_node_id, res.status.clone())
+                        {
+                            state.set_node_tailscale_status(node_id, ts_status).await;
+                        }
+                        state.resolve_pending_tailscale_control(res).await;
+                    }
+                    Ok(AgentMessage::AppTailscaleSidecarResult(res)) => {
+                        state.resolve_pending_sidecar(res).await;
                     }
                     Err(err) => {
                         warn!(error = %err, "Failed to decode AgentMessage");

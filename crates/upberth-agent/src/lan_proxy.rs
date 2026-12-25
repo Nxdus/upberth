@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{Arc, OnceLock},
     time::Duration,
 };
@@ -11,7 +12,7 @@ use tokio::{
     task::JoinHandle,
 };
 use tracing::{debug, info, warn};
-use upberth_protocol::{CaddyRouteSpec, RouteExposureMode};
+use upberth_protocol::{CaddyRouteSpec, RouteExposureMode, TailscaleProtocol};
 use uuid::Uuid;
 
 use crate::caddy::INTERNAL_ROUTE_HEADER;
@@ -19,6 +20,32 @@ use crate::caddy::INTERNAL_ROUTE_HEADER;
 pub const DEFAULT_CADDY_HTTP_ADDR: &str = "127.0.0.1:80";
 const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const BRIDGES_STATE_FILENAME: &str = "tailscale-bridges.json";
+
+fn bridges_state_path() -> PathBuf {
+    let data_dir = std::env::var("UPBERTH_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(".upberth-agent"));
+    data_dir.join(BRIDGES_STATE_FILENAME)
+}
+
+fn load_saved_bridge_ports() -> HashMap<Uuid, u16> {
+    let path = bridges_state_path();
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_bridge_ports(ports: &HashMap<Uuid, u16>) {
+    let path = bridges_state_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(ports) {
+        let _ = std::fs::write(&path, json);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProxyTarget {
@@ -332,11 +359,17 @@ pub async fn reconcile_tailscale_bridges(
 ) -> Result<HashMap<Uuid, u16>, String> {
     let desired_ids: Vec<Uuid> = routes
         .iter()
-        .filter(|r| r.exposure_mode == RouteExposureMode::Tailscale && r.compose_target.is_some())
+        .filter(|r| {
+            r.exposure_mode == RouteExposureMode::Tailscale
+                && r.tailscale_protocol != TailscaleProtocol::Tcp
+                && r.compose_target.is_some()
+        })
         .map(|r| r.route_id)
         .collect();
 
     let mut bridges = tailscale_bridges_store().lock().await;
+    let mut saved_ports = load_saved_bridge_ports();
+    let mut state_dirty = false;
 
     let stale_ids: Vec<Uuid> = bridges
         .keys()
@@ -356,7 +389,12 @@ pub async fn reconcile_tailscale_bridges(
                 info!(%route_id, port = bridge.port, "Stopped Tailscale Caddy bridge");
             }
         }
+        if saved_ports.remove(&route_id).is_some() {
+            state_dirty = true;
+        }
     }
+
+    saved_ports.retain(|id, _| desired_ids.contains(id));
 
     let mut result = HashMap::new();
     let mut errors = Vec::new();
@@ -367,7 +405,17 @@ pub async fn reconcile_tailscale_bridges(
             continue;
         }
 
-        match TcpListener::bind(("127.0.0.1", 0)).await {
+        // Prefer the previously persisted port so Tailscale Serve targets survive agent restarts.
+        let bind_result = if let Some(&prev_port) = saved_ports.get(&route_id) {
+            match TcpListener::bind(("127.0.0.1", prev_port)).await {
+                Ok(l) => Ok(l),
+                Err(_) => TcpListener::bind(("127.0.0.1", 0)).await,
+            }
+        } else {
+            TcpListener::bind(("127.0.0.1", 0)).await
+        };
+
+        match bind_result {
             Ok(listener) => match listener.local_addr() {
                 Ok(addr) => {
                     let port = addr.port();
@@ -387,6 +435,9 @@ pub async fn reconcile_tailscale_bridges(
                             handle,
                         },
                     );
+                    if saved_ports.insert(route_id, port) != Some(port) {
+                        state_dirty = true;
+                    }
                     result.insert(route_id, port);
                 }
                 Err(err) => {
@@ -401,6 +452,10 @@ pub async fn reconcile_tailscale_bridges(
                 ));
             }
         }
+    }
+
+    if state_dirty {
+        save_bridge_ports(&saved_ports);
     }
 
     if errors.is_empty() {
@@ -479,6 +534,7 @@ mod tests {
             exposure_mode: RouteExposureMode::LocalPort,
             listen_port: Some(proxy_port),
             tailscale_funnel: false,
+            tailscale_protocol: TailscaleProtocol::Https,
         };
 
         // 3. Reconcile route and verify end-to-end TCP forwarding
@@ -686,6 +742,7 @@ mod tests {
             exposure_mode: RouteExposureMode::Tailscale,
             listen_port: Some(443),
             tailscale_funnel: false,
+            tailscale_protocol: TailscaleProtocol::Https,
         };
 
         let first = reconcile_tailscale_bridges(std::slice::from_ref(&compose_ts_route))

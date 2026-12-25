@@ -142,6 +142,8 @@ pub async fn switch_workspace(
         user: Some(sess.user),
         workspace: Some(target_ws),
         onboarding_completed,
+        requires_2fa: false,
+        mfa_token: None,
     }))
 }
 
@@ -275,6 +277,8 @@ pub struct CreateInvitationRequest {
 pub struct CreateInvitationResponse {
     pub invitation: InvitationRecord,
     pub token: String,
+    pub email_sent: bool,
+    pub invite_url: String,
 }
 
 pub async fn list_invitations(
@@ -321,6 +325,24 @@ pub async fn create_invitation(
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
+    let invite_url = format!(
+        "{}/?invite={}",
+        state.config.public_url.trim_end_matches('/'),
+        raw_token
+    );
+    let email_body = format!(
+        "You have been invited to join the {} workspace on Upberth as {}.\n\nAccept your invitation:\n{}\n\nOr paste this token on the sign-in screen:\n{}\n",
+        sess.workspace.name, invitation.role, invite_url, raw_token
+    );
+    let email_sent = crate::mailer::send_email(
+        state.config.smtp.as_ref(),
+        &invitation.email,
+        &format!("Invitation to {} on Upberth", sess.workspace.name),
+        &email_body,
+    )
+    .await
+    .unwrap_or(false);
+
     state
         .record_audit(
             sess.workspace.id,
@@ -328,7 +350,11 @@ pub async fn create_invitation(
             "invitation.created",
             "invitation",
             invitation.id.to_string(),
-            serde_json::json!({ "email": invitation.email, "role": invitation.role }),
+            serde_json::json!({
+                "email": invitation.email,
+                "role": invitation.role,
+                "email_sent": email_sent,
+            }),
         )
         .await;
 
@@ -337,6 +363,8 @@ pub async fn create_invitation(
         Json(CreateInvitationResponse {
             invitation,
             token: raw_token,
+            email_sent,
+            invite_url,
         }),
     ))
 }
@@ -426,6 +454,8 @@ pub async fn accept_invitation(
             user: Some(sess.user),
             workspace: Some(sess.workspace),
             onboarding_completed,
+            requires_2fa: false,
+            mfa_token: None,
         }),
     ))
 }
@@ -674,6 +704,7 @@ mod tests {
                 agent_token: "test-token".into(),
                 heartbeat_interval_secs: 5,
                 secure_cookies: false,
+                ..ServerConfig::test_default()
             },
             Repository::in_memory(),
         )

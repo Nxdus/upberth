@@ -12,6 +12,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 
+import { TableRowsSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -45,6 +46,7 @@ import {
 } from "@/components/ui/empty"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 import {
   Table,
   TableBody,
@@ -377,7 +379,7 @@ export function GitSourcesSection({
 
       {callbackStatus && (
         <Alert>
-          <RefreshCwIcon className="size-4 animate-spin" />
+          <Spinner />
           <AlertTitle>Connecting GitHub…</AlertTitle>
           <AlertDescription>{callbackStatus}</AlertDescription>
         </Alert>
@@ -442,7 +444,13 @@ export function GitSourcesSection({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {connections.map((conn) => (
+              {loading && connections.length === 0 ? (
+                <TableRowsSkeleton
+                  columns={["avatar", "badge", "status", "mono", "action"]}
+                  rows={2}
+                />
+              ) : (
+              connections.map((conn) => (
                 <TableRow key={conn.id}>
                   <TableCell>
                     <div className="flex items-center gap-2.5">
@@ -536,7 +544,8 @@ export function GitSourcesSection({
                     </div>
                   </TableCell>
                 </TableRow>
-              ))}
+              ))
+              )}
             </TableBody>
           </Table>
         </div>
@@ -623,6 +632,7 @@ export function GitSourcesSection({
                     Cancel
                   </Button>
                   <Button type="submit" size="sm" disabled={creatingApp}>
+                    {creatingApp && <Spinner data-icon="inline-start" />}
                     {creatingApp
                       ? "Redirecting…"
                       : "Create & Connect GitHub App"}
@@ -695,6 +705,7 @@ export function GitSourcesSection({
                     Cancel
                   </Button>
                   <Button type="submit" size="sm" disabled={connectingPat}>
+                    {connectingPat && <Spinner data-icon="inline-start" />}
                     {connectingPat ? "Verifying…" : "Verify & Connect"}
                   </Button>
                 </DialogFooter>
@@ -727,6 +738,7 @@ export function GitSourcesSection({
               disabled={deleting}
               onClick={() => void handleDisconnect()}
             >
+              {deleting && <Spinner data-icon="inline-start" />}
               {deleting ? "Disconnecting…" : "Disconnect"}
             </AlertDialogAction>
           </AlertDialogFooter>

@@ -20,7 +20,8 @@ use upberth_protocol::{
     BuildStrategy, CaddyRouteSpec, ContainerActionCommand, ContainerActionKind, DeployCommand,
     DeployLogChunk, DeploymentPhase, FanControlAction, FanControlCommand, FanControlResponse,
     LogStream, NodeCapabilities, ProxyAction, ProxyControlCommand, ProxyControlResponse,
-    ReconcileRoutesCommand, RouteExposureMode, ServerMessage, PROTOCOL_VERSION,
+    ReconcileRoutesCommand, RouteExposureMode, ServerMessage, TailscaleControlAction,
+    TailscaleControlCommand, TailscaleControlResponse, TailscaleProtocol, PROTOCOL_VERSION,
 };
 use uuid::Uuid;
 
@@ -243,6 +244,8 @@ pub struct NodeEnrollRequest {
     pub hostname: String,
     pub os: String,
     pub arch: String,
+    pub client_cert_pem: Option<String>,
+    pub cert_fingerprint_sha256: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -251,6 +254,8 @@ pub struct NodeEnrollResponse {
     pub node_name: String,
     pub agent_token: String,
     pub ws_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cert_fingerprint_sha256: Option<String>,
 }
 
 pub async fn enroll_node(
@@ -276,6 +281,32 @@ pub async fn enroll_node(
             _ => err_json(StatusCode::INTERNAL_SERVER_ERROR, err),
         })?;
 
+    let bound_fingerprint = if let Some(pem) = body
+        .client_cert_pem
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        Some(crate::mtls::fingerprint_from_pem(pem).map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?)
+    } else if let Some(raw) = body
+        .cert_fingerprint_sha256
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        Some(
+            crate::mtls::normalize_fingerprint(raw)
+                .ok_or_else(|| err_json(StatusCode::BAD_REQUEST, "Invalid cert_fingerprint_sha256"))?,
+        )
+    } else {
+        None
+    };
+
+    if let Some(fp) = bound_fingerprint.as_deref() {
+        let _ = state
+            .repo
+            .set_node_cert_fingerprint(node.workspace_id, node.id, Some(fp))
+            .await;
+    }
+
     let ws_base = state
         .config
         .public_url
@@ -288,6 +319,7 @@ pub async fn enroll_node(
         node_name: node.name,
         agent_token: raw_agent_token,
         ws_url: format!("{ws_base}/agent/ws"),
+        cert_fingerprint_sha256: bound_fingerprint,
     }))
 }
 
@@ -565,6 +597,11 @@ pub async fn delete_application(
     Path(app_id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    let app = state
+        .repo
+        .get_application(sess.workspace.id, app_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let deleted = state
         .repo
         .delete_application(sess.workspace.id, app_id)
@@ -572,6 +609,23 @@ pub async fn delete_application(
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     if !deleted {
         return Err(err_json(StatusCode::NOT_FOUND, "Application not found"));
+    }
+    // Best-effort remove any orphaned per-app Tailscale sidecar container & volume.
+    if let Some(node_id) = app.and_then(|a| a.node_id) {
+        let _ = state
+            .send_to_node(
+                node_id,
+                ServerMessage::AppTailscaleSidecar(
+                    upberth_protocol::AppTailscaleSidecarCommand {
+                        request_id: Uuid::new_v4(),
+                        action: upberth_protocol::AppTailscaleSidecarAction::Remove {
+                            application_id: app_id,
+                            purge_state: true,
+                        },
+                    },
+                ),
+            )
+            .await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -781,6 +835,153 @@ pub struct CreateRouteRequest {
     pub listen_port: Option<u16>,
     #[serde(default)]
     pub tailscale_funnel: bool,
+    #[serde(default)]
+    pub tailscale_protocol: TailscaleProtocol,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct UpdateRouteRequest {
+    pub path_prefix: Option<String>,
+    pub target_port: Option<u16>,
+    pub compose_service: Option<String>,
+    pub auto_https: Option<bool>,
+    pub listen_port: Option<u16>,
+    pub tailscale_funnel: Option<bool>,
+    pub tailscale_protocol: Option<TailscaleProtocol>,
+}
+
+fn normalize_ts_path(path_prefix: &str) -> String {
+    let trimmed = path_prefix.trim();
+    if trimmed.is_empty() || trimmed == "/" {
+        "/".to_string()
+    } else if trimmed.starts_with('/') {
+        trimmed.to_string()
+    } else {
+        format!("/{trimmed}")
+    }
+}
+
+async fn get_node_tailscale_dns(state: &AppState, node_id: Option<Uuid>) -> Option<String> {
+    let node_id = node_id?;
+    let nodes = state.nodes.read().await;
+    nodes
+        .get(&node_id)
+        .and_then(|n| n.metrics.as_ref())
+        .and_then(|m| m.tailscale.as_ref())
+        .and_then(|ts| ts.dns_name.as_deref())
+        .map(|d| d.trim().trim_end_matches('.').to_lowercase())
+        .filter(|d| !d.is_empty())
+}
+
+fn resolve_live_tailscale_host(route: &mut RouteRecord, node_dns: Option<&str>) {
+    if route.exposure_mode != RouteExposureMode::Tailscale {
+        return;
+    }
+    let Some(dns) = node_dns else {
+        return;
+    };
+    let port = route.listen_port.unwrap_or(443);
+    let stored_base = route.host.split(':').next().unwrap_or("").trim();
+    if stored_base.is_empty() || stored_base == "tailscale" {
+        route.host = if port == 443 || route.tailscale_protocol == TailscaleProtocol::Tcp {
+            dns.to_string()
+        } else {
+            format!("{dns}:{port}")
+        };
+    }
+}
+
+async fn enrich_route_record(
+    state: &AppState,
+    route: &mut RouteRecord,
+    node_dns: Option<&str>,
+) {
+    resolve_live_tailscale_host(route, node_dns);
+    if let Some(st) = state.get_route_reconcile_state(route.id).await {
+        route.reconcile_status = Some(st.status);
+        route.reconcile_error = st.error;
+    }
+}
+
+struct TailscaleConflictCheck<'a> {
+    listen_port: u16,
+    path_prefix: &'a str,
+    tailscale_funnel: bool,
+    tailscale_protocol: TailscaleProtocol,
+    exclude_route_id: Option<Uuid>,
+}
+
+async fn validate_tailscale_route_conflicts(
+    state: &AppState,
+    workspace_id: Uuid,
+    app: &ApplicationRecord,
+    check: TailscaleConflictCheck<'_>,
+) -> Result<(), ApiErr> {
+    let norm_path = normalize_ts_path(check.path_prefix);
+    let apps = state
+        .repo
+        .list_applications(workspace_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    for other_app in apps {
+        let same_scope = match app.node_id {
+            Some(node_id) => other_app.node_id == Some(node_id),
+            None => other_app.id == app.id,
+        };
+        if !same_scope {
+            continue;
+        }
+        let existing_routes = state
+            .repo
+            .list_routes(workspace_id, other_app.id)
+            .await
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+        for existing in existing_routes {
+            if Some(existing.id) == check.exclude_route_id
+                || existing.exposure_mode != RouteExposureMode::Tailscale
+            {
+                continue;
+            }
+            let existing_port = existing.listen_port.unwrap_or(443);
+            if existing_port != check.listen_port {
+                continue;
+            }
+
+            if existing.tailscale_funnel != check.tailscale_funnel {
+                let existing_scope = if existing.tailscale_funnel {
+                    "Public Funnel"
+                } else {
+                    "Tailnet Private"
+                };
+                return Err(err_json(
+                    StatusCode::CONFLICT,
+                    format!(
+                        "Port :{} already has a {existing_scope} route ({}). Tailscale Funnel applies to the entire port — use a separate port to avoid exposing private routes publicly.",
+                        check.listen_port, other_app.name
+                    ),
+                ));
+            }
+
+            let is_tcp_conflict = existing.tailscale_protocol == TailscaleProtocol::Tcp
+                || check.tailscale_protocol == TailscaleProtocol::Tcp;
+            let existing_path = normalize_ts_path(&existing.path_prefix);
+            if is_tcp_conflict || existing_path == norm_path {
+                return Err(err_json(
+                    StatusCode::CONFLICT,
+                    format!(
+                        "Tailscale port :{} ({}) is already in use by {}",
+                        check.listen_port,
+                        if is_tcp_conflict { "TCP" } else { &norm_path },
+                        other_app.name
+                    ),
+                ));
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn default_path_prefix() -> String {
@@ -792,11 +993,23 @@ pub async fn list_routes(
     Path(app_id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<Json<RoutesResponse>, ApiErr> {
-    let routes = state
+    let app = state
+        .repo
+        .get_application(sess.workspace.id, app_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let node_dns = match app.as_ref().and_then(|a| a.node_id) {
+        Some(node_id) => get_node_tailscale_dns(&state, Some(node_id)).await,
+        None => None,
+    };
+    let mut routes = state
         .repo
         .list_routes(sess.workspace.id, app_id)
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    for route in &mut routes {
+        enrich_route_record(&state, route, node_dns.as_deref()).await;
+    }
     Ok(Json(RoutesResponse { routes }))
 }
 
@@ -933,14 +1146,41 @@ pub async fn create_route(
                     };
                     node_dns.unwrap_or_else(|| "tailscale".to_string())
                 };
-                let host = if listen_port == 443 {
+                let is_tcp = body.tailscale_protocol == TailscaleProtocol::Tcp;
+                // Always include :port for TCP so multiple TCP routes on different ports
+                // never collide with UNIQUE (host, path_prefix) or an HTTPS :443 '/' route.
+                let host = if !is_tcp && listen_port == 443 {
                     base_host
                 } else {
                     format!("{base_host}:{listen_port}")
                 };
-                (host, true, Some(listen_port), body.tailscale_funnel)
+                (host, !is_tcp, Some(listen_port), body.tailscale_funnel)
             }
         };
+
+    let resolved_path_prefix = if exposure_mode == RouteExposureMode::Tailscale
+        && body.tailscale_protocol == TailscaleProtocol::Tcp
+    {
+        "/".to_string()
+    } else {
+        body.path_prefix.clone()
+    };
+
+    if exposure_mode == RouteExposureMode::Tailscale {
+        validate_tailscale_route_conflicts(
+            &state,
+            sess.workspace.id,
+            &app,
+            TailscaleConflictCheck {
+                listen_port: resolved_listen_port.unwrap_or(443),
+                path_prefix: &resolved_path_prefix,
+                tailscale_funnel: resolved_tailscale_funnel,
+                tailscale_protocol: body.tailscale_protocol,
+                exclude_route_id: None,
+            },
+        )
+        .await?;
+    }
 
     let target_port = body.target_port.unwrap_or(app.container_port).max(1);
     if app.build_strategy == BuildStrategy::Compose {
@@ -962,28 +1202,173 @@ pub async fn create_route(
     } else if body.compose_service.is_some() {
         return Err(err_json(StatusCode::BAD_REQUEST, "A service can only be selected for a Compose application"));
     }
-    let route = state
+    let resolved_ts_protocol = if exposure_mode == RouteExposureMode::Tailscale {
+        body.tailscale_protocol
+    } else {
+        TailscaleProtocol::Https
+    };
+    let mut route = state
         .repo
         .create_route(
             sess.workspace.id,
             app_id,
             &resolved_host,
-            &body.path_prefix,
+            &resolved_path_prefix,
             target_port,
             resolved_auto_https,
             body.compose_service,
             exposure_mode,
             resolved_listen_port,
             resolved_tailscale_funnel,
+            resolved_ts_protocol,
         )
         .await
         .map_err(|e| err_json(StatusCode::CONFLICT, e))?;
 
     if let Some(node_id) = app.node_id {
-        let _ = reconcile_app_routes(&state, &app, node_id).await;
+        if let Err(err) = reconcile_app_routes_with_feedback(&state, &app, node_id, route.id).await
+        {
+            if route.reconcile_status.is_none() {
+                route.reconcile_status = Some("error".into());
+                route.reconcile_error = Some(err);
+            }
+        }
     }
+    let node_dns = get_node_tailscale_dns(&state, app.node_id).await;
+    enrich_route_record(&state, &mut route, node_dns.as_deref()).await;
 
     Ok((StatusCode::CREATED, Json(route)))
+}
+
+pub async fn update_route(
+    AuthUser(sess): AuthUser,
+    Path((app_id, route_id)): Path<(Uuid, Uuid)>,
+    State(state): State<AppState>,
+    Json(body): Json<UpdateRouteRequest>,
+) -> Result<Json<RouteRecord>, ApiErr> {
+    let app = state
+        .repo
+        .get_application(sess.workspace.id, app_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
+
+    let existing = state
+        .repo
+        .get_route(sess.workspace.id, app_id, route_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Route not found"))?;
+
+    let next_protocol = body.tailscale_protocol.unwrap_or(existing.tailscale_protocol);
+    let next_funnel = body.tailscale_funnel.unwrap_or(existing.tailscale_funnel);
+    let next_listen_port = match existing.exposure_mode {
+        RouteExposureMode::Tailscale => Some(body.listen_port.or(existing.listen_port).unwrap_or(443)),
+        RouteExposureMode::LocalPort => body.listen_port.or(existing.listen_port),
+        _ => body.listen_port.or(existing.listen_port),
+    };
+    let next_path = if existing.exposure_mode == RouteExposureMode::Tailscale
+        && next_protocol == TailscaleProtocol::Tcp
+    {
+        "/".to_string()
+    } else {
+        body.path_prefix
+            .unwrap_or_else(|| existing.path_prefix.clone())
+    };
+    let next_target_port = body.target_port.unwrap_or(existing.target_port).max(1);
+    let next_compose_service = body.compose_service.or(existing.compose_service.clone());
+    let mut next_auto_https = body.auto_https.unwrap_or(existing.auto_https);
+    let mut next_host = existing.host.clone();
+
+    if existing.exposure_mode == RouteExposureMode::LocalPort && next_listen_port == Some(0) {
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            "listen_port must be between 1 and 65535",
+        ));
+    }
+
+    if existing.exposure_mode == RouteExposureMode::Tailscale {
+        let listen_port = next_listen_port.unwrap_or(443);
+        if listen_port == 0 {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "listen_port must be between 1 and 65535",
+            ));
+        }
+        if next_funnel && !matches!(listen_port, 443 | 8443 | 10000) {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "Tailscale Funnel only supports ports 443, 8443, or 10000",
+            ));
+        }
+        validate_tailscale_route_conflicts(
+            &state,
+            sess.workspace.id,
+            &app,
+            TailscaleConflictCheck {
+                listen_port,
+                path_prefix: &next_path,
+                tailscale_funnel: next_funnel,
+                tailscale_protocol: next_protocol,
+                exclude_route_id: Some(route_id),
+            },
+        )
+        .await?;
+
+        let node_dns = get_node_tailscale_dns(&state, app.node_id).await;
+        let stored_base = existing
+            .host
+            .split(':')
+            .next()
+            .unwrap_or("tailscale")
+            .trim()
+            .trim_end_matches('.');
+        let base_host = if stored_base.is_empty() || stored_base == "tailscale" {
+            node_dns.unwrap_or_else(|| "tailscale".to_string())
+        } else {
+            stored_base.to_lowercase()
+        };
+        let is_tcp = next_protocol == TailscaleProtocol::Tcp;
+        next_host = if !is_tcp && listen_port == 443 {
+            base_host
+        } else {
+            format!("{base_host}:{listen_port}")
+        };
+        next_auto_https = !is_tcp;
+    }
+
+    let mut route = state
+        .repo
+        .update_route(
+            sess.workspace.id,
+            app_id,
+            route_id,
+            &next_host,
+            &next_path,
+            next_target_port,
+            next_auto_https,
+            next_compose_service,
+            next_listen_port,
+            next_funnel,
+            next_protocol,
+        )
+        .await
+        .map_err(|e| err_json(StatusCode::CONFLICT, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Route not found"))?;
+
+    if let Some(node_id) = app.node_id {
+        if let Err(err) = reconcile_app_routes_with_feedback(&state, &app, node_id, route.id).await
+        {
+            if route.reconcile_status.is_none() {
+                route.reconcile_status = Some("error".into());
+                route.reconcile_error = Some(err);
+            }
+        }
+    }
+    let node_dns = get_node_tailscale_dns(&state, app.node_id).await;
+    enrich_route_record(&state, &mut route, node_dns.as_deref()).await;
+
+    Ok(Json(route))
 }
 
 pub async fn delete_route(
@@ -1006,6 +1391,7 @@ pub async fn delete_route(
     if !deleted {
         return Err(err_json(StatusCode::NOT_FOUND, "Route not found"));
     }
+    state.clear_route_reconcile_state(route_id).await;
 
     if let Some(node_id) = app.node_id {
         let _ = reconcile_app_routes(&state, &app, node_id).await;
@@ -1539,6 +1925,7 @@ pub async fn dispatch_application_deploy(
             exposure_mode: RouteExposureMode::Domain,
             listen_port: None,
             tailscale_funnel: false,
+            tailscale_protocol: TailscaleProtocol::Https,
         });
     }
 
@@ -1667,6 +2054,14 @@ pub struct NodeRouteItem {
     pub path_prefix: String,
     pub target_port: u16,
     pub auto_https: bool,
+    pub exposure_mode: RouteExposureMode,
+    pub listen_port: Option<u16>,
+    pub tailscale_funnel: bool,
+    pub tailscale_protocol: TailscaleProtocol,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconcile_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconcile_error: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -1685,6 +2080,7 @@ pub async fn list_node_routes(
         .list_applications(sess.workspace.id)
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let node_dns = get_node_tailscale_dns(&state, Some(node_id)).await;
 
     let mut routes = Vec::new();
     for app in apps.into_iter().filter(|a| a.node_id == Some(node_id)) {
@@ -1693,7 +2089,8 @@ pub async fn list_node_routes(
             .list_routes(sess.workspace.id, app.id)
             .await
             .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        for r in app_routes {
+        for mut r in app_routes {
+            enrich_route_record(&state, &mut r, node_dns.as_deref()).await;
             routes.push(NodeRouteItem {
                 id: r.id,
                 application_id: app.id,
@@ -1703,6 +2100,12 @@ pub async fn list_node_routes(
                 path_prefix: r.path_prefix,
                 target_port: r.target_port,
                 auto_https: r.auto_https,
+                exposure_mode: r.exposure_mode,
+                listen_port: r.listen_port,
+                tailscale_funnel: r.tailscale_funnel,
+                tailscale_protocol: r.tailscale_protocol,
+                reconcile_status: r.reconcile_status,
+                reconcile_error: r.reconcile_error,
                 created_at: r.created_at,
             });
         }
@@ -1710,6 +2113,73 @@ pub async fn list_node_routes(
 
     routes.sort_by(|a, b| a.host.cmp(&b.host).then(a.path_prefix.cmp(&b.path_prefix)));
     Ok(Json(NodeRoutesResponse { routes }))
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct TailscaleControlBody {
+    pub auth_key: Option<String>,
+}
+
+pub async fn control_node_tailscale(
+    AuthUser(sess): AuthUser,
+    Path((node_id, action)): Path<(Uuid, String)>,
+    State(state): State<AppState>,
+    body: Option<Json<TailscaleControlBody>>,
+) -> Result<Json<TailscaleControlResponse>, ApiErr> {
+    let ts_action = match action.as_str() {
+        "status" => TailscaleControlAction::Status,
+        "up" => TailscaleControlAction::Up {
+            auth_key: body.and_then(|b| b.0.auth_key),
+        },
+        "down" => TailscaleControlAction::Down,
+        _ => {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "action must be status, up, or down",
+            ));
+        }
+    };
+
+    let request_id = Uuid::new_v4();
+    let rx = state.register_pending_tailscale_control(request_id).await;
+
+    state
+        .send_to_node(
+            node_id,
+            ServerMessage::TailscaleControl(TailscaleControlCommand {
+                request_id,
+                action: ts_action,
+            }),
+        )
+        .await
+        .map_err(|e| err_json(StatusCode::SERVICE_UNAVAILABLE, e))?;
+
+    let resp = match tokio::time::timeout(Duration::from_secs(25), rx).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => return Err(err_json(StatusCode::BAD_GATEWAY, "Agent channel closed")),
+        Err(_) => {
+            return Err(err_json(
+                StatusCode::GATEWAY_TIMEOUT,
+                "Timed out waiting for Tailscale response from node",
+            ))
+        }
+    };
+
+    if action == "up" || action == "down" {
+        // Intentionally never log auth_key.
+        state
+            .record_audit(
+                sess.workspace.id,
+                Some(sess.user.id),
+                &format!("node.tailscale.{action}"),
+                "node",
+                node_id.to_string(),
+                serde_json::json!({ "success": resp.success }),
+            )
+            .await;
+    }
+
+    Ok(Json(resp))
 }
 
 #[derive(Debug, Serialize)]
@@ -1896,6 +2366,7 @@ async fn build_node_caddy_routes_with_compose(
                 exposure_mode: RouteExposureMode::Domain,
                 listen_port: None,
                 tailscale_funnel: false,
+                tailscale_protocol: TailscaleProtocol::Https,
             });
             specs.push(CaddyRouteSpec {
                 route_id: Uuid::from_u128(0x70616e656c5f77735f726f7574653232),
@@ -1907,6 +2378,7 @@ async fn build_node_caddy_routes_with_compose(
                 exposure_mode: RouteExposureMode::Domain,
                 listen_port: None,
                 tailscale_funnel: false,
+                tailscale_protocol: TailscaleProtocol::Https,
             });
             specs.push(CaddyRouteSpec {
                 route_id: Uuid::from_u128(0x70616e656c5f7765625f726f75746533),
@@ -1918,10 +2390,12 @@ async fn build_node_caddy_routes_with_compose(
                 exposure_mode: RouteExposureMode::Domain,
                 listen_port: None,
                 tailscale_funnel: false,
+                tailscale_protocol: TailscaleProtocol::Https,
             });
         }
     }
 
+    let node_dns = get_node_tailscale_dns(state, Some(node_id)).await;
     let apps = state.repo.list_applications(workspace_id).await?;
     for app in apps.into_iter().filter(|a| a.node_id == Some(node_id)) {
         let app_routes = state.repo.list_routes(workspace_id, app.id).await?;
@@ -1934,7 +2408,8 @@ async fn build_node_caddy_routes_with_compose(
         } else {
             None
         };
-        for r in app_routes {
+        for mut r in app_routes {
+            resolve_live_tailscale_host(&mut r, node_dns.as_deref());
             let compose_target = match r.compose_service {
                 Some(service) => {
                     let Some(project) = project.clone() else { continue };
@@ -1957,6 +2432,7 @@ async fn build_node_caddy_routes_with_compose(
                 exposure_mode: r.exposure_mode,
                 listen_port: r.listen_port,
                 tailscale_funnel: r.tailscale_funnel,
+                tailscale_protocol: r.tailscale_protocol,
             });
         }
     }
@@ -1970,6 +2446,7 @@ pub async fn reconcile_workspace_node_proxy(
     node_id: Uuid,
 ) -> Result<usize, String> {
     let specs = build_node_caddy_routes(state, workspace_id, node_id).await?;
+    let route_ids: Vec<Uuid> = specs.iter().map(|r| r.route_id).collect();
     let request_id = Uuid::new_v4();
     let rx = state.register_pending_reconcile(request_id).await;
 
@@ -1990,6 +2467,7 @@ pub async fn reconcile_workspace_node_proxy(
     };
 
     state.set_node_caddy_capability(node_id, res.success).await;
+    state.record_reconcile_outcome(&route_ids, &res).await;
 
     if !res.success {
         return Err(res
@@ -2053,6 +2531,56 @@ async fn reconcile_app_routes(
         .await
 }
 
+async fn reconcile_app_routes_with_feedback(
+    state: &AppState,
+    app: &ApplicationRecord,
+    node_id: Uuid,
+    target_route_id: Uuid,
+) -> Result<(), String> {
+    let specs = build_node_caddy_routes(state, app.workspace_id, node_id).await?;
+    let route_ids: Vec<Uuid> = specs.iter().map(|r| r.route_id).collect();
+    let request_id = Uuid::new_v4();
+    let rx = state.register_pending_reconcile(request_id).await;
+
+    state
+        .send_to_node(
+            node_id,
+            ServerMessage::ReconcileRoutes(ReconcileRoutesCommand {
+                request_id: Some(request_id),
+                routes: specs,
+            }),
+        )
+        .await?;
+
+    let res = match tokio::time::timeout(Duration::from_secs(8), rx).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => return Err("Agent channel closed while applying route".into()),
+        Err(_) => return Err("Timed out waiting for node to apply route".into()),
+    };
+
+    state.set_node_caddy_capability(node_id, res.success).await;
+    state.record_reconcile_outcome(&route_ids, &res).await;
+
+    if let Some(err) = res.route_errors.get(&target_route_id) {
+        return Err(err.clone());
+    }
+    if !res.success && res.route_errors.is_empty() {
+        return Err(res
+            .error
+            .unwrap_or_else(|| "Failed to apply route on node".into()));
+    }
+    Ok(())
+}
+
+pub async fn sync_node_routes_on_connect(state: &AppState, node_id: Uuid) {
+    let Ok(workspace_ids) = state.repo.list_node_workspace_ids(node_id).await else {
+        return;
+    };
+    for workspace_id in workspace_ids {
+        let _ = reconcile_workspace_node_proxy(state, workspace_id, node_id).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use axum::{
@@ -2075,6 +2603,7 @@ mod tests {
                 agent_token: "test-token".into(),
                 heartbeat_interval_secs: 5,
                 secure_cookies: false,
+                ..ServerConfig::test_default()
             },
             Repository::in_memory(),
         )
@@ -2595,6 +3124,7 @@ mod tests {
                         success: true,
                         applied_routes: cmd.routes.len(),
                         error: None,
+                        route_errors: std::collections::BTreeMap::new(),
                     })
                     .await;
             }
@@ -2920,5 +3450,112 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ok_serve.status(), StatusCode::CREATED);
+        let ok_serve_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(ok_serve.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let serve_route_id = ok_serve_body["id"].as_str().unwrap();
+
+        // 6. Reject mixing Tailnet Private and Public Funnel on the same port (:8443)
+        let mixed_conflict = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app2_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"exposure_mode":"tailscale","host":"homelab.tail123.ts.net","path_prefix":"/admin","listen_port":8443,"tailscale_funnel":false}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(mixed_conflict.status(), StatusCode::CONFLICT);
+
+        // 7. Reject duplicate (port, path) on same node
+        let dup_path = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app2_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"exposure_mode":"tailscale","host":"homelab.tail123.ts.net","path_prefix":"/grafana","listen_port":8443,"tailscale_funnel":true}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dup_path.status(), StatusCode::CONFLICT);
+
+        // 8. PATCH route to switch port, path, and protocol (TCP)
+        let patched = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri(format!("/api/v1/applications/{app2_id}/routes/{serve_route_id}"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"listen_port":5432,"tailscale_protocol":"tcp","tailscale_funnel":false}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(patched.status(), StatusCode::OK);
+        let patched_body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(patched.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(patched_body["listen_port"], 5432);
+        assert_eq!(patched_body["tailscale_protocol"], "tcp");
+        assert_eq!(patched_body["path_prefix"], "/");
+        assert_eq!(patched_body["auto_https"], false);
+        assert_eq!(patched_body["host"], "homelab.tail123.ts.net:5432");
+
+        // 9. Second TCP route on a different port (:6379) and HTTPS :443 '/' must NOT collide
+        let tcp2 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app1_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"exposure_mode":"tailscale","host":"homelab.tail123.ts.net","listen_port":6379,"tailscale_protocol":"tcp","tailscale_funnel":false}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(tcp2.status(), StatusCode::CREATED);
+
+        let https_root = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app1_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"exposure_mode":"tailscale","host":"homelab.tail123.ts.net","path_prefix":"/","listen_port":443,"tailscale_protocol":"https","tailscale_funnel":false}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(https_root.status(), StatusCode::CREATED);
     }
 }
