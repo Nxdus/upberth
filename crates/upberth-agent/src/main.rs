@@ -5,6 +5,7 @@ mod container;
 mod deployer;
 mod enroll;
 mod fan;
+mod ipmi;
 mod lan_proxy;
 mod mdns;
 mod ops;
