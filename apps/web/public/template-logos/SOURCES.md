@@ -4,18 +4,22 @@ Logos identify their respective applications and services. The catalog serves lo
 
 | Template | Artwork |
 | --- | --- |
+| 2fauth | [Source](https://raw.githubusercontent.com/selfhst/icons/main/svg/2fauth.svg) |
 | actualbudget | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/actualbudget.png) |
+| adminer | [Source](https://raw.githubusercontent.com/selfhst/icons/main/svg/adminer.svg) |
 | audiobookshelf | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/audiobookshelf.svg) |
 | authentik | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/authentik.png) |
 | backrest | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/backrest.svg) |
 | bento-pdf | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/bento-pdf.png) |
 | bookstack | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/bookstack.png) |
+| browserless | [Source](https://raw.githubusercontent.com/coollabsio/coolify/main/public/svgs/browserless.svg) |
 | calibre-web | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/calibre-web.svg) |
 | cloudbeaver | [Source](https://raw.githubusercontent.com/dbeaver/cloudbeaver/95cc10668a48224d2fb1bd660cfa33cd14bb74af/webapp/packages/core-app/public/favicon.svg) |
 | code-server | [Source](https://raw.githubusercontent.com/Dokploy/templates/c34b50c2b6b0413bb482ce1e9433f2bfacbc03b0/blueprints/code-server/code-server.png) |
 | convertx | [Source](https://raw.githubusercontent.com/C4illin/ConvertX/main/public/favicon.svg) |
 | cyberchef | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/cyberchef.jpeg) |
 | dashy | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/dashy.png) |
+| dbgate | [Source](https://templates.dokploy.com/blueprints/dbgate/dbgate.png) |
 | directus | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/directus.svg) |
 | docmost | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/docmost.png) |
 | docuseal | [Source](https://raw.githubusercontent.com/docusealco/docuseal/master/public/apple-touch-icon.png) |
@@ -29,8 +33,10 @@ Logos identify their respective applications and services. The catalog serves lo
 | flowise | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/flowise.png) |
 | forgejo | [Source](https://raw.githubusercontent.com/Dokploy/templates/c34b50c2b6b0413bb482ce1e9433f2bfacbc03b0/blueprints/forgejo/forgejo.svg) |
 | freshrss | [Source](https://raw.githubusercontent.com/FreshRSS/FreshRSS/22571f13fd86b31ba5284a7581cabc28ea57ee9d/p/themes/icons/favicon.svg) |
+| gatus | [Source](https://raw.githubusercontent.com/selfhst/icons/main/svg/gatus.svg) |
 | ghost | [Source](https://ghost.org/images/logos/ghost-logo-orb.png) |
 | gitea | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/gitea.svg) |
+| glitchtip | [Source](https://raw.githubusercontent.com/coollabsio/coolify/main/public/svgs/glitchtip.png) |
 | goatcounter | [Source](https://templates.dokploy.com/blueprints/goatcounter/logo.svg) |
 | gotenberg | [Source](https://raw.githubusercontent.com/gotenberg/art/main/logo.png) |
 | gotify | [Source](https://raw.githubusercontent.com/gotify/server/7a747e80e8a82144920aa732bd947f799b39b17f/ui/public/static/favicon-196x196.png) |
@@ -41,6 +47,8 @@ Logos identify their respective applications and services. The catalog serves lo
 | homebox | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/homebox.svg) |
 | it-tools | [Source](https://raw.githubusercontent.com/Dokploy/templates/c34b50c2b6b0413bb482ce1e9433f2bfacbc03b0/blueprints/it-tools/it-tools.svg) |
 | jellyfin | [Source](https://raw.githubusercontent.com/jellyfin/jellyfin-ux/69a2b7b1237732a134dd501ff55b9404cf2d1601/logos/SVG/jellyfin-icon--color-on-light.svg) |
+| karakeep | [Source](https://raw.githubusercontent.com/coollabsio/coolify/main/public/svgs/karakeep.svg) |
+| kavita | [Source](https://raw.githubusercontent.com/selfhst/icons/main/svg/kavita.svg) |
 | keycloak | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/keycloak.svg) |
 | librechat | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/librechat.svg) |
 | librespeed | [Source](https://raw.githubusercontent.com/selfhst/icons/main/svg/librespeed.svg) |
@@ -55,17 +63,21 @@ Logos identify their respective applications and services. The catalog serves lo
 | memos | [Source](https://raw.githubusercontent.com/Dokploy/templates/c34b50c2b6b0413bb482ce1e9433f2bfacbc03b0/blueprints/memos/memos.png) |
 | metabase | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/metabase.svg) |
 | metube | [Source](https://templates.dokploy.com/blueprints/metube/logo.png) |
+| miniflux | [Source](https://raw.githubusercontent.com/coollabsio/coolify/main/public/svgs/miniflux.svg) |
 | mongodb | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/resources/mongodb.svg) |
 | mysql | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/resources/mysql.svg) |
 | n8n | [Source](https://guidelines.n8n.design/downloads/logo/symbol/n8n-symbol-accent.svg) |
 | n8n-postgres | [Source](https://guidelines.n8n.design/downloads/logo/symbol/n8n-symbol-accent.svg) |
 | navidrome | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/navidrome.svg) |
+| nextcloud | [Source](https://raw.githubusercontent.com/coollabsio/coolify/main/public/svgs/nextcloud.svg) |
 | nocodb | [Source](https://raw.githubusercontent.com/Dokploy/templates/c34b50c2b6b0413bb482ce1e9433f2bfacbc03b0/blueprints/nocodb/nocodb.png) |
 | ntfy | [Source](https://raw.githubusercontent.com/Dokploy/templates/c34b50c2b6b0413bb482ce1e9433f2bfacbc03b0/blueprints/ntfy/logo.png) |
 | omni-tools | [Source](https://raw.githubusercontent.com/iib0011/omni-tools/main/public/favicon.svg) |
 | open-webui | [Source](https://docs.openwebui.com/images/open-webui-icon.png) |
 | pairdrop | [Source](https://raw.githubusercontent.com/Dokploy/templates/c34b50c2b6b0413bb482ce1e9433f2bfacbc03b0/blueprints/pairdrop/pairdrop.svg) |
 | paperless | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/paperless.svg) (recolored dark) |
+| pgadmin | [Source](https://raw.githubusercontent.com/selfhst/icons/main/svg/pgadmin.svg) |
+| pingvin-share | [Source](https://raw.githubusercontent.com/selfhst/icons/main/svg/pingvin-share.svg) |
 | pocket-id | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/pocketid-logo.png) |
 | pocketbase | [Source](https://raw.githubusercontent.com/Dokploy/templates/c34b50c2b6b0413bb482ce1e9433f2bfacbc03b0/blueprints/pocketbase/logo.svg) |
 | postgres | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/resources/postgres.svg) |
@@ -75,6 +87,7 @@ Logos identify their respective applications and services. The catalog serves lo
 | redis | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/resources/redis.svg) |
 | seaweedfs | [Website icon](https://seaweedfs.com/images/seaweed-logo.png), [upstream app icon](https://github.com/seaweedfs/seaweedfs/blob/99e46ebabcd6a4f287a18eebed45c7dc951b797a/weed/static/seaweed50x50.png) |
 | silverbullet | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/silverbullet.png) |
+| siyuan | [Source](https://raw.githubusercontent.com/coollabsio/coolify/main/public/svgs/siyuan.svg) |
 | slash | [Source](https://templates.dokploy.com/blueprints/slash/slash.png) |
 | stirling-pdf | [Source](https://www.stirling.com/brand/stirling-pdf-mark.svg) |
 | triliumnext | [Source](https://raw.githubusercontent.com/coollabsio/coolify/2fd01ac7ab140c284449d2ad9925b24bf125fb7d/public/svgs/triliumnext.svg) |
