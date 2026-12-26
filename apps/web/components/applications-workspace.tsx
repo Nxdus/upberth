@@ -1,6 +1,8 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 import {
   BoxIcon,
   FolderIcon,
@@ -61,6 +63,14 @@ import {
 } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -77,6 +87,7 @@ import type {
   ApplicationRecord,
   DeploymentRecord,
   EnvironmentRecord,
+  ManagedServiceRecord,
   ProjectRecord,
 } from "@/lib/api-types"
 import type { NodeSnapshot } from "@/lib/control-plane"
@@ -353,6 +364,8 @@ export function ApplicationsWorkspace({
   projects,
   apps,
   nodes,
+  services,
+  servicesStatus,
   workspaceLoading = false,
   selectedProjectId,
   selectedAppId,
@@ -368,6 +381,8 @@ export function ApplicationsWorkspace({
   projects: ProjectRecord[]
   apps: ApplicationRecord[]
   nodes: NodeSnapshot[]
+  services: ManagedServiceRecord[]
+  servicesStatus: "loading" | "ready" | "error"
   workspaceLoading?: boolean
   selectedProjectId: string | null
   selectedAppId: string | null
@@ -393,27 +408,71 @@ export function ApplicationsWorkspace({
   const [deleting, setDeleting] = React.useState(false)
   const [templatesOpen, setTemplatesOpen] = React.useState(false)
   const [environmentsOpen, setEnvironmentsOpen] = React.useState(false)
-  const [projectEnvs, setProjectEnvs] = React.useState<EnvironmentRecord[]>([])
-  const [envFilter, setEnvFilter] = React.useState<string>("all")
+  const search = useSearchParams()
+  const [environmentData, setEnvironmentData] = React.useState<{
+    projectId: string
+    environments: EnvironmentRecord[]
+  } | null>(null)
+  const [envByProject, setEnvByProject] = React.useState<
+    Record<string, string>
+  >({})
   const selectedApp = apps.find((a) => a.id === selectedAppId) ?? null
   const effectiveProjectId =
     selectedApp?.project_id ?? selectedProjectId ?? projects[0]?.id ?? null
   const selectedProject =
     projects.find((p) => p.id === effectiveProjectId) ?? null
 
+  const projectEnvs =
+    environmentData?.projectId === effectiveProjectId
+      ? environmentData.environments
+      : []
+  const requestedEnv =
+    search.get("environment") ??
+    (effectiveProjectId ? envByProject[effectiveProjectId] : null) ??
+    "all"
+  const envFilter = projectEnvs.some((env) => env.id === requestedEnv)
+    ? requestedEnv
+    : "all"
+  const query = search.get("q") ?? ""
+  const term = query.trim().toLowerCase()
+  const reverse = search.get("sort") === "desc"
+  function setFilter(name: string, value: string) {
+    const url = new URL(window.location.href)
+    if (value) url.searchParams.set(name, value)
+    else url.searchParams.delete(name)
+    window.history.replaceState(null, "", url)
+  }
+  function setEnvFilter(value: string) {
+    if (!effectiveProjectId) return
+    setEnvByProject((previous) => ({
+      ...previous,
+      [effectiveProjectId]: value,
+    }))
+    setFilter("environment", value)
+  }
+  const byName = (a: { name: string }, b: { name: string }) =>
+    (reverse ? -1 : 1) * a.name.localeCompare(b.name)
   const projectApps = selectedProject
-    ? apps.filter(
-        (a) =>
-          a.project_id === selectedProject.id &&
-          (envFilter === "all" || a.environment_id === envFilter)
-      )
+    ? apps
+        .filter(
+          (app) =>
+            app.project_id === selectedProject.id &&
+            (envFilter === "all" || app.environment_id === envFilter) &&
+            app.name.toLowerCase().includes(term)
+        )
+        .sort(byName)
+    : []
+  const projectServices = selectedProject
+    ? services
+        .filter(
+          (service) =>
+            service.project_id === selectedProject.id &&
+            service.name.toLowerCase().includes(term)
+        )
+        .sort(byName)
     : []
 
-  const envNameById = React.useMemo(() => {
-    const map = new Map<string, string>()
-    for (const e of projectEnvs) map.set(e.id, e.name)
-    return map
-  }, [projectEnvs])
+  const envNameById = new Map(projectEnvs.map((env) => [env.id, env.name]))
 
   React.useEffect(() => {
     if (!selectedProject) return
@@ -427,7 +486,11 @@ export function ApplicationsWorkspace({
           : null
       )
       .then((data) => {
-        if (active && data) setProjectEnvs(data.environments ?? [])
+        if (active && data)
+          setEnvironmentData({
+            projectId: selectedProject.id,
+            environments: data.environments ?? [],
+          })
       })
       .catch(() => {})
     return () => {
@@ -531,46 +594,48 @@ export function ApplicationsWorkspace({
         selectedApp && "md:min-h-0 md:flex-1"
       )}
     >
-      <PageHeader
-        title="Projects"
-        actions={
-          projects.length > 0 ? (
-            <>
-              <Button size="sm" variant="outline" onClick={onOpenNewProject}>
-                <FolderPlusIcon data-icon="inline-start" />
-                New Project
-              </Button>
-              {selectedProject && (
+      {!selectedApp && (
+        <PageHeader
+          title="Projects"
+          actions={
+            projects.length > 0 ? (
+              <>
+                <Button size="sm" variant="outline" onClick={onOpenNewProject}>
+                  <FolderPlusIcon data-icon="inline-start" />
+                  New Project
+                </Button>
+                {selectedProject && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setEnvironmentsOpen(true)}
+                  >
+                    <LayersIcon data-icon="inline-start" />
+                    Environments
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => setEnvironmentsOpen(true)}
+                  onClick={() => setTemplatesOpen(true)}
                 >
-                  <LayersIcon data-icon="inline-start" />
-                  Environments
+                  <LayoutTemplateIcon data-icon="inline-start" />
+                  Templates
                 </Button>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setTemplatesOpen(true)}
-              >
-                <LayoutTemplateIcon data-icon="inline-start" />
-                Templates
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => onOpenNewApp(selectedProject?.id)}
-              >
-                <PlusIcon data-icon="inline-start" />
-                New Application
-              </Button>
-            </>
-          ) : null
-        }
-      />
+                <Button
+                  size="sm"
+                  onClick={() => onOpenNewApp(selectedProject?.id)}
+                >
+                  <PlusIcon data-icon="inline-start" />
+                  New Application
+                </Button>
+              </>
+            ) : null
+          }
+        />
+      )}
 
-      <Separator />
+      {!selectedApp && <Separator />}
 
       {workspaceLoading && projects.length === 0 ? (
         <div
@@ -629,7 +694,7 @@ export function ApplicationsWorkspace({
           <aside
             className={cn(
               "w-full shrink-0 md:w-60 md:border-r md:pr-4",
-              selectedApp && "md:overflow-y-auto"
+              selectedApp && "hidden md:block md:overflow-y-auto"
             )}
           >
             <div className="mb-2 flex items-center justify-between px-1">
@@ -758,6 +823,7 @@ export function ApplicationsWorkspace({
               <AppDetailPanel
                 key={selectedApp.id}
                 app={selectedApp}
+                environmentName={envNameById.get(selectedApp.environment_id)}
                 node={
                   selectedApp.node_id
                     ? (nodes.find((n) => n.node_id === selectedApp.node_id) ??
@@ -806,6 +872,51 @@ export function ApplicationsWorkspace({
                         </Button>
                       ))}
                     </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    aria-label="Search project resources"
+                    placeholder="Search resources"
+                    value={query}
+                    onChange={(event) => setFilter("q", event.target.value)}
+                    className="w-full sm:max-w-xs"
+                  />
+                  <Select
+                    value={reverse ? "desc" : "asc"}
+                    onValueChange={(value) =>
+                      setFilter("sort", value === "desc" ? "desc" : "")
+                    }
+                  >
+                    <SelectTrigger aria-label="Sort resources">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="asc">Name A–Z</SelectItem>
+                        <SelectItem value="desc">Name Z–A</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  {(query || envFilter !== "all") && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        const url = new URL(window.location.href)
+                        url.searchParams.delete("q")
+                        url.searchParams.set("environment", "all")
+                        if (effectiveProjectId)
+                          setEnvByProject((previous) => ({
+                            ...previous,
+                            [effectiveProjectId]: "all",
+                          }))
+                        window.history.replaceState(null, "", url)
+                      }}
+                    >
+                      Clear filters
+                    </Button>
                   )}
                 </div>
 
@@ -976,6 +1087,73 @@ export function ApplicationsWorkspace({
                     </CardContent>
                   </Card>
                 )}
+                <section aria-labelledby="project-services" className="border">
+                  <div className="border-b px-4 py-3">
+                    <h3
+                      id="project-services"
+                      className="font-heading text-sm font-semibold"
+                    >
+                      Project services
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      Services belong to this project across environments.
+                    </p>
+                  </div>
+                  {servicesStatus === "loading" ? (
+                    <TableCardSkeleton
+                      headers={["Service", "Type", "Status", "Node"]}
+                      columns={["text", "text", "status", "text"]}
+                    />
+                  ) : servicesStatus === "error" ? (
+                    <p className="p-4 text-sm text-muted-foreground">
+                      Unable to load project services. Refresh the workspace to
+                      retry.
+                    </p>
+                  ) : projectServices.length === 0 ? (
+                    <p className="p-4 text-sm text-muted-foreground">
+                      {query
+                        ? "No services match your search."
+                        : "No services assigned to this project."}
+                    </p>
+                  ) : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Service</TableHead>
+                          <TableHead>Type</TableHead>
+                          <TableHead>Status</TableHead>
+                          <TableHead className="hidden sm:table-cell">
+                            Node
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {projectServices.map((service) => (
+                          <TableRow key={service.id}>
+                            <TableCell>
+                              <Link
+                                href={`/services/${service.id}`}
+                                className="underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                              >
+                                {service.name}
+                              </Link>
+                            </TableCell>
+                            <TableCell>{service.kind}</TableCell>
+                            <TableCell>
+                              <StatusIndicator status={service.status} />
+                            </TableCell>
+                            <TableCell className="hidden sm:table-cell">
+                              {service.node_id
+                                ? (nodeNameById.get(service.node_id) ??
+                                  "Assigned")
+                                : "Unassigned"}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                </section>
               </>
             ) : null}
           </div>
