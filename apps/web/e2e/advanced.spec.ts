@@ -44,6 +44,9 @@ test("project uses Table by default and Canvas displays the recorded relationshi
 }, testInfo) => {
   await page.goto("/applications/catalog")
   await expect(
+    page.getByRole("combobox", { name: "Sort resources" })
+  ).toContainText("Name A–Z")
+  await expect(
     page.getByRole("button", { name: "Table", exact: true })
   ).toHaveAttribute("aria-pressed", "true")
   await page.getByRole("button", { name: "Canvas", exact: true }).click()

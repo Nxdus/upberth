@@ -917,7 +917,9 @@ export function ApplicationsWorkspace({
                     }
                   >
                     <SelectTrigger aria-label="Sort resources">
-                      <SelectValue />
+                      <SelectValue>
+                        {reverse ? "Name Z–A" : "Name A–Z"}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectGroup>
