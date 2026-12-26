@@ -119,6 +119,7 @@ UPBERTH_URL=http://127.0.0.1:8080 UPBERTH_API_KEY=ub_pat_... cargo run -p upbert
 
 ## Documentation
 
+- [Project Wiki (ภาษาไทย)](wiki/index.md)
 - [Architecture Specification](docs/ARCHITECTURE.md)
 - [Product Roadmap](docs/ROADMAP.md)
 
