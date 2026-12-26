@@ -179,7 +179,8 @@ export function NodeFanControlCard({
           Fan Control
         </CardTitle>
         <CardDescription>
-          Linux hwmon PWM control with automatic 85°C thermal failsafe
+          Linux hwmon PWM &amp; IPMI fan control with automatic 85°C thermal
+          failsafe
         </CardDescription>
         <CardAction className="flex items-center gap-1.5">
           {hasControllable && (
@@ -222,8 +223,8 @@ export function NodeFanControlCard({
         ) : fans.length === 0 ? (
           <p className="text-muted-foreground">
             {loading
-              ? "Scanning hwmon fan sensors..."
-              : "No hwmon fan sensors detected on this node (common on VMs/VPS or without lm-sensors drivers)."}
+              ? "Scanning hwmon and IPMI fan sensors..."
+              : "No hwmon or IPMI fan sensors detected on this node (common on VMs/VPS or without lm-sensors / IPMI drivers)."}
           </p>
         ) : (
           <div className="flex flex-col divide-y">
@@ -334,7 +335,7 @@ export function NodeFanControlCard({
                     </div>
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      Read-only sensor (no writable PWM channel)
+                      Read-only tachometer sensor
                     </p>
                   )}
                 </div>

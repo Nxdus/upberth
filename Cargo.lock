@@ -2589,12 +2589,13 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "upberth-agent"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
  "hex",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",
@@ -2612,7 +2613,7 @@ dependencies = [
 
 [[package]]
 name = "upberth-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "futures-util",
  "hex",
@@ -2626,7 +2627,7 @@ dependencies = [
 
 [[package]]
 name = "upberth-protocol"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "serde",
@@ -2636,7 +2637,7 @@ dependencies = [
 
 [[package]]
 name = "upberth-server"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2674,7 +2675,7 @@ dependencies = [
 
 [[package]]
 name = "upberth-updater"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "chrono",

@@ -169,7 +169,9 @@ mod imp {
     }
 
     pub fn list_fans() -> Vec<FanSensor> {
-        discover_fans().into_iter().map(|f| f.sensor).collect()
+        let mut fans: Vec<FanSensor> = discover_fans().into_iter().map(|f| f.sensor).collect();
+        fans.extend(crate::ipmi::linux::list_fans());
+        fans
     }
 
     pub fn reset_all_to_auto() -> Result<(), String> {
@@ -184,6 +186,9 @@ mod imp {
                     errors.push(format!("{}: {err}", fan.sensor.id));
                 }
             }
+        }
+        if let Err(err) = crate::ipmi::linux::reset_to_auto() {
+            errors.push(format!("{}: {err}", crate::ipmi::linux::DELL_ALL_FANS_ID));
         }
         if let Ok(mut guard) = manual_fans().lock() {
             guard.clear();
@@ -255,6 +260,49 @@ mod imp {
                 mode,
                 duty_percent,
             } => {
+                if crate::ipmi::linux::is_dell_fan_id(&fan_id) {
+                    let result = crate::ipmi::linux::set_dell_fan(mode, duty_percent).map(|()| {
+                        if let Ok(mut guard) = manual_fans().lock() {
+                            match mode {
+                                FanControlMode::Auto => {
+                                    guard.remove(&fan_id);
+                                }
+                                FanControlMode::Manual => {
+                                    guard.insert(fan_id.clone());
+                                }
+                            }
+                        }
+                    });
+                    return match result {
+                        Ok(()) => FanControlResponse {
+                            request_id: cmd.request_id,
+                            success: true,
+                            supported: true,
+                            fans: list_fans(),
+                            error: None,
+                        },
+                        Err(err) => FanControlResponse {
+                            request_id: cmd.request_id,
+                            success: false,
+                            supported: true,
+                            fans: list_fans(),
+                            error: Some(err),
+                        },
+                    };
+                }
+
+                if fan_id.starts_with("ipmi:fan:") {
+                    return FanControlResponse {
+                        request_id: cmd.request_id,
+                        success: false,
+                        supported: true,
+                        fans: list_fans(),
+                        error: Some(format!(
+                            "Fan '{fan_id}' is a read-only IPMI tachometer sensor"
+                        )),
+                    };
+                }
+
                 let discovered = discover_fans();
                 let Some(target) = discovered.into_iter().find(|f| f.sensor.id == fan_id) else {
                     return FanControlResponse {
