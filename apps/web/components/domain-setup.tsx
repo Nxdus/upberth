@@ -186,12 +186,14 @@ export function DomainSetup({
   compact = false,
   primaryAction = true,
   onChanged,
+  onDirtyChange,
   onboarding,
 }: {
   nodeId?: string | null
   compact?: boolean
   primaryAction?: boolean
   onChanged?: (settings: DomainSettingsPublic) => void
+  onDirtyChange?: (dirty: boolean) => void
   onboarding?: {
     formId: string
     onContinue: () => void
@@ -224,6 +226,17 @@ export function DomainSetup({
   const [connecting, setConnecting] = React.useState(false)
   const onStatusChange = onboarding?.onStatusChange
   const alertRef = React.useRef<HTMLDivElement>(null)
+
+  React.useEffect(() => {
+    onDirtyChange?.(dirty)
+    if (!dirty) return
+    function warnBeforeLeaving(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = ""
+    }
+    window.addEventListener("beforeunload", warnBeforeLeaving)
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving)
+  }, [dirty, onDirtyChange])
 
   React.useEffect(() => {
     onStatusChange?.(
@@ -278,7 +291,7 @@ export function DomainSetup({
         return
       }
       setServerIp((data as { ip: string }).ip)
-      setDirty(true)
+      if (!silent) setDirty(true)
     } finally {
       setDetectingIp(false)
     }
@@ -501,14 +514,13 @@ export function DomainSetup({
     toast.add({
       type: "success",
       title: `Downloaded ${filename}`,
-      description: "Upload this BIND zone file in your DNS provider's Import dialog.",
+      description:
+        "Upload this BIND zone file in your DNS provider's Import dialog.",
     })
   }
 
   if (loading) {
-    return (
-      <DomainSetupSkeleton compact={compact} showSubmit={!onboarding} />
-    )
+    return <DomainSetupSkeleton compact={compact} showSubmit={!onboarding} />
   }
 
   return (
@@ -722,8 +734,8 @@ export function DomainSetup({
           </div>
           {!connectEnabled ? (
             <p className="text-xs text-muted-foreground">
-            Upberth&apos;s Domain Connect service is unavailable. You can set up
-            DNS using a zone file.
+              Upberth&apos;s Domain Connect service is unavailable. You can set
+              up DNS using a zone file.
             </p>
           ) : dnsRows.length === 0 || !ip || (!onboarding && dirty) ? (
             <p className="text-xs text-muted-foreground">
@@ -763,8 +775,8 @@ export function DomainSetup({
             </div>
 
             <p className="text-xs text-muted-foreground">
-              Create a 15-year cert in Cloudflare → SSL/TLS → Origin Server,
-              set encryption mode to Full (strict), and keep DNS records Proxied
+              Create a 15-year cert in Cloudflare → SSL/TLS → Origin Server, set
+              encryption mode to Full (strict), and keep DNS records Proxied
               (orange cloud). The private key is encrypted at rest and never
               shown again.
             </p>

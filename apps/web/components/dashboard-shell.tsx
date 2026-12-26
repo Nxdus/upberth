@@ -339,6 +339,15 @@ function WorkspaceDashboard({
   const workspaceController = React.useRef<AbortController | null>(null)
   const changingSession = React.useRef(false)
   const [workspaceLoadError, setWorkspaceLoadError] = React.useState(false)
+  const [domainDirty, setDomainDirty] = React.useState(false)
+  const hasUnsavedDomain =
+    activeSection === "settings" && settingsSection === "domains" && domainDirty
+
+  function allowDiscardDomain() {
+    return (
+      !hasUnsavedDomain || window.confirm("Discard unsaved domain changes?")
+    )
+  }
   const [alertEvents, setAlertEvents] = React.useState<AlertEventRecord[]>([])
   const [workspaces, setWorkspaces] = React.useState<WorkspaceSummary[]>([])
   const [newWsOpen, setNewWsOpen] = React.useState(false)
@@ -659,7 +668,7 @@ function WorkspaceDashboard({
   }
 
   async function handleLogout() {
-    if (changingSession.current) return
+    if (changingSession.current || !allowDiscardDomain()) return
     changingSession.current = true
     try {
       const response = await fetch("/api/upberth/auth/logout", {
@@ -679,7 +688,12 @@ function WorkspaceDashboard({
   }
 
   async function handleSwitchWorkspace(workspaceId: string) {
-    if (changingSession.current || workspaceId === auth.workspace?.id) return
+    if (
+      changingSession.current ||
+      workspaceId === auth.workspace?.id ||
+      !allowDiscardDomain()
+    )
+      return
     changingSession.current = true
     try {
       const res = await fetch(`/api/upberth/workspaces/${workspaceId}/switch`, {
@@ -843,7 +857,35 @@ function WorkspaceDashboard({
           }
 
   return (
-    <SidebarProvider>
+    <SidebarProvider
+      onClickCapture={(event) => {
+        if (
+          !hasUnsavedDomain ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey
+        )
+          return
+        const link =
+          event.target instanceof Element
+            ? event.target.closest("a[href]")
+            : null
+        if (
+          !(link instanceof HTMLAnchorElement) ||
+          link.target === "_blank" ||
+          link.hasAttribute("download") ||
+          link.origin !== window.location.origin ||
+          link.pathname === window.location.pathname
+        )
+          return
+        if (allowDiscardDomain()) setDomainDirty(false)
+        else {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }}
+    >
       <AppSidebar
         activeSection={activeSection}
         onSelectSection={(section) => router.push(NAV_SECTION_HREFS[section])}
@@ -1501,6 +1543,8 @@ function WorkspaceDashboard({
             <SettingsPanel
               key={auth.workspace?.id ?? "default"}
               activeSection={settingsSection}
+              workspace={auth.workspace}
+              onDomainDirtyChange={setDomainDirty}
               onSelectSection={(next) => router.push(`/settings/${next}`)}
               onUpdateAvailableChange={setHasSystemUpdate}
             />

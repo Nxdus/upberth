@@ -31,7 +31,10 @@ export function LoginForm({
   ...props
 }: Omit<React.ComponentProps<"form">, "onSubmit"> & {
   initialized: boolean
-  onAuthenticated: (next: AuthState, opts?: { isInitialSetup?: boolean }) => void
+  onAuthenticated: (
+    next: AuthState,
+    opts?: { isInitialSetup?: boolean }
+  ) => void
 }) {
   const [mode, setMode] = React.useState<AuthMode>(
     initialized ? "login" : "setup"
@@ -324,7 +327,9 @@ export function LoginForm({
 
         {activeMode === "2fa" && (
           <Field>
-            <FieldLabel htmlFor="mfa-code">Verification or recovery code</FieldLabel>
+            <FieldLabel htmlFor="mfa-code">
+              Verification or recovery code
+            </FieldLabel>
             <Input
               id="mfa-code"
               required
@@ -411,24 +416,25 @@ export function LoginForm({
               <div className="mt-2 flex flex-col gap-2">
                 {providers.github_sso && (
                   <Button
-                    type="button"
                     variant="outline"
                     className="w-full"
-                    onClick={() => {
-                      window.location.href = "/api/upberth/auth/oauth/github/start"
-                    }}
+                    render={
+                      // OAuth requires a document navigation to follow the provider's redirect.
+                      // eslint-disable-next-line @next/next/no-html-link-for-pages
+                      <a href="/api/upberth/auth/oauth/github/start" />
+                    }
                   >
                     Continue with GitHub
                   </Button>
                 )}
                 {providers.oidc_sso?.enabled && (
                   <Button
-                    type="button"
                     variant="outline"
                     className="w-full"
-                    onClick={() => {
-                      window.location.href = "/api/upberth/auth/oauth/oidc/start"
-                    }}
+                    render={
+                      // eslint-disable-next-line @next/next/no-html-link-for-pages
+                      <a href="/api/upberth/auth/oauth/oidc/start" />
+                    }
                   >
                     Continue with {providers.oidc_sso.name}
                   </Button>
