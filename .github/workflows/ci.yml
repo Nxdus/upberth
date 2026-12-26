@@ -61,3 +61,16 @@ jobs:
 
       - name: Build
         run: bun run build
+
+      - name: Install browser
+        run: bun x playwright install --with-deps chromium
+
+      - name: Browser regression tests
+        run: bun run test:e2e
+
+      - name: Upload browser artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-browser-tests
+          path: apps/web/test-results/

@@ -1,0 +1,286 @@
+import type {
+  AlertEventRecord,
+  ApplicationRecord,
+  AuthState,
+  DeploymentRecord,
+  ManagedServiceRecord,
+  ProjectRecord,
+} from "../lib/api-types"
+import type { NodeSnapshot } from "../lib/control-plane"
+
+const date = "2026-01-01T12:00:00Z"
+const workspace = {
+  id: "studio",
+  slug: "studio",
+  name: "Studio",
+  role: "owner",
+}
+const other = { id: "lab", slug: "lab", name: "Lab", role: "viewer" }
+const project: ProjectRecord = {
+  id: "catalog",
+  workspace_id: workspace.id,
+  slug: "catalog",
+  name: "Catalog",
+  description: "Catalog and storefront",
+  default_environment_id: "prod",
+  created_at: date,
+}
+const secondProject: ProjectRecord = {
+  ...project,
+  id: "labs",
+  slug: "labs",
+  workspace_id: other.id,
+  name: "Lab experiments",
+}
+const node: NodeSnapshot = {
+  node_id: "edge-1",
+  node_name: "Edge 1",
+  hostname: "edge-1",
+  status: "online",
+  agent_version: "0.2.0",
+  os: "linux",
+  arch: "x86_64",
+  connected_at: date,
+  last_heartbeat_at: date,
+  capabilities: { docker: true, compose: true, caddy: true },
+  metrics: {
+    cpu_usage_percent: 18,
+    memory_used_bytes: 2147483648,
+    memory_total_bytes: 8589934592,
+    disk_used_bytes: 16106127360,
+    disk_total_bytes: 53687091200,
+    network_rx_bytes_per_sec: 600,
+    network_tx_bytes_per_sec: 500,
+    load_avg_1m: 0.2,
+    load_avg_5m: 0.3,
+    load_avg_15m: 0.4,
+    uptime_secs: 240000,
+    running_containers: 3,
+  },
+}
+const offline: NodeSnapshot = {
+  ...node,
+  node_id: "edge-2",
+  node_name: "Edge 2",
+  hostname: "edge-2",
+  status: "offline",
+  metrics: null,
+}
+const app: ApplicationRecord = {
+  id: "storefront",
+  workspace_id: workspace.id,
+  project_id: project.id,
+  environment_id: "prod",
+  name: "Storefront",
+  slug: "storefront",
+  node_id: node.node_id,
+  build_strategy: "dockerfile",
+  git_repository: "https://example.test/storefront",
+  git_branch: "main",
+  github_connection_id: null,
+  github_repo_full_name: null,
+  image: null,
+  dockerfile_path: "Dockerfile",
+  compose_path: null,
+  healthcheck_path: "/health",
+  container_port: 3000,
+  has_webhook_secret: false,
+  pr_previews_enabled: false,
+  preview_base_domain: null,
+  active_deployment_id: "release-active",
+  created_at: date,
+}
+const active: DeploymentRecord = {
+  id: "release-active",
+  workspace_id: workspace.id,
+  application_id: app.id,
+  node_id: node.node_id,
+  status: "running",
+  commit_sha: "a1b2c3d4e5",
+  commit_message: "Release storefront",
+  image_tag: "storefront:stable",
+  container_name: "storefront",
+  rollback_from_id: null,
+  preview_pr_number: null,
+  preview_domain: null,
+  started_at: date,
+  finished_at: date,
+  created_at: date,
+}
+const deployments: DeploymentRecord[] = [
+  {
+    ...active,
+    id: "release-failed",
+    status: "failed",
+    commit_sha: "f1e2d3c4b5",
+    commit_message: "Update build",
+    container_name: null,
+    created_at: "2026-01-01T12:05:00Z",
+  },
+  active,
+]
+const service: ManagedServiceRecord = {
+  id: "catalog-db",
+  workspace_id: workspace.id,
+  project_id: project.id,
+  node_id: node.node_id,
+  kind: "postgres",
+  slug: "catalog-db",
+  name: "Catalog database",
+  image: "postgres:17",
+  container_name: "catalog-db",
+  host_port: 5432,
+  status: "running",
+  username: "catalog",
+  database_name: "catalog",
+  created_at: date,
+}
+const alert: AlertEventRecord = {
+  id: "alert-memory",
+  workspace_id: workspace.id,
+  rule_id: "memory",
+  node_id: node.node_id,
+  node_name: node.node_name,
+  metric: "memory",
+  value: 92,
+  threshold: 90,
+  message: "Memory usage exceeded 90%",
+  created_at: date,
+}
+
+// Served only on loopback for browser tests. Each browser context chooses its
+// scenario with a cookie so parallel tests never share mutable fixture state.
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: 3211,
+  async fetch(request) {
+    const { pathname } = new URL(request.url)
+    const route = pathname.replace(/^\/api\/v1/, "")
+    const cookies = new Map(
+      (request.headers.get("cookie") ?? "")
+        .split("; ")
+        .map((entry) => entry.split("=", 2) as [string, string])
+    )
+    const scenario = cookies.get("e2e-scenario")
+    const selected =
+      cookies.get("e2e-workspace") === other.id ? other : workspace
+    const isLab = selected.id === other.id
+    const empty = scenario === "empty"
+    const nodes =
+      empty || isLab ? [] : scenario === "healthy" ? [node] : [node, offline]
+    const session: AuthState = {
+      initialized: true,
+      user:
+        scenario === "signed-out"
+          ? null
+          : {
+              id: "test-user",
+              email: "owner@example.test",
+              display_name: "Test owner",
+              is_instance_admin: true,
+            },
+      workspace: scenario === "signed-out" ? null : selected,
+      onboarding_completed: true,
+    }
+    const releaseList =
+      empty || isLab ? [] : scenario === "healthy" ? [active] : deployments
+    if (route === "/health")
+      return Response.json({
+        status: "ok",
+        service: "upberth",
+        version: "0.2.0",
+        protocol_version: 1,
+        database: "connected",
+        connected_nodes: nodes.filter((item) => item.status === "online")
+          .length,
+      })
+    if (route === "/workspaces/lab/switch" && request.method === "POST") {
+      return Response.json(
+        { ...session, workspace: other },
+        {
+          headers: {
+            "Set-Cookie": "e2e-workspace=lab; Path=/; HttpOnly; SameSite=Lax",
+          },
+        }
+      )
+    }
+    if (route === "/projects" && isLab && scenario === "switch-error") {
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      return Response.json(
+        { error: "Workspace projects unavailable" },
+        { status: 503 }
+      )
+    }
+    const responses: Record<string, unknown> = {
+      "/auth/me": session,
+      "/auth/providers": {},
+      "/nodes": { nodes },
+      "/workspace/nodes": { nodes },
+      "/workspaces": { workspaces: [workspace, other] },
+      "/projects": {
+        projects: empty ? [] : isLab ? [secondProject] : [project],
+      },
+      "/projects/catalog/environments": {
+        environments: [
+          {
+            id: "prod",
+            project_id: project.id,
+            name: "Production",
+            slug: "production",
+            created_at: date,
+          },
+          {
+            id: "staging",
+            project_id: project.id,
+            name: "Staging",
+            slug: "staging",
+            created_at: date,
+          },
+        ],
+      },
+      "/applications": { applications: empty || isLab ? [] : [app] },
+      "/deployments": { deployments: releaseList },
+      "/applications/storefront/deployments": { deployments: releaseList },
+      "/applications/storefront/env": { variables: [] },
+      "/applications/storefront/routes": { routes: [] },
+      "/applications/storefront/previews": { previews: [] },
+      "/nodes/edge-1/routes": { routes: [] },
+      "/services": { services: empty || isLab ? [] : [service] },
+      "/alerts/events": {
+        events: empty || isLab || scenario === "healthy" ? [] : [alert],
+      },
+      "/alerts/rules": { rules: [] },
+      "/notifications/channels": { channels: [] },
+      "/nodes/edge-1/metrics": { samples: [] },
+      "/backups/policies": { policies: [] },
+      "/backups/runs": { runs: [] },
+      "/workspace/members": { members: [] },
+      "/workspace/invitations": { invitations: [] },
+      "/api-keys": { keys: [] },
+      "/audit-logs": { events: [] },
+      "/github/connections": { connections: [] },
+      "/system/updates": { update_available: false },
+    }
+    const deployment = releaseList.find(
+      (item) => route === `/deployments/${item.id}/logs/stream`
+    )
+    if (deployment) {
+      const line = {
+        deployment_id: deployment.id,
+        sequence: 1,
+        stream: deployment.status === "failed" ? "stderr" : "stdout",
+        line:
+          deployment.status === "failed"
+            ? "Build failed for release-failed"
+            : "Build succeeded for release-active",
+        timestamp: date,
+      }
+      return new Response(`event: log\ndata: ${JSON.stringify(line)}\n\n`, {
+        headers: { "Content-Type": "text/event-stream" },
+      })
+    }
+    return route in responses
+      ? Response.json(responses[route])
+      : Response.json({ error: "Fixture route unavailable" }, { status: 404 })
+  },
+})
