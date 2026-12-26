@@ -714,7 +714,7 @@ export function NodeMetricsGrid({
                     </Badge>
                   </div>
                   <ScrollArea className="max-h-60">
-                    <div className="flex flex-col divide-y text-xs">
+                    <div className="flex flex-col divide-y pr-3 text-xs">
                       {latestSensors.map((sensor) => {
                         const isHigh =
                           (sensor.critical_celsius != null &&
