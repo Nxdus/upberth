@@ -564,6 +564,7 @@ pub async fn create_service_link(
     State(state): State<AppState>,
     Json(body): Json<CreateServiceLinkRequest>,
 ) -> Result<Json<ApplicationServiceLinkRecord>, ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     let _app = state
         .repo
         .get_application(sess.workspace.id, app_id)
@@ -611,6 +612,7 @@ pub async fn delete_service_link(
     Path((app_id, service_id)): Path<(Uuid, Uuid)>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     let deleted = state
         .ops
         .delete_service_link(sess.workspace.id, app_id, service_id)
@@ -627,6 +629,7 @@ pub async fn rollback_deployment(
     Path((app_id, target_dep_id)): Path<(Uuid, Uuid)>,
     State(state): State<AppState>,
 ) -> Result<(StatusCode, Json<DeploymentRecord>), ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     let app = state
         .repo
         .get_application(sess.workspace.id, app_id)
@@ -681,6 +684,9 @@ pub async fn container_action(
     State(state): State<AppState>,
     Query(target): Query<ComposeServiceTarget>,
 ) -> Result<Json<ContainerActionResponse>, ApiErr> {
+    if !matches!(action_name.as_str(), "logs" | "stats") {
+        crate::phase4::require_min_role(&sess, "developer")?;
+    }
     let action = ContainerActionKind::parse(&action_name).ok_or_else(|| {
         err_json(
             StatusCode::BAD_REQUEST,
@@ -803,6 +809,7 @@ pub async fn create_terminal_ticket(
     State(state): State<AppState>,
     Query(target): Query<ComposeServiceTarget>,
 ) -> Result<Json<TerminalTicketResponse>, ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     let app = state.repo.get_application(sess.workspace.id, app_id).await
         .map_err(|err| err_json(StatusCode::INTERNAL_SERVER_ERROR, err))?
         .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;

@@ -294,6 +294,7 @@ pub async fn deploy_template(
     State(state): State<AppState>,
     Json(body): Json<DeployTemplateRequest>,
 ) -> Result<(StatusCode, Json<DeployTemplateResponse>), ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     let template = catalog()
         .into_iter()
         .find(|t| t.id == template_id)

@@ -20,6 +20,7 @@ import {
 import { AppDetailPanel } from "@/components/app-detail-panel"
 import { AppTemplatesDialog } from "@/components/app-templates-dialog"
 import { ProjectEnvironmentsDialog } from "@/components/project-environments-dialog"
+import { ProjectCanvas } from "@/components/project-canvas"
 import { StatusSkeleton, TableCardSkeleton } from "@/components/loading-states"
 import { PageHeader } from "@/components/layout/page-header"
 import { StatusIndicator } from "@/components/status-indicator"
@@ -361,6 +362,7 @@ function useProjectAppTelemetry(apps: ApplicationRecord[], enabled: boolean) {
 }
 
 export function ApplicationsWorkspace({
+  canDeploy,
   projects,
   apps,
   nodes,
@@ -378,6 +380,7 @@ export function ApplicationsWorkspace({
   onAppDeleted,
   onRefreshApps,
 }: {
+  canDeploy: boolean
   projects: ProjectRecord[]
   apps: ApplicationRecord[]
   nodes: NodeSnapshot[]
@@ -436,6 +439,7 @@ export function ApplicationsWorkspace({
   const query = search.get("q") ?? ""
   const term = query.trim().toLowerCase()
   const reverse = search.get("sort") === "desc"
+  const canvasView = search.get("view") === "canvas"
   function setFilter(name: string, value: string) {
     const url = new URL(window.location.href)
     if (value) url.searchParams.set(name, value)
@@ -598,7 +602,7 @@ export function ApplicationsWorkspace({
         <PageHeader
           title="Projects"
           actions={
-            projects.length > 0 ? (
+            projects.length > 0 && canDeploy ? (
               <>
                 <Button size="sm" variant="outline" onClick={onOpenNewProject}>
                   <FolderPlusIcon data-icon="inline-start" />
@@ -823,6 +827,7 @@ export function ApplicationsWorkspace({
               <AppDetailPanel
                 key={selectedApp.id}
                 app={selectedApp}
+                canDeploy={canDeploy}
                 environmentName={envNameById.get(selectedApp.environment_id)}
                 node={
                   selectedApp.node_id
@@ -876,6 +881,28 @@ export function ApplicationsWorkspace({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    role="group"
+                    aria-label="Project view"
+                    className="flex gap-1"
+                  >
+                    <Button
+                      size="sm"
+                      aria-pressed={!canvasView}
+                      variant={canvasView ? "outline" : "default"}
+                      onClick={() => setFilter("view", "")}
+                    >
+                      Table
+                    </Button>
+                    <Button
+                      size="sm"
+                      aria-pressed={canvasView}
+                      variant={canvasView ? "default" : "outline"}
+                      onClick={() => setFilter("view", "canvas")}
+                    >
+                      Canvas
+                    </Button>
+                  </div>
                   <Input
                     aria-label="Search project resources"
                     placeholder="Search resources"
@@ -890,7 +917,9 @@ export function ApplicationsWorkspace({
                     }
                   >
                     <SelectTrigger aria-label="Sort resources">
-                      <SelectValue />
+                      <SelectValue>
+                        {reverse ? "Name Z–A" : "Name A–Z"}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectGroup>
@@ -920,240 +949,257 @@ export function ApplicationsWorkspace({
                   )}
                 </div>
 
-                {workspaceLoading && projectApps.length === 0 ? (
-                  <TableCardSkeleton
-                    headers={[
-                      "Application",
-                      "Status",
-                      "Metrics",
-                      "Source",
-                      "Node",
-                      "Port",
-                    ]}
-                    columns={[
-                      "text",
-                      "status",
-                      "mono",
-                      "mono",
-                      "text",
-                      "short",
-                    ]}
-                    rows={3}
-                    label="Loading applications…"
+                {canvasView ? (
+                  <ProjectCanvas
+                    key={selectedProject.id}
+                    apps={projectApps}
+                    services={projectServices}
+                    project={selectedProject}
                   />
-                ) : projectApps.length === 0 ? (
-                  <Empty className="border">
-                    <EmptyHeader>
-                      <EmptyMedia variant="icon">
-                        <BoxIcon />
-                      </EmptyMedia>
-                      <EmptyTitle>
-                        No applications in {selectedProject.name}
-                      </EmptyTitle>
-                      <EmptyDescription>
-                        Add an application to deploy via Dockerfile, Docker
-                        Compose, or a prebuilt container image.
-                      </EmptyDescription>
-                    </EmptyHeader>
-                    <EmptyContent>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onOpenNewApp(selectedProject.id)}
-                      >
-                        <PlusIcon data-icon="inline-start" />
-                        Add Application
-                      </Button>
-                    </EmptyContent>
-                  </Empty>
                 ) : (
-                  <Card>
-                    <CardContent className="pt-2">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>Application</TableHead>
-                            <TableHead>Status</TableHead>
-                            <TableHead className="hidden lg:table-cell">
-                              Metrics
-                            </TableHead>
-                            <TableHead className="hidden md:table-cell">
-                              Source
-                            </TableHead>
-                            <TableHead className="hidden sm:table-cell">
-                              Node
-                            </TableHead>
-                            <TableHead className="hidden sm:table-cell">
-                              Port
-                            </TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {projectApps.map((app) => {
-                            const telemetry = telemetryById[app.id]
-                            const hasMetrics =
-                              telemetry &&
-                              (telemetry.cpuPercent !== null ||
-                                telemetry.memoryLabel !== null)
-                            return (
-                              <TableRow
-                                key={app.id}
-                                className="cursor-pointer"
-                                onClick={() => onSelectApp(app)}
-                              >
-                                <TableCell className="font-medium">
-                                  <div className="flex min-w-0 flex-col">
-                                    <div className="flex items-center gap-2">
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation()
-                                          onSelectApp(app)
-                                        }}
-                                        className="w-fit rounded-none text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-                                      >
-                                        {app.name}
-                                      </button>
-                                      {projectEnvs.length > 1 &&
-                                        envNameById.get(app.environment_id) && (
-                                          <Badge
-                                            variant="outline"
-                                            className="text-[10px]"
+                  <>
+                    {workspaceLoading && projectApps.length === 0 ? (
+                      <TableCardSkeleton
+                        headers={[
+                          "Application",
+                          "Status",
+                          "Metrics",
+                          "Source",
+                          "Node",
+                          "Port",
+                        ]}
+                        columns={[
+                          "text",
+                          "status",
+                          "mono",
+                          "mono",
+                          "text",
+                          "short",
+                        ]}
+                        rows={3}
+                        label="Loading applications…"
+                      />
+                    ) : projectApps.length === 0 ? (
+                      <Empty className="border">
+                        <EmptyHeader>
+                          <EmptyMedia variant="icon">
+                            <BoxIcon />
+                          </EmptyMedia>
+                          <EmptyTitle>
+                            No applications in {selectedProject.name}
+                          </EmptyTitle>
+                          <EmptyDescription>
+                            Add an application to deploy via Dockerfile, Docker
+                            Compose, or a prebuilt container image.
+                          </EmptyDescription>
+                        </EmptyHeader>
+                        <EmptyContent>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => onOpenNewApp(selectedProject.id)}
+                          >
+                            <PlusIcon data-icon="inline-start" />
+                            Add Application
+                          </Button>
+                        </EmptyContent>
+                      </Empty>
+                    ) : (
+                      <Card>
+                        <CardContent className="pt-2">
+                          <Table>
+                            <TableHeader>
+                              <TableRow>
+                                <TableHead>Application</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead className="hidden lg:table-cell">
+                                  Metrics
+                                </TableHead>
+                                <TableHead className="hidden md:table-cell">
+                                  Source
+                                </TableHead>
+                                <TableHead className="hidden sm:table-cell">
+                                  Node
+                                </TableHead>
+                                <TableHead className="hidden sm:table-cell">
+                                  Port
+                                </TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {projectApps.map((app) => {
+                                const telemetry = telemetryById[app.id]
+                                const hasMetrics =
+                                  telemetry &&
+                                  (telemetry.cpuPercent !== null ||
+                                    telemetry.memoryLabel !== null)
+                                return (
+                                  <TableRow
+                                    key={app.id}
+                                    className="cursor-pointer"
+                                    onClick={() => onSelectApp(app)}
+                                  >
+                                    <TableCell className="font-medium">
+                                      <div className="flex min-w-0 flex-col">
+                                        <div className="flex items-center gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation()
+                                              onSelectApp(app)
+                                            }}
+                                            className="w-fit rounded-none text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
                                           >
-                                            {envNameById.get(
+                                            {app.name}
+                                          </button>
+                                          {projectEnvs.length > 1 &&
+                                            envNameById.get(
                                               app.environment_id
+                                            ) && (
+                                              <Badge
+                                                variant="outline"
+                                                className="text-[10px]"
+                                              >
+                                                {envNameById.get(
+                                                  app.environment_id
+                                                )}
+                                              </Badge>
                                             )}
-                                          </Badge>
-                                        )}
-                                    </div>
-                                    <span className="truncate font-mono text-xs font-normal text-muted-foreground sm:hidden">
-                                      :{app.container_port}
-                                    </span>
-                                  </div>
-                                </TableCell>
-                                <TableCell>
-                                  {telemetry ? (
-                                    <StatusIndicator
-                                      status={telemetry.status}
-                                      label={telemetry.statusLabel}
-                                    />
-                                  ) : (
-                                    <StatusSkeleton label="Checking status…" />
-                                  )}
-                                </TableCell>
-                                <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums lg:table-cell">
-                                  {hasMetrics ? (
-                                    <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                                      {telemetry.cpuPercent !== null && (
-                                        <span>
-                                          {telemetry.cpuPercent.toFixed(1)}% CPU
+                                        </div>
+                                        <span className="truncate font-mono text-xs font-normal text-muted-foreground sm:hidden">
+                                          :{app.container_port}
                                         </span>
+                                      </div>
+                                    </TableCell>
+                                    <TableCell>
+                                      {telemetry ? (
+                                        <StatusIndicator
+                                          status={telemetry.status}
+                                          label={telemetry.statusLabel}
+                                        />
+                                      ) : (
+                                        <StatusSkeleton label="Checking status…" />
                                       )}
-                                      {telemetry.cpuPercent !== null &&
-                                        telemetry.memoryLabel !== null && (
-                                          <span aria-hidden="true">·</span>
-                                        )}
-                                      {telemetry.memoryLabel !== null && (
-                                        <span>{telemetry.memoryLabel}</span>
+                                    </TableCell>
+                                    <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums lg:table-cell">
+                                      {hasMetrics ? (
+                                        <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                                          {telemetry.cpuPercent !== null && (
+                                            <span>
+                                              {telemetry.cpuPercent.toFixed(1)}%
+                                              CPU
+                                            </span>
+                                          )}
+                                          {telemetry.cpuPercent !== null &&
+                                            telemetry.memoryLabel !== null && (
+                                              <span aria-hidden="true">·</span>
+                                            )}
+                                          {telemetry.memoryLabel !== null && (
+                                            <span>{telemetry.memoryLabel}</span>
+                                          )}
+                                        </span>
+                                      ) : (
+                                        "—"
                                       )}
-                                    </span>
-                                  ) : (
-                                    "—"
-                                  )}
+                                    </TableCell>
+                                    <TableCell className="hidden max-w-xs truncate font-mono text-xs text-muted-foreground md:table-cell">
+                                      {app.image ??
+                                        app.github_repo_full_name ??
+                                        app.git_repository ??
+                                        "—"}
+                                    </TableCell>
+                                    <TableCell className="hidden text-muted-foreground sm:table-cell">
+                                      <span className="inline-flex items-center gap-1.5">
+                                        <ServerIcon className="size-3.5 shrink-0" />
+                                        {app.node_id
+                                          ? (nodeNameById.get(app.node_id) ??
+                                            "Assigned")
+                                          : "Unassigned"}
+                                      </span>
+                                    </TableCell>
+                                    <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums sm:table-cell">
+                                      :{app.container_port}
+                                    </TableCell>
+                                  </TableRow>
+                                )
+                              })}
+                            </TableBody>
+                          </Table>
+                        </CardContent>
+                      </Card>
+                    )}
+                    <section
+                      aria-labelledby="project-services"
+                      className="border"
+                    >
+                      <div className="border-b px-4 py-3">
+                        <h3
+                          id="project-services"
+                          className="font-heading text-sm font-semibold"
+                        >
+                          Project services
+                        </h3>
+                        <p className="text-xs text-muted-foreground">
+                          Services belong to this project across environments.
+                        </p>
+                      </div>
+                      {servicesStatus === "loading" ? (
+                        <TableCardSkeleton
+                          headers={["Service", "Type", "Status", "Node"]}
+                          columns={["text", "text", "status", "text"]}
+                        />
+                      ) : servicesStatus === "error" ? (
+                        <p className="p-4 text-sm text-muted-foreground">
+                          Unable to load project services. Refresh the workspace
+                          to retry.
+                        </p>
+                      ) : projectServices.length === 0 ? (
+                        <p className="p-4 text-sm text-muted-foreground">
+                          {query
+                            ? "No services match your search."
+                            : "No services assigned to this project."}
+                        </p>
+                      ) : (
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Service</TableHead>
+                              <TableHead>Type</TableHead>
+                              <TableHead>Status</TableHead>
+                              <TableHead className="hidden sm:table-cell">
+                                Node
+                              </TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {projectServices.map((service) => (
+                              <TableRow key={service.id}>
+                                <TableCell>
+                                  <Link
+                                    href={`/services/${service.id}`}
+                                    className="underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                                  >
+                                    {service.name}
+                                  </Link>
                                 </TableCell>
-                                <TableCell className="hidden max-w-xs truncate font-mono text-xs text-muted-foreground md:table-cell">
-                                  {app.image ??
-                                    app.github_repo_full_name ??
-                                    app.git_repository ??
-                                    "—"}
+                                <TableCell>{service.kind}</TableCell>
+                                <TableCell>
+                                  <StatusIndicator status={service.status} />
                                 </TableCell>
-                                <TableCell className="hidden text-muted-foreground sm:table-cell">
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <ServerIcon className="size-3.5 shrink-0" />
-                                    {app.node_id
-                                      ? (nodeNameById.get(app.node_id) ??
-                                        "Assigned")
-                                      : "Unassigned"}
-                                  </span>
-                                </TableCell>
-                                <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums sm:table-cell">
-                                  :{app.container_port}
+                                <TableCell className="hidden sm:table-cell">
+                                  {service.node_id
+                                    ? (nodeNameById.get(service.node_id) ??
+                                      "Assigned")
+                                    : "Unassigned"}
                                 </TableCell>
                               </TableRow>
-                            )
-                          })}
-                        </TableBody>
-                      </Table>
-                    </CardContent>
-                  </Card>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      )}
+                    </section>
+                  </>
                 )}
-                <section aria-labelledby="project-services" className="border">
-                  <div className="border-b px-4 py-3">
-                    <h3
-                      id="project-services"
-                      className="font-heading text-sm font-semibold"
-                    >
-                      Project services
-                    </h3>
-                    <p className="text-xs text-muted-foreground">
-                      Services belong to this project across environments.
-                    </p>
-                  </div>
-                  {servicesStatus === "loading" ? (
-                    <TableCardSkeleton
-                      headers={["Service", "Type", "Status", "Node"]}
-                      columns={["text", "text", "status", "text"]}
-                    />
-                  ) : servicesStatus === "error" ? (
-                    <p className="p-4 text-sm text-muted-foreground">
-                      Unable to load project services. Refresh the workspace to
-                      retry.
-                    </p>
-                  ) : projectServices.length === 0 ? (
-                    <p className="p-4 text-sm text-muted-foreground">
-                      {query
-                        ? "No services match your search."
-                        : "No services assigned to this project."}
-                    </p>
-                  ) : (
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Service</TableHead>
-                          <TableHead>Type</TableHead>
-                          <TableHead>Status</TableHead>
-                          <TableHead className="hidden sm:table-cell">
-                            Node
-                          </TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {projectServices.map((service) => (
-                          <TableRow key={service.id}>
-                            <TableCell>
-                              <Link
-                                href={`/services/${service.id}`}
-                                className="underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                              >
-                                {service.name}
-                              </Link>
-                            </TableCell>
-                            <TableCell>{service.kind}</TableCell>
-                            <TableCell>
-                              <StatusIndicator status={service.status} />
-                            </TableCell>
-                            <TableCell className="hidden sm:table-cell">
-                              {service.node_id
-                                ? (nodeNameById.get(service.node_id) ??
-                                  "Assigned")
-                                : "Unassigned"}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  )}
-                </section>
               </>
             ) : null}
           </div>

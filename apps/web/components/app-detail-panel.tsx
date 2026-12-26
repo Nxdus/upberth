@@ -1764,6 +1764,7 @@ const SETTINGS = {
 }
 
 export function AppDetailPanel({
+  canDeploy,
   app,
   node,
   nodes = [],
@@ -1772,6 +1773,7 @@ export function AppDetailPanel({
   onAppDeleted,
   onRefreshApps,
 }: {
+  canDeploy: boolean
   app: ApplicationRecord
   node?: NodeSnapshot | null
   nodes?: NodeSnapshot[]
@@ -1782,6 +1784,7 @@ export function AppDetailPanel({
 }) {
   const [deployments, setDeployments] = React.useState<DeploymentRecord[]>([])
   const [appDataLoaded, setAppDataLoaded] = React.useState(false)
+  const [restartReview, setRestartReview] = React.useState(false)
   const [deployReview, setDeployReview] = React.useState<{
     noCache?: boolean
   } | null>(null)
@@ -1888,6 +1891,7 @@ export function AppDetailPanel({
   const [confirmRotateWebhookOpen, setConfirmRotateWebhookOpen] =
     React.useState(false)
   const [deleteOpen, setDeleteOpen] = React.useState(false)
+  const [deleteName, setDeleteName] = React.useState("")
   const [deleting, setDeleting] = React.useState(false)
 
   // Env form state
@@ -2300,6 +2304,7 @@ export function AppDetailPanel({
   }, [activeTab, selectedDepId])
 
   async function triggerDeploy(options?: { noCache?: boolean }) {
+    if (!canDeploy || deploying) return
     const noCache = Boolean(options?.noCache)
     setDeploying(true)
     try {
@@ -2332,7 +2337,7 @@ export function AppDetailPanel({
   }
 
   async function triggerRollback(targetDepId: string) {
-    if (rollingBackId) return
+    if (!canDeploy || rollingBackId) return
     setRollingBackId(targetDepId)
     try {
       const res = await fetch(
@@ -2879,126 +2884,133 @@ export function AppDetailPanel({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setActiveTab("terminal")}
-          >
-            <TerminalIcon data-icon="inline-start" /> Terminal
-          </Button>
-          {(() => {
-            const normalizedStatus = headerStatus.status.toLowerCase()
-            const isRunning =
-              normalizedStatus === "running" ||
-              normalizedStatus === "degraded" ||
-              (node?.status !== "offline" &&
-                activeRelease?.status === "running")
-            const hasDeployed = deployments.length > 0
+        {canDeploy && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setActiveTab("terminal")}
+            >
+              <TerminalIcon data-icon="inline-start" /> Terminal
+            </Button>
+            {(() => {
+              const normalizedStatus = headerStatus.status.toLowerCase()
+              const isRunning =
+                normalizedStatus === "running" ||
+                normalizedStatus === "degraded" ||
+                (node?.status !== "offline" &&
+                  activeRelease?.status === "running")
+              const hasDeployed = deployments.length > 0
 
-            return (
-              <>
-                <Button
-                  size="sm"
-                  onClick={() => setDeployReview({})}
-                  disabled={deploying}
-                >
-                  {deploying ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : hasDeployed ? (
-                    <RotateCcwIcon data-icon="inline-start" />
-                  ) : (
-                    <PlayIcon data-icon="inline-start" />
-                  )}
-                  {deploying
-                    ? "Deploying…"
-                    : hasDeployed
-                      ? "Redeploy"
-                      : "Deploy"}
-                </Button>
-
-                {isRunning && (
+              return (
+                <>
                   <Button
                     size="sm"
-                    variant="outline"
-                    disabled={Boolean(busyContainerAction)}
-                    onClick={() => void runContainerAction("stop")}
+                    onClick={() => setDeployReview({})}
+                    disabled={deploying}
                   >
-                    {busyContainerAction === "stop" ? (
+                    {deploying ? (
                       <Spinner data-icon="inline-start" />
+                    ) : hasDeployed ? (
+                      <RotateCcwIcon data-icon="inline-start" />
                     ) : (
-                      <SquareIcon data-icon="inline-start" />
+                      <PlayIcon data-icon="inline-start" />
                     )}
-                    {busyContainerAction === "stop" ? "Stopping…" : "Stop"}
+                    {deploying
+                      ? "Deploying…"
+                      : hasDeployed
+                        ? "Redeploy"
+                        : "Deploy"}
                   </Button>
-                )}
 
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        size="icon-sm"
-                        variant="outline"
-                        aria-label="Application actions"
-                      />
-                    }
-                  >
-                    <MoreHorizontalIcon />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="min-w-48">
-                    {(app.build_strategy !== "prebuilt_image" ||
-                      hasDeployed) && (
-                      <>
-                        <DropdownMenuGroup>
-                          {app.build_strategy !== "prebuilt_image" && (
-                            <DropdownMenuItem
-                              disabled={deploying}
-                              onClick={() => setDeployReview({ noCache: true })}
-                            >
-                              <RotateCcwIcon />
-                              <span>
-                                {hasDeployed
-                                  ? "Redeploy Without Cache"
-                                  : "Deploy Without Cache"}
-                              </span>
-                            </DropdownMenuItem>
-                          )}
-                          {isRunning ? (
-                            <DropdownMenuItem
-                              disabled={Boolean(busyContainerAction)}
-                              onClick={() => void runContainerAction("restart")}
-                            >
-                              <RotateCcwIcon />
-                              <span>Restart</span>
-                            </DropdownMenuItem>
-                          ) : hasDeployed ? (
-                            <DropdownMenuItem
-                              disabled={Boolean(busyContainerAction)}
-                              onClick={() => void runContainerAction("start")}
-                            >
-                              <PlayIcon />
-                              <span>Start</span>
-                            </DropdownMenuItem>
-                          ) : null}
-                        </DropdownMenuGroup>
-                        <DropdownMenuSeparator />
-                      </>
-                    )}
-                    <DropdownMenuGroup>
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onClick={() => setDeleteOpen(true)}
-                      >
-                        <Trash2Icon />
-                        <span>Delete Application</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </>
-            )
-          })()}
-        </div>
+                  {isRunning && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={Boolean(busyContainerAction)}
+                      onClick={() => void runContainerAction("stop")}
+                    >
+                      {busyContainerAction === "stop" ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : (
+                        <SquareIcon data-icon="inline-start" />
+                      )}
+                      {busyContainerAction === "stop" ? "Stopping…" : "Stop"}
+                    </Button>
+                  )}
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          size="icon-sm"
+                          variant="outline"
+                          aria-label="Application actions"
+                        />
+                      }
+                    >
+                      <MoreHorizontalIcon />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-48">
+                      {(app.build_strategy !== "prebuilt_image" ||
+                        hasDeployed) && (
+                        <>
+                          <DropdownMenuGroup>
+                            {app.build_strategy !== "prebuilt_image" && (
+                              <DropdownMenuItem
+                                disabled={deploying}
+                                onClick={() =>
+                                  setDeployReview({ noCache: true })
+                                }
+                              >
+                                <RotateCcwIcon />
+                                <span>
+                                  {hasDeployed
+                                    ? "Redeploy Without Cache"
+                                    : "Deploy Without Cache"}
+                                </span>
+                              </DropdownMenuItem>
+                            )}
+                            {isRunning ? (
+                              <DropdownMenuItem
+                                disabled={Boolean(busyContainerAction)}
+                                onClick={() => setRestartReview(true)}
+                              >
+                                <RotateCcwIcon />
+                                <span>Restart</span>
+                              </DropdownMenuItem>
+                            ) : hasDeployed ? (
+                              <DropdownMenuItem
+                                disabled={Boolean(busyContainerAction)}
+                                onClick={() => void runContainerAction("start")}
+                              >
+                                <PlayIcon />
+                                <span>Start</span>
+                              </DropdownMenuItem>
+                            ) : null}
+                          </DropdownMenuGroup>
+                          <DropdownMenuSeparator />
+                        </>
+                      )}
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onClick={() => {
+                            setDeleteName("")
+                            setDeleteOpen(true)
+                          }}
+                        >
+                          <Trash2Icon />
+                          <span>Delete Application</span>
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </>
+              )
+            })()}
+          </div>
+        )}
       </div>
 
       <Tabs
@@ -3176,7 +3188,7 @@ export function AppDetailPanel({
                   size="sm"
                   variant="outline"
                   onClick={() => setDeployReview({})}
-                  disabled={deploying}
+                  disabled={!canDeploy || deploying}
                 >
                   {deploying ? (
                     <Spinner data-icon="inline-start" />
@@ -3204,7 +3216,9 @@ export function AppDetailPanel({
                     {deployments.map((dep) => {
                       const isSelected = selectedDep?.id === dep.id
                       const canRollback = Boolean(
-                        dep.image_tag && !dep.image_tag.startsWith("compose:")
+                        canDeploy &&
+                        dep.image_tag &&
+                        !dep.image_tag.startsWith("compose:")
                       )
                       return (
                         <div
@@ -4462,6 +4476,26 @@ export function AppDetailPanel({
         </DialogContent>
       </Dialog>
 
+      <AlertDialog open={restartReview} onOpenChange={setRestartReview}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restart {app.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {environmentName ?? "The current environment"} may be briefly
+              unavailable while the running container restarts.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              size="sm"
+              onClick={() => void runContainerAction("restart")}
+            >
+              Restart application
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog
         open={deployReview !== null}
         onOpenChange={(open) => {
@@ -4845,6 +4879,17 @@ export function AppDetailPanel({
               domains, and deployment history. This action cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <Field>
+            <FieldLabel htmlFor="delete-application-name">
+              Type {app.name} to confirm
+            </FieldLabel>
+            <Input
+              id="delete-application-name"
+              value={deleteName}
+              onChange={(event) => setDeleteName(event.target.value)}
+              autoComplete="off"
+            />
+          </Field>
           <AlertDialogFooter>
             <AlertDialogCancel size="sm" disabled={deleting}>
               Cancel
@@ -4852,7 +4897,7 @@ export function AppDetailPanel({
             <AlertDialogAction
               size="sm"
               variant="destructive"
-              disabled={deleting}
+              disabled={deleting || deleteName !== app.name}
               onClick={() => void handleDeleteApp()}
             >
               {deleting && <Spinner data-icon="inline-start" />}

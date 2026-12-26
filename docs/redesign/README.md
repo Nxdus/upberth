@@ -23,6 +23,7 @@
 | [07 — Implementation roadmap](07-implementation-roadmap.md) | งาน Phase 0–7, ไฟล์ที่เกี่ยวข้อง และจุด Review |
 | [08 — Acceptance criteria](08-acceptance-criteria.md) | เกณฑ์ตรวจรับและแผนทดสอบ Regression |
 | [Phase 0 baseline](baseline.md) | ภาพอ้างอิง วิธีรันทดสอบ และสิ่งที่พบจากหน้าจอก่อนปรับ |
+| [Delivery and verification](delivery.md) | งานที่ส่งมอบในแต่ละ Phase วิธีตรวจ และขอบเขตข้อมูลที่ใช้ |
 
 ## การพัฒนา
 
