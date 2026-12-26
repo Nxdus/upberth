@@ -353,7 +353,8 @@ pub fn classify_and_detect_conflicts(
     }
 
     // Published host port conflicts among running containers only.
-    let mut port_map: BTreeMap<(u16, String), Vec<(String, Option<String>)>> = BTreeMap::new();
+    type PortBindingEntry = (String, Option<String>);
+    let mut port_map: BTreeMap<(u16, String), Vec<PortBindingEntry>> = BTreeMap::new();
     for c in &raw {
         if c.state != "running" {
             continue;
