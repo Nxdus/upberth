@@ -10,6 +10,7 @@ import {
 } from "lucide-react"
 
 import { TableCardSkeleton } from "@/components/loading-states"
+import { PageHeader } from "@/components/layout/page-header"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -48,7 +49,11 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
-import type { ManagedServiceKind, ManagedServiceRecord } from "@/lib/api-types"
+import type {
+  ManagedServiceKind,
+  ManagedServiceRecord,
+  ProjectRecord,
+} from "@/lib/api-types"
 import type { NodeSnapshot } from "@/lib/control-plane"
 import { cn } from "@/lib/utils"
 
@@ -134,7 +139,8 @@ export function formatServiceEngineLabel(
   kind: ManagedServiceKind,
   image?: string | null
 ): string {
-  const baseName = ENGINE_BY_KIND[kind]?.label.replace(/\s+\d+(\.\d+)?$/, "") ?? kind
+  const baseName =
+    ENGINE_BY_KIND[kind]?.label.replace(/\s+\d+(\.\d+)?$/, "") ?? kind
   if (!image) return ENGINE_BY_KIND[kind].label
   const tag = image.split(":")[1]
   const major = tag?.match(/^(\d+)/)?.[1]
@@ -145,6 +151,8 @@ export function formatServiceEngineLabel(
 }
 
 export function ServicesPanel({
+  projects,
+  canManage,
   nodes,
   services,
   servicesStatus,
@@ -153,6 +161,8 @@ export function ServicesPanel({
   onSelectService,
   onServicesChanged,
 }: {
+  projects: ProjectRecord[]
+  canManage: boolean
   nodes: NodeSnapshot[]
   services: ManagedServiceRecord[]
   servicesStatus: "loading" | "ready" | "error"
@@ -161,9 +171,10 @@ export function ServicesPanel({
   onSelectService?: (serviceId: string) => void
   onServicesChanged?: () => void
 }) {
-
   // Provision modal state
   const [provisionOpen, setProvisionOpen] = React.useState(false)
+  const [query, setQuery] = React.useState("")
+  const [projectId, setProjectId] = React.useState("none")
   const [name, setName] = React.useState("")
   const [kind, setKind] = React.useState<ManagedServiceKind>("postgres")
   const [nodeId, setNodeId] = React.useState("none")
@@ -174,6 +185,17 @@ export function ServicesPanel({
     () => new Map(nodes.map((n) => [n.node_id, n.node_name])),
     [nodes]
   )
+  const projectNameById = new Map(
+    projects.map((project) => [project.id, project.name])
+  )
+  const term = query.trim().toLowerCase()
+  const visibleServices = services.filter((service) =>
+    [
+      service.name,
+      service.kind,
+      projectNameById.get(service.project_id ?? "") ?? "Workspace",
+    ].some((value) => value.toLowerCase().includes(term))
+  )
 
   const defaultOnlineNodeId = React.useMemo(
     () => nodes.find((n) => n.status === "online")?.node_id ?? "none",
@@ -181,11 +203,13 @@ export function ServicesPanel({
   )
 
   function openProvisionModal(presetKind: ManagedServiceKind = "postgres") {
+    if (!canManage) return
     const engine = ENGINE_BY_KIND[presetKind]
     setKind(presetKind)
     setPort(engine.defaultPort)
     setNodeId(defaultOnlineNodeId)
     setName("")
+    setProjectId("none")
     setProvisionOpen(true)
   }
 
@@ -196,6 +220,7 @@ export function ServicesPanel({
 
   async function handleCreateService(e: React.FormEvent) {
     e.preventDefault()
+    if (!canManage || submitting) return
     setSubmitting(true)
     try {
       const res = await fetch("/api/upberth/services", {
@@ -204,6 +229,7 @@ export function ServicesPanel({
         body: JSON.stringify({
           name: name.trim(),
           kind,
+          project_id: projectId === "none" ? null : projectId,
           node_id: nodeId === "none" ? null : nodeId,
           host_port: Number(port) || undefined,
         }),
@@ -238,15 +264,26 @@ export function ServicesPanel({
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-heading text-lg font-semibold tracking-tight">
-          Managed Services
-        </h1>
-        <Button size="sm" onClick={() => openProvisionModal("postgres")}>
-          <PlusIcon data-icon="inline-start" />
-          New Service
-        </Button>
-      </div>
+      <PageHeader
+        title="Managed Services"
+        actions={
+          canManage && (
+            <Button size="sm" onClick={() => openProvisionModal("postgres")}>
+              <PlusIcon data-icon="inline-start" />
+              New Service
+            </Button>
+          )
+        }
+      />
+      {services.length > 0 && (
+        <Input
+          aria-label="Search services"
+          placeholder="Search by service, engine or project"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          className="w-full sm:max-w-sm"
+        />
+      )}
 
       {servicesStatus === "loading" ? (
         <TableCardSkeleton
@@ -261,7 +298,12 @@ export function ServicesPanel({
             <EmptyTitle>Unable to load services</EmptyTitle>
           </EmptyHeader>
           <EmptyContent>
-            <Button size="sm" variant="outline" disabled={refreshing} onClick={onRetry}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={refreshing}
+              onClick={onRetry}
+            >
               {refreshing && <Spinner data-icon="inline-start" />}
               Retry
             </Button>
@@ -275,30 +317,43 @@ export function ServicesPanel({
             </EmptyMedia>
             <EmptyTitle>No managed services yet</EmptyTitle>
           </EmptyHeader>
-          <EmptyContent className="max-w-xl">
-            <div className="grid w-full grid-cols-1 gap-px border bg-border sm:grid-cols-3">
-              {SERVICE_ENGINES.map((engine) => {
-                const Icon = engine.icon
-                return (
-                  <button
-                    key={engine.kind}
-                    type="button"
-                    onClick={() => openProvisionModal(engine.kind)}
-                    className="flex flex-col items-start gap-2 bg-background p-3.5 text-left transition-colors hover:bg-muted/50"
-                  >
-                    <Icon className="size-4 text-muted-foreground" />
-                    <div className="flex flex-col gap-0.5">
-                      <span className="font-medium text-foreground">
-                        {engine.label}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {engine.tagline}
-                      </span>
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
+          {canManage && (
+            <EmptyContent className="max-w-xl">
+              <div className="grid w-full grid-cols-1 gap-px border bg-border sm:grid-cols-3">
+                {SERVICE_ENGINES.map((engine) => {
+                  const Icon = engine.icon
+                  return (
+                    <button
+                      key={engine.kind}
+                      type="button"
+                      onClick={() => openProvisionModal(engine.kind)}
+                      className="flex flex-col items-start gap-2 bg-background p-3.5 text-left transition-colors hover:bg-muted/50"
+                    >
+                      <Icon className="size-4 text-muted-foreground" />
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-medium text-foreground">
+                          {engine.label}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {engine.tagline}
+                        </span>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            </EmptyContent>
+          )}
+        </Empty>
+      ) : visibleServices.length === 0 ? (
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyTitle>No matching services</EmptyTitle>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" onClick={() => setQuery("")}>
+              Clear search
+            </Button>
           </EmptyContent>
         </Empty>
       ) : (
@@ -314,7 +369,7 @@ export function ServicesPanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {services.map((svc) => {
+              {visibleServices.map((svc) => {
                 const engine = ENGINE_BY_KIND[svc.kind]
                 const Icon = engine.icon
                 return (
@@ -345,10 +400,19 @@ export function ServicesPanel({
                           )}
                           <span className="truncate font-mono text-xs text-muted-foreground">
                             {svc.container_name}
-                            <span className="md:hidden"> (:{svc.host_port})</span>
+                            <span className="md:hidden">
+                              {" "}
+                              (:{svc.host_port})
+                            </span>
                           </span>
                           <span className="text-xs text-muted-foreground sm:hidden">
                             {formatServiceEngineLabel(svc.kind, svc.image)}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {svc.project_id
+                              ? (projectNameById.get(svc.project_id) ??
+                                "Assigned project")
+                              : "Workspace service"}
                           </span>
                         </div>
                       </div>
@@ -391,10 +455,7 @@ export function ServicesPanel({
             </DialogDescription>
           </DialogHeader>
 
-          <form
-            onSubmit={handleCreateService}
-            className="flex flex-col gap-4"
-          >
+          <form onSubmit={handleCreateService} className="flex flex-col gap-4">
             <div className="grid grid-cols-3 gap-px border bg-border">
               {SERVICE_ENGINES.map((engine) => {
                 const Icon = engine.icon
@@ -407,7 +468,7 @@ export function ServicesPanel({
                     className={cn(
                       "flex flex-col items-start gap-1.5 bg-card p-3 text-left text-xs transition-colors hover:bg-muted/50",
                       active &&
-                        "bg-accent text-accent-foreground ring-1 ring-inset ring-primary"
+                        "bg-accent text-accent-foreground ring-1 ring-primary ring-inset"
                     )}
                   >
                     <Icon className="size-4 text-muted-foreground" />
@@ -421,6 +482,29 @@ export function ServicesPanel({
             </div>
 
             <FieldGroup>
+              <Field>
+                <FieldLabel>Project</FieldLabel>
+                <Select
+                  value={projectId}
+                  onValueChange={(value) => setProjectId(value ?? "none")}
+                >
+                  <SelectTrigger aria-label="Project">
+                    <SelectValue>
+                      {projectNameById.get(projectId) ?? "Workspace service"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="none">Workspace service</SelectItem>
+                      {projects.map((project) => (
+                        <SelectItem key={project.id} value={project.id}>
+                          {project.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
               <Field>
                 <FieldLabel htmlFor="svc-name">Service Name</FieldLabel>
                 <Input

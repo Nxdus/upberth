@@ -64,7 +64,11 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import type {
   AlertEventRecord,
   ApplicationRecord,
@@ -83,11 +87,7 @@ import type {
 import { cn } from "@/lib/utils"
 
 export type NodeDetailSection =
-  | "general"
-  | "resources"
-  | "proxy"
-  | "metrics"
-  | "cleanup"
+  "general" | "resources" | "proxy" | "metrics" | "cleanup"
 
 export const NODE_SECTION_LABELS: Record<NodeDetailSection, string> = {
   general: "General",
@@ -255,8 +255,7 @@ function getNodeRoutePresentation(route: NodeRouteItem, node: NodeSnapshot) {
           ? "Tailscale TCP"
           : "Tailscale",
       badgeVariant: (route.tailscale_funnel ? "default" : "secondary") as
-        | "default"
-        | "secondary",
+        "default" | "secondary",
       href,
       display: isTcp
         ? dns
@@ -301,9 +300,13 @@ export function NodeDetailPanel({
   refreshing: boolean
 }) {
   const [samples, setSamples] = React.useState<MetricSampleRecord[]>([])
-  const [metricsStatus, setMetricsStatus] = React.useState<"loading" | "ready" | "error">("loading")
+  const [metricsStatus, setMetricsStatus] = React.useState<
+    "loading" | "ready" | "error"
+  >("loading")
   const [nodeRoutes, setNodeRoutes] = React.useState<NodeRouteItem[]>([])
-  const [routesStatus, setRoutesStatus] = React.useState<"loading" | "ready" | "error">("loading")
+  const [routesStatus, setRoutesStatus] = React.useState<
+    "loading" | "ready" | "error"
+  >("loading")
   const [reconcilingProxy, setReconcilingProxy] = React.useState(false)
   const [proxyStatus, setProxyStatus] =
     React.useState<ProxyControlResponse | null>(null)
@@ -408,10 +411,9 @@ export function NodeDetailPanel({
 
   const loadProxyStatus = React.useCallback(async () => {
     if (node.status !== "online") return
-    const res = await fetch(
-      `/api/upberth/nodes/${node.node_id}/proxy/status`,
-      { method: "POST" }
-    )
+    const res = await fetch(`/api/upberth/nodes/${node.node_id}/proxy/status`, {
+      method: "POST",
+    })
     if (res.ok) {
       const data = (await res.json()) as ProxyControlResponse
       setProxyStatus(data)
@@ -548,20 +550,21 @@ export function NodeDetailPanel({
             >
               <ArrowLeftIcon />
             </Button>
-            <h1 className="truncate font-heading text-lg font-semibold tracking-tight">
+            <h1 className="min-w-0 font-heading text-xl font-semibold tracking-tight break-words sm:text-2xl">
               {node.node_name}
             </h1>
             <StatusIndicator status={node.status} />
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-7 font-mono text-xs text-muted-foreground">
             <span>{node.hostname}</span>
-            <span className="text-border">·</span>
             <span>
               {node.os}/{node.arch}
             </span>
-            <span className="text-border">·</span>
             <span>agent v{node.agent_version}</span>
           </div>
+          <p className="pl-7 text-xs text-muted-foreground">
+            Last seen {formatTimestamp(node.last_heartbeat_at)}
+          </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
@@ -591,7 +594,7 @@ export function NodeDetailPanel({
         <aside className="relative w-full shrink-0 md:w-52 md:border-r md:pr-4">
           <nav
             aria-label="Node sections"
-            className="flex gap-1 overflow-x-auto pb-1 pr-6 md:flex-col md:overflow-visible md:pr-0 md:pb-0"
+            className="flex gap-1 overflow-x-auto pr-6 pb-1 md:flex-col md:overflow-visible md:pr-0 md:pb-0"
           >
             {NODE_NAV_ITEMS.map((item) => {
               const Icon = item.icon
@@ -838,7 +841,8 @@ export function NodeDetailPanel({
                               </span>
                             </div>
                           )}
-                          {((metrics.tailscale.tailscale_ips?.length ?? 0) > 0 ||
+                          {((metrics.tailscale.tailscale_ips?.length ?? 0) >
+                            0 ||
                             metrics.tailscale.tailscale_ip) && (
                             <div className="group/row flex items-start justify-between gap-4 py-2.5">
                               <span className="text-muted-foreground">
@@ -1291,12 +1295,14 @@ export function NodeDetailPanel({
                   <div className="flex flex-col gap-1">
                     <StatusIndicator
                       status={
-                        (proxyStatus?.admin_reachable ?? node.capabilities.caddy)
+                        (proxyStatus?.admin_reachable ??
+                        node.capabilities.caddy)
                           ? "active"
                           : "offline"
                       }
                       label={
-                        (proxyStatus?.admin_reachable ?? node.capabilities.caddy)
+                        (proxyStatus?.admin_reachable ??
+                        node.capabilities.caddy)
                           ? "Reachable"
                           : "Unreachable"
                       }
@@ -1340,7 +1346,13 @@ export function NodeDetailPanel({
 
               {routesStatus === "loading" ? (
                 <TableCardSkeleton
-                  headers={["Mode", "URL / Target", "Application", "Upstream", "TLS / Port"]}
+                  headers={[
+                    "Mode",
+                    "URL / Target",
+                    "Application",
+                    "Upstream",
+                    "TLS / Port",
+                  ]}
                   columns={["badge", "mono", "text", "mono", "badge"]}
                   rows={2}
                   label="Loading node routes…"
@@ -1476,7 +1488,9 @@ export function NodeDetailPanel({
                         <div className="flex items-center gap-3 font-mono text-muted-foreground tabular-nums">
                           {gpu.utilization_percent !== null &&
                             gpu.utilization_percent !== undefined && (
-                              <span>{Math.round(gpu.utilization_percent)}% util</span>
+                              <span>
+                                {Math.round(gpu.utilization_percent)}% util
+                              </span>
                             )}
                           {gpu.memory_used_mb !== null &&
                             gpu.memory_total_mb !== null &&
@@ -1488,7 +1502,9 @@ export function NodeDetailPanel({
                             )}
                           {gpu.temperature_celsius !== null &&
                             gpu.temperature_celsius !== undefined && (
-                              <span>{Math.round(gpu.temperature_celsius)}°C</span>
+                              <span>
+                                {Math.round(gpu.temperature_celsius)}°C
+                              </span>
                             )}
                         </div>
                       </div>

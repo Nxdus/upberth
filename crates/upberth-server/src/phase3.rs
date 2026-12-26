@@ -35,6 +35,24 @@ fn err_json(status: StatusCode, msg: impl Into<String>) -> ApiErr {
     (status, Json(serde_json::json!({ "error": msg.into() })))
 }
 
+fn require_infrastructure_editor(role: &str) -> Result<(), ApiErr> {
+    if crate::team_store::role_rank(role) < crate::team_store::role_rank("developer") {
+        return Err(err_json(StatusCode::FORBIDDEN, "This action requires a developer role or higher"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn infrastructure_actions_require_an_editor() {
+    for role in ["viewer", "unknown"] {
+        assert_eq!(require_infrastructure_editor(role).unwrap_err().0, StatusCode::FORBIDDEN);
+    }
+    for role in ["developer", "admin", "owner"] {
+        assert!(require_infrastructure_editor(role).is_ok());
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ServicesResponse {
     pub services: Vec<ManagedServiceRecord>,
@@ -68,6 +86,7 @@ pub async fn create_service(
     State(state): State<AppState>,
     Json(body): Json<CreateServiceRequest>,
 ) -> Result<(StatusCode, Json<ManagedServiceRecord>), ApiErr> {
+    require_infrastructure_editor(&sess.workspace.role)?;
     if body.name.trim().is_empty() {
         return Err(err_json(StatusCode::BAD_REQUEST, "Service name is required"));
     }
@@ -273,6 +292,7 @@ pub async fn update_service(
     State(state): State<AppState>,
     Json(body): Json<UpdateServiceRequest>,
 ) -> Result<Json<ManagedServiceRecord>, ApiErr> {
+    require_infrastructure_editor(&sess.workspace.role)?;
     let existing = state
         .ops
         .get_service_with_secrets(sess.workspace.id, service_id)
@@ -386,6 +406,9 @@ pub async fn service_container_action(
     Path((service_id, action)): Path<(Uuid, String)>,
     State(state): State<AppState>,
 ) -> Result<Json<ContainerActionResponse>, ApiErr> {
+    if !matches!(action.as_str(), "logs" | "stats") {
+        require_infrastructure_editor(&sess.workspace.role)?;
+    }
     let svc = state
         .ops
         .get_service_with_secrets(sess.workspace.id, service_id)
@@ -519,6 +542,7 @@ pub async fn get_service_connection(
     Path(service_id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<Json<ServiceConnectionResponse>, ApiErr> {
+    require_infrastructure_editor(&sess.workspace.role)?;
     let svc = state
         .ops
         .get_service_with_secrets(sess.workspace.id, service_id)
@@ -557,6 +581,7 @@ pub async fn delete_service(
     Path(service_id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    require_infrastructure_editor(&sess.workspace.role)?;
     let deleted = state
         .ops
         .delete_service(sess.workspace.id, service_id)
@@ -605,6 +630,7 @@ pub async fn create_backup_policy(
     State(state): State<AppState>,
     Json(body): Json<CreateBackupPolicyRequest>,
 ) -> Result<(StatusCode, Json<BackupPolicyRecord>), ApiErr> {
+    require_infrastructure_editor(&sess.workspace.role)?;
     if body.name.trim().is_empty() || body.s3_bucket.trim().is_empty() {
         return Err(err_json(
             StatusCode::BAD_REQUEST,
@@ -707,6 +733,7 @@ pub async fn delete_backup_policy(
     Path(policy_id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    require_infrastructure_editor(&sess.workspace.role)?;
     let deleted = state
         .ops
         .delete_backup_policy(sess.workspace.id, policy_id)
@@ -857,6 +884,7 @@ pub async fn trigger_backup_policy(
     Path(policy_id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<(StatusCode, Json<BackupRunRecord>), ApiErr> {
+    require_infrastructure_editor(&sess.workspace.role)?;
     let pws = state
         .ops
         .get_backup_policy_with_secrets(sess.workspace.id, policy_id)
@@ -893,12 +921,19 @@ pub async fn restore_backup_run(
     Path(run_id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiErr> {
+    require_infrastructure_editor(&sess.workspace.role)?;
     let run = state
         .ops
         .get_backup_run(sess.workspace.id, run_id)
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
         .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Backup run not found"))?;
+    if run.status != "succeeded" {
+        return Err(err_json(
+            StatusCode::CONFLICT,
+            "Only completed backup archives can be restored",
+        ));
+    }
 
     let svc = state
         .ops

@@ -179,7 +179,12 @@ Bun.serve({
               display_name: "Test owner",
               is_instance_admin: true,
             },
-      workspace: scenario === "signed-out" ? null : selected,
+      workspace:
+        scenario === "signed-out"
+          ? null
+          : scenario === "viewer"
+            ? { ...selected, role: "viewer" }
+            : selected,
       onboarding_completed: true,
     }
     const releaseList =
@@ -291,7 +296,36 @@ Bun.serve({
       "/notifications/channels": { channels: [] },
       "/nodes/edge-1/metrics": { samples: [] },
       "/backups/policies": { policies: [] },
-      "/backups/runs": { runs: [] },
+      "/backups/runs": {
+        runs:
+          empty || isLab
+            ? []
+            : [
+                {
+                  id: "backup-01",
+                  workspace_id: workspace.id,
+                  policy_id: "daily",
+                  service_id: service.id,
+                  status: "succeeded",
+                  object_key: "catalog/backup.sql.gz",
+                  size_bytes: 2048,
+                  started_at: date,
+                  finished_at: date,
+                  local_path: null,
+                  sha256: null,
+                  error_message: null,
+                },
+              ],
+      },
+      "/services/catalog-db/connection": {
+        service_id: service.id,
+        connection_uri: "postgres://fixture@localhost/catalog",
+        internal_uri: "postgres://fixture@catalog-db/catalog",
+        username: "fixture",
+        password: "fixture-only",
+        database_name: "catalog",
+        host_port: 5432,
+      },
       "/workspace/members": { members: [] },
       "/workspace/invitations": { invitations: [] },
       "/api-keys": { keys: [] },

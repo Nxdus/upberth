@@ -5,7 +5,6 @@ import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import {
   ActivityIcon,
-  ClockIcon,
   CopyIcon,
   CpuIcon,
   MemoryStickIcon,
@@ -25,6 +24,7 @@ import { AuthScreen } from "@/components/auth-screen"
 import { CreateApplicationDialog } from "@/components/create-application-dialog"
 import { DeploymentsPanel } from "@/components/deployments-panel"
 import { TableCardSkeleton } from "@/components/loading-states"
+import { PageHeader } from "@/components/layout/page-header"
 import {
   NODE_SECTION_LABELS,
   NodeDetailPanel,
@@ -116,15 +116,6 @@ import { cn } from "@/lib/utils"
 
 function formatGiB(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GiB`
-}
-
-function formatUptime(secs: number): string {
-  const days = Math.floor(secs / 86400)
-  const hours = Math.floor((secs % 86400) / 3600)
-  const mins = Math.floor((secs % 3600) / 60)
-  if (days > 0) return `${days}d ${hours}h`
-  if (hours > 0) return `${hours}h ${mins}m`
-  return `${mins}m`
 }
 
 const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
@@ -317,6 +308,8 @@ function WorkspaceDashboard({
   const workspaceId = auth.workspace?.id
   const canCompleteOnboarding =
     auth.workspace?.role === "owner" || auth.workspace?.role === "admin"
+  const canManageInfrastructure =
+    canCompleteOnboarding || auth.workspace?.role === "developer"
   const showOnboarding = Boolean(
     workspaceId && canCompleteOnboarding && !auth.onboarding_completed
   )
@@ -1170,22 +1163,23 @@ function WorkspaceDashboard({
               />
             ) : (
               <div className="flex flex-col gap-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h1 className="font-heading text-lg font-semibold tracking-tight">
-                    Managed Nodes
-                  </h1>
-
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setEnrollResult(null)
-                      setEnrollOpen(true)
-                    }}
-                  >
-                    <PlusIcon data-icon="inline-start" />
-                    Enroll Node
-                  </Button>
-                </div>
+                <PageHeader
+                  title="Managed Nodes"
+                  actions={
+                    canManageInfrastructure && (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setEnrollResult(null)
+                          setEnrollOpen(true)
+                        }}
+                      >
+                        <PlusIcon data-icon="inline-start" />
+                        Enroll Node
+                      </Button>
+                    )
+                  }
+                />
 
                 <Card>
                   <CardContent className="pt-4">
@@ -1198,7 +1192,7 @@ function WorkspaceDashboard({
                           "Platform",
                           "CPU",
                           "Memory",
-                          "Uptime",
+                          "Last seen",
                         ]}
                         columns={[
                           "text",
@@ -1246,7 +1240,7 @@ function WorkspaceDashboard({
                               Memory
                             </TableHead>
                             <TableHead className="hidden xl:table-cell">
-                              Uptime
+                              Last seen
                             </TableHead>
                           </TableRow>
                         </TableHeader>
@@ -1270,6 +1264,9 @@ function WorkspaceDashboard({
                                   </Link>
                                   <span className="font-mono text-xs text-muted-foreground">
                                     {node.hostname}
+                                  </span>
+                                  <span className="text-xs text-muted-foreground">
+                                    Agent {node.agent_version}
                                   </span>
                                 </div>
                               </TableCell>
@@ -1362,13 +1359,14 @@ function WorkspaceDashboard({
                                 )}
                               </TableCell>
                               <TableCell className="hidden font-mono text-xs tabular-nums xl:table-cell">
-                                {node.metrics ? (
-                                  <span className="inline-flex items-center gap-1">
-                                    <ClockIcon className="size-3 text-muted-foreground" />
-                                    {formatUptime(node.metrics.uptime_secs)}
-                                  </span>
+                                {node.last_heartbeat_at ? (
+                                  <time dateTime={node.last_heartbeat_at}>
+                                    {new Date(
+                                      node.last_heartbeat_at
+                                    ).toLocaleString()}
+                                  </time>
                                 ) : (
-                                  "—"
+                                  "No heartbeat"
                                 )}
                               </TableCell>
                             </TableRow>
@@ -1431,6 +1429,7 @@ function WorkspaceDashboard({
                 key={selectedService.id}
                 service={selectedService}
                 nodes={nodes}
+                canManage={canManageInfrastructure}
                 activeSection={serviceSection}
                 onSelectSection={(sec) =>
                   router.push(
@@ -1451,6 +1450,8 @@ function WorkspaceDashboard({
               />
             ) : (
               <ServicesPanel
+                projects={projects}
+                canManage={canManageInfrastructure}
                 nodes={nodes}
                 services={services}
                 servicesStatus={servicesStatus}
@@ -1463,6 +1464,7 @@ function WorkspaceDashboard({
 
           {activeSection === "backups" && (
             <BackupsPanel
+              canManage={canManageInfrastructure}
               key={auth.workspace?.id}
               services={services}
               servicesStatus={servicesStatus}
