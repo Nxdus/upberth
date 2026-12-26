@@ -147,3 +147,117 @@ export async function fetchControlPlaneOverview(): Promise<ControlPlaneOverview>
     }
   }
 }
+
+export type NodeContainerCategory =
+  | "upberth_core"
+  | "managed"
+  | "other_workspace"
+  | "orphaned"
+  | "external"
+
+export interface HostContainerMount {
+  mount_type: string
+  source: string
+  destination: string
+  name?: string
+  rw: boolean
+}
+
+export interface HostContainerPort {
+  host_ip?: string
+  host_port?: number
+  container_port: number
+  protocol: string
+}
+
+export interface ContainerConflict {
+  kind: "bind_mount" | "port" | string
+  value: string
+  other_containers: string[]
+}
+
+export interface ContainerConflictSummary {
+  kind: "bind_mount" | "port" | string
+  value: string
+  containers: string[]
+}
+
+export interface NodeContainerItem {
+  id: string
+  name: string
+  image: string
+  state: string
+  status: string
+  health?: string
+  created_at?: string
+  compose_project?: string
+  compose_service?: string
+  ports: HostContainerPort[]
+  mounts: HostContainerMount[]
+  is_core_protected: boolean
+  category: NodeContainerCategory
+  owner_type?: "application" | "service" | string
+  owner_id?: string
+  owner_name?: string
+  conflicts: ContainerConflict[]
+}
+
+export interface NodeContainersResponse {
+  node_id: string
+  containers: NodeContainerItem[]
+  conflicts: ContainerConflictSummary[]
+}
+
+export type HostContainerControlAction =
+  | "start"
+  | "stop"
+  | "restart"
+  | "logs"
+  | "remove"
+
+export type HostContainerControlTarget =
+  | { kind: "container"; container_name: string }
+  | { kind: "compose_project"; project_name: string }
+
+export interface HostContainerControlResponse {
+  request_id: string
+  success: boolean
+  output: string
+  removed_containers: string[]
+  removed_volumes: string[]
+  skipped_volumes: string[]
+  error?: string
+}
+
+export async function fetchNodeContainers(
+  nodeId: string
+): Promise<NodeContainersResponse> {
+  const res = await fetch(`/api/upberth/nodes/${nodeId}/containers`, {
+    cache: "no-store",
+  })
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    throw new Error(body.error ?? `Failed to load containers (${res.status})`)
+  }
+  return (await res.json()) as NodeContainersResponse
+}
+
+export async function runNodeContainerAction(
+  nodeId: string,
+  payload: {
+    target: HostContainerControlTarget
+    action: HostContainerControlAction
+    remove_volumes?: boolean
+  }
+): Promise<HostContainerControlResponse> {
+  const res = await fetch(`/api/upberth/nodes/${nodeId}/containers/action`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    throw new Error(body.error ?? `Container action failed (${res.status})`)
+  }
+  return (await res.json()) as HostContainerControlResponse
+}

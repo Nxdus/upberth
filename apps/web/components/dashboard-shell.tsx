@@ -145,6 +145,7 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
 const VALID_NODE_SECTIONS = new Set<NodeDetailSection>([
   "general",
   "resources",
+  "containers",
   "proxy",
   "metrics",
   "cleanup",
@@ -1376,6 +1377,7 @@ function WorkspaceDashboard({
                 }
                 onRefresh={() => void loadWorkspaceData()}
                 refreshing={refreshing}
+                canManage={canManageInfrastructure}
               />
             ) : (
               <div className="flex flex-1 flex-col gap-6">
