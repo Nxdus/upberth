@@ -286,6 +286,22 @@ Bun.serve({
       "/applications/storefront/deployments": { deployments: releaseList },
       "/applications/storefront/env": { variables: [] },
       "/applications/storefront/routes": { routes: [] },
+      "/applications/storefront/service-links": {
+        links:
+          empty || isLab
+            ? []
+            : [
+                {
+                  id: "catalog-link",
+                  workspace_id: workspace.id,
+                  application_id: app.id,
+                  service_id: service.id,
+                  service_name: service.name,
+                  service_status: service.status,
+                  service_project_id: project.id,
+                },
+              ],
+      },
       "/applications/storefront/previews": { previews: [] },
       "/nodes/edge-1/routes": { routes: [] },
       "/services": { services: empty || isLab ? [] : [service] },

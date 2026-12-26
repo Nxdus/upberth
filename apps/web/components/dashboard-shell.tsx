@@ -27,6 +27,10 @@ import { DeploymentsPanel } from "@/components/deployments-panel"
 import { TableCardSkeleton } from "@/components/loading-states"
 import { PageHeader } from "@/components/layout/page-header"
 import {
+  CommandPalette,
+  type SearchDestination,
+} from "@/components/layout/command-palette"
+import {
   NODE_SECTION_LABELS,
   NodeDetailPanel,
   type NodeDetailSection,
@@ -744,6 +748,7 @@ function WorkspaceDashboard({
   }
 
   function openCreateApplication(projectId?: string) {
+    if (!canManageInfrastructure) return
     router.push(
       projectId
         ? `/applications/new?project=${encodeURIComponent(projectId)}`
@@ -856,6 +861,40 @@ function WorkspaceDashboard({
             description: "Storage mode could not be determined.",
           }
 
+  const projectNames = new Map(
+    projects.map((project) => [project.id, project.name])
+  )
+  const destinations: SearchDestination[] = [
+    ...Object.entries(NAV_SECTION_HREFS).map(([section, href]) => ({
+      href,
+      name: NAV_SECTION_LABELS[section as NavSection],
+      category: "Page",
+    })),
+    ...projects.map((project) => ({
+      href: `/applications/${project.id}`,
+      name: project.name,
+      category: "Project",
+    })),
+    ...apps.map((app) => ({
+      href: `/applications/${app.project_id}/${app.id}`,
+      name: app.name,
+      category: "Application",
+      context: projectNames.get(app.project_id),
+    })),
+    ...nodes.map((node) => ({
+      href: `/nodes/${node.node_id}`,
+      name: node.node_name,
+      category: "Node",
+      context: node.hostname,
+    })),
+    ...services.map((service) => ({
+      href: `/services/${service.id}`,
+      name: service.name,
+      category: "Service",
+      context: service.kind,
+    })),
+  ]
+
   return (
     <SidebarProvider
       onClickCapture={(event) => {
@@ -910,7 +949,7 @@ function WorkspaceDashboard({
       >
         <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-between gap-2 border-b bg-background px-4">
           <div className="flex min-w-0 items-center gap-2">
-            <SidebarTrigger className="-ml-1" />
+            <SidebarTrigger className="-ml-1 size-11 sm:size-8" />
             <Separator
               orientation="vertical"
               className="h-4 data-vertical:self-center"
@@ -1037,6 +1076,15 @@ function WorkspaceDashboard({
           </div>
 
           <div className="flex shrink-0 items-center gap-3">
+            <CommandPalette
+              destinations={destinations}
+              onNavigate={(href) => {
+                if (href !== pathname && !allowDiscardDomain()) return false
+                if (href !== pathname) setDomainDirty(false)
+                router.push(href)
+                return true
+              }}
+            />
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -1125,7 +1173,15 @@ function WorkspaceDashboard({
             />
           )}
 
-          {createPage && (
+          {createPage && !canManageInfrastructure && (
+            <Alert>
+              <AlertTitle>Application creation is restricted</AlertTitle>
+              <AlertDescription>
+                A developer role or higher is required to create an application.
+              </AlertDescription>
+            </Alert>
+          )}
+          {createPage && canManageInfrastructure && (
             <CreateApplicationDialog
               page
               open
@@ -1146,6 +1202,7 @@ function WorkspaceDashboard({
           )}
           {activeSection === "applications" && !createPage && (
             <ApplicationsWorkspace
+              canDeploy={canManageInfrastructure}
               projects={projects}
               apps={apps}
               nodes={nodes}
@@ -1638,7 +1695,7 @@ function WorkspaceDashboard({
       </Dialog>
 
       <CreateApplicationDialog
-        open={appOpen}
+        open={appOpen && canManageInfrastructure}
         onOpenChange={setAppOpen}
         projects={projects}
         nodes={nodes}

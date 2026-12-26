@@ -112,7 +112,7 @@
     --status-warning: oklch(0.78 0.15 75);
     --status-info: oklch(0.7 0.16 250);
     --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
+    --input: oklch(0.56 0 0);
     --ring: oklch(0.68 0 0);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);

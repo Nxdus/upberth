@@ -360,6 +360,7 @@ pub async fn create_project(
     State(state): State<AppState>,
     Json(body): Json<CreateProjectRequest>,
 ) -> Result<(StatusCode, Json<ProjectRecord>), ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     if body.name.trim().is_empty() {
         return Err(err_json(StatusCode::BAD_REQUEST, "Project name is required"));
     }
@@ -403,6 +404,7 @@ pub async fn update_project(
     State(state): State<AppState>,
     Json(body): Json<UpdateProjectRequest>,
 ) -> Result<Json<ProjectRecord>, ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     let trimmed_name = body.name.as_deref().map(str::trim);
     if let Some(name) = trimmed_name {
         if name.is_empty() {
@@ -450,6 +452,7 @@ pub async fn delete_project(
     Path(project_id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     match state
         .repo
         .delete_project(sess.workspace.id, project_id)
@@ -521,6 +524,7 @@ pub async fn create_application(
     State(state): State<AppState>,
     Json(body): Json<CreateApplicationRequest>,
 ) -> Result<(StatusCode, Json<ApplicationRecord>), ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     if body.name.trim().is_empty() {
         return Err(err_json(
             StatusCode::BAD_REQUEST,
@@ -599,6 +603,7 @@ pub async fn delete_application(
     Path(app_id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     let app = state
         .repo
         .get_application(sess.workspace.id, app_id)
@@ -750,6 +755,7 @@ pub async fn upsert_env_var(
     State(state): State<AppState>,
     Json(body): Json<UpsertEnvRequest>,
 ) -> Result<Json<EnvVarPublic>, ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     let key = body.key.trim();
     if key.is_empty()
         || !key
@@ -813,6 +819,7 @@ pub async fn upsert_env_vars_bulk(
     State(state): State<AppState>,
     Json(body): Json<BulkUpsertEnvRequest>,
 ) -> Result<Json<EnvVarsResponse>, ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     const MAX_BULK_ITEMS: usize = 200;
 
     if body.items.is_empty() {
@@ -897,6 +904,7 @@ pub async fn delete_env_var(
     Path((app_id, key)): Path<(Uuid, String)>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     let deleted = state
         .repo
         .delete_env_var(sess.workspace.id, app_id, &key)
@@ -1510,6 +1518,7 @@ pub async fn trigger_deploy(
     State(state): State<AppState>,
     body: Option<Json<TriggerDeployRequest>>,
 ) -> Result<(StatusCode, Json<DeploymentRecord>), ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
     let app = state
         .repo
         .get_application(sess.workspace.id, app_id)
