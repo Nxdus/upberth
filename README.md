@@ -82,10 +82,12 @@ Open `http://localhost:3000`.
   ```bash
   curl -fsSL https://raw.githubusercontent.com/Nxdus/upberth/main/deploy/install-head.sh | sh
   ```
+  *(Pass `-s -- --with-agent` to also start a local `upberth-agent` container on the Head host, optionally with `--node-name <name>`.)*
 - **Windows (PowerShell):**
   ```powershell
   irm https://raw.githubusercontent.com/Nxdus/upberth/main/deploy/install-head.ps1 | iex
   ```
+  *(Or pass `-WithAgent` and optional `-NodeName <name>` when invoking the scriptblock.)*
 
 **Enroll a Headless Node (`upberth-agent`):**
 

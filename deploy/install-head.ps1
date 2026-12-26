@@ -15,6 +15,8 @@ param(
     [int]$ApiPort = 8080,
     [string]$Repo = "Nxdus/upberth",
     [string]$Branch = "main",
+    [switch]$WithAgent,
+    [string]$NodeName = "",
     [switch]$NoStart
 )
 
@@ -70,6 +72,25 @@ $hostIp = Get-HostIPv4
 
 if (Test-Path $envFile) {
     Write-Log "Existing $envFile found; preserving current secrets and settings."
+    if ($WithAgent) {
+        $existingEnv = Get-Content -Path $envFile -Raw
+        $additions = @()
+        if ($existingEnv -notmatch '(?m)^COMPOSE_PROFILES=') {
+            $additions += "COMPOSE_PROFILES=with-agent"
+            Write-Log "Enabled local agent profile (COMPOSE_PROFILES=with-agent) in $envFile."
+        } elseif ($existingEnv -notmatch '(?m)^COMPOSE_PROFILES=.*with-agent') {
+            Write-Log "Existing COMPOSE_PROFILES found in $envFile; add 'with-agent' manually if needed."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($NodeName) -and $existingEnv -notmatch '(?m)^UPBERTH_LOCAL_NODE_NAME=') {
+            $additions += "UPBERTH_LOCAL_NODE_NAME=$NodeName"
+        }
+        if ($existingEnv -notmatch '(?m)^UPBERTH_AGENT_IMAGE=') {
+            $additions += "UPBERTH_AGENT_IMAGE=ghcr.io/nxdus/upberth-agent:$Version"
+        }
+        if ($additions.Count -gt 0) {
+            Add-Content -Path $envFile -Value ("`n" + ($additions -join "`n")) -Encoding UTF8
+        }
+    }
 } else {
     if ([string]::IsNullOrWhiteSpace($PublicUrl)) {
         $PublicUrl = "http://${hostIp}:${ApiPort}"
@@ -98,7 +119,16 @@ UPBERTH_WEB_PORT=$WebPort
 UPBERTH_SERVER_IMAGE=ghcr.io/nxdus/upberth-server:$Version
 UPBERTH_WEB_IMAGE=ghcr.io/nxdus/upberth-web:$Version
 UPBERTH_UPDATER_IMAGE=ghcr.io/nxdus/upberth-updater:$Version
+UPBERTH_AGENT_IMAGE=ghcr.io/nxdus/upberth-agent:$Version
 "@
+    if ($WithAgent) {
+        $resolvedNodeName = if ([string]::IsNullOrWhiteSpace($NodeName)) { "local" } else { $NodeName }
+        $envContent += @"
+
+COMPOSE_PROFILES=with-agent
+UPBERTH_LOCAL_NODE_NAME=$resolvedNodeName
+"@
+    }
     Set-Content -Path $envFile -Value $envContent -Encoding UTF8
     Write-Log "Generated $envFile with random secrets."
 }
@@ -133,6 +163,10 @@ Write-Host ""
 Write-Host "  Dashboard:     http://${hostIp}:${WebPort}"
 Write-Host "  Control Plane: http://${hostIp}:${ApiPort}"
 Write-Host "  Install dir:   $InstallDir"
+if ($WithAgent) {
+    $resolvedNodeName = if ([string]::IsNullOrWhiteSpace($NodeName)) { "local" } else { $NodeName }
+    Write-Host "  Local node:    $resolvedNodeName (enabled via -WithAgent)"
+}
 Write-Host ""
 Write-Host "Next step: Open the Dashboard, complete initial setup, then go to Nodes -> Enroll Node"
 Write-Host "to copy the 1-line install command for your headless Linux / macOS / Windows nodes."

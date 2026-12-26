@@ -63,6 +63,23 @@ services:
     ports:
       - "${UPBERTH_WEB_PORT:-3000}:3000"
 
+  agent:
+    image: ${UPBERTH_AGENT_IMAGE:-ghcr.io/nxdus/upberth-agent:latest}
+    profiles: ["with-agent"]
+    restart: unless-stopped
+    depends_on:
+      - server
+    environment:
+      UPBERTH_SERVER_URL: ws://server:8080/agent/ws
+      UPBERTH_AGENT_TOKEN: ${UPBERTH_AGENT_TOKEN:?Set UPBERTH_AGENT_TOKEN in .env}
+      UPBERTH_NODE_NAME: ${UPBERTH_LOCAL_NODE_NAME:-local}
+      UPBERTH_DATA_DIR: /var/lib/upberth-agent
+      UPBERTH_CADDY_ADMIN_URL: ${UPBERTH_CADDY_ADMIN_URL:-http://127.0.0.1:2019}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - upberth_agent_data:/var/lib/upberth-agent
+
 volumes:
   upberth_pg_data:
   upberth_update_backups:
+  upberth_agent_data:

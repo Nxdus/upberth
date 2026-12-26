@@ -607,5 +607,8 @@ export interface DomainSettingsPublic {
   wildcard_domain: string | null
   wildcard_auto_https: boolean
   server_public_ip: string | null
+  origin_cert_configured: boolean
+  origin_cert_domains: string[]
+  origin_cert_fingerprint: string | null
   updated_at: string
 }

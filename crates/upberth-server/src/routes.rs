@@ -1998,6 +1998,7 @@ pub async fn dispatch_application_deploy(
         build_env,
         runtime_env,
         routes,
+        tls_certs: crate::domains::build_workspace_tls_certs(state, app.workspace_id).await,
         previous_container_name,
         preview_pr_number: opts.preview_pr_number.and_then(|n| u32::try_from(n).ok()),
         no_cache: opts.no_cache,
@@ -2447,6 +2448,7 @@ pub async fn reconcile_workspace_node_proxy(
     node_id: Uuid,
 ) -> Result<usize, String> {
     let specs = build_node_caddy_routes(state, workspace_id, node_id).await?;
+    let tls_certs = crate::domains::build_workspace_tls_certs(state, workspace_id).await;
     let route_ids: Vec<Uuid> = specs.iter().map(|r| r.route_id).collect();
     let request_id = Uuid::new_v4();
     let rx = state.register_pending_reconcile(request_id).await;
@@ -2457,6 +2459,7 @@ pub async fn reconcile_workspace_node_proxy(
             ServerMessage::ReconcileRoutes(ReconcileRoutesCommand {
                 request_id: Some(request_id),
                 routes: specs,
+                tls_certs,
             }),
         )
         .await?;
@@ -2521,12 +2524,14 @@ async fn reconcile_app_routes(
     node_id: Uuid,
 ) -> Result<(), String> {
     let routes = build_node_caddy_routes(state, app.workspace_id, node_id).await?;
+    let tls_certs = crate::domains::build_workspace_tls_certs(state, app.workspace_id).await;
     state
         .send_to_node(
             node_id,
             ServerMessage::ReconcileRoutes(ReconcileRoutesCommand {
                 request_id: None,
                 routes,
+                tls_certs,
             }),
         )
         .await
@@ -2539,6 +2544,7 @@ async fn reconcile_app_routes_with_feedback(
     target_route_id: Uuid,
 ) -> Result<(), String> {
     let specs = build_node_caddy_routes(state, app.workspace_id, node_id).await?;
+    let tls_certs = crate::domains::build_workspace_tls_certs(state, app.workspace_id).await;
     let route_ids: Vec<Uuid> = specs.iter().map(|r| r.route_id).collect();
     let request_id = Uuid::new_v4();
     let rx = state.register_pending_reconcile(request_id).await;
@@ -2549,6 +2555,7 @@ async fn reconcile_app_routes_with_feedback(
             ServerMessage::ReconcileRoutes(ReconcileRoutesCommand {
                 request_id: Some(request_id),
                 routes: specs,
+                tls_certs,
             }),
         )
         .await?;

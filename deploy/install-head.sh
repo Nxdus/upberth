@@ -15,6 +15,8 @@ INSTALL_DIR="${UPBERTH_INSTALL_DIR:-}"
 PUBLIC_URL="${UPBERTH_PUBLIC_URL:-}"
 WEB_PORT="${UPBERTH_WEB_PORT:-3000}"
 API_PORT="${UPBERTH_API_PORT:-8080}"
+WITH_AGENT="${UPBERTH_WITH_AGENT:-0}"
+LOCAL_NODE_NAME="${UPBERTH_LOCAL_NODE_NAME:-}"
 NO_START="0"
 
 while [ $# -gt 0 ]; do
@@ -39,6 +41,14 @@ while [ $# -gt 0 ]; do
       API_PORT="$2"
       shift 2
       ;;
+    --with-agent)
+      WITH_AGENT="1"
+      shift
+      ;;
+    --node-name)
+      LOCAL_NODE_NAME="$2"
+      shift 2
+      ;;
     --no-start)
       NO_START="1"
       shift
@@ -53,6 +63,8 @@ Options:
   --version <tag>      Image tag to deploy (default: latest)
   --web-port <port>    Dashboard HTTP port (default: 3000)
   --api-port <port>    Control Plane API port (default: 8080)
+  --with-agent         Also run a local upberth-agent container on this host
+  --node-name <name>   Display name for the local agent (default: local; implies with --with-agent)
   --no-start           Write compose + .env files without starting containers
 EOF
       exit 0
@@ -128,6 +140,20 @@ curl -fsSL "$COMPOSE_URL" -o "$COMPOSE_FILE"
 
 if [ -f "$ENV_FILE" ]; then
   log "Existing ${ENV_FILE} found; preserving current secrets and settings."
+  if [ "$WITH_AGENT" = "1" ]; then
+    if ! grep -q '^COMPOSE_PROFILES=' "$ENV_FILE"; then
+      printf '\nCOMPOSE_PROFILES=with-agent\n' >> "$ENV_FILE"
+      log "Enabled local agent profile (COMPOSE_PROFILES=with-agent) in ${ENV_FILE}."
+    elif ! grep -q '^COMPOSE_PROFILES=.*with-agent' "$ENV_FILE"; then
+      log "Existing COMPOSE_PROFILES found in ${ENV_FILE}; add 'with-agent' manually if needed."
+    fi
+    if [ -n "$LOCAL_NODE_NAME" ] && ! grep -q '^UPBERTH_LOCAL_NODE_NAME=' "$ENV_FILE"; then
+      printf 'UPBERTH_LOCAL_NODE_NAME=%s\n' "$LOCAL_NODE_NAME" >> "$ENV_FILE"
+    fi
+    if ! grep -q '^UPBERTH_AGENT_IMAGE=' "$ENV_FILE"; then
+      printf 'UPBERTH_AGENT_IMAGE=ghcr.io/nxdus/upberth-agent:%s\n' "$VERSION" >> "$ENV_FILE"
+    fi
+  fi
 else
   HOST_IP=$(detect_host_ip)
   if [ -z "$PUBLIC_URL" ]; then
@@ -162,7 +188,15 @@ UPBERTH_WEB_PORT=${WEB_PORT}
 UPBERTH_SERVER_IMAGE=ghcr.io/nxdus/upberth-server:${VERSION}
 UPBERTH_WEB_IMAGE=ghcr.io/nxdus/upberth-web:${VERSION}
 UPBERTH_UPDATER_IMAGE=ghcr.io/nxdus/upberth-updater:${VERSION}
+UPBERTH_AGENT_IMAGE=ghcr.io/nxdus/upberth-agent:${VERSION}
 EOF
+  if [ "$WITH_AGENT" = "1" ]; then
+    cat >> "$ENV_FILE" <<EOF
+
+COMPOSE_PROFILES=with-agent
+UPBERTH_LOCAL_NODE_NAME=${LOCAL_NODE_NAME:-local}
+EOF
+  fi
   log "Generated ${ENV_FILE} with random secrets."
 fi
 
@@ -190,6 +224,9 @@ printf '\n'
 printf '  Dashboard:     http://%s:%s\n' "$HOST_IP" "$WEB_PORT"
 printf '  Control Plane: http://%s:%s\n' "$HOST_IP" "$API_PORT"
 printf '  Install dir:   %s\n' "$INSTALL_DIR"
+if [ "$WITH_AGENT" = "1" ]; then
+  printf '  Local node:    %s (enabled via --with-agent)\n' "${LOCAL_NODE_NAME:-local}"
+fi
 printf '\n'
 printf 'Next step: Open the Dashboard, complete initial setup, then go to Nodes -> Enroll Node\n'
 printf 'to copy the 1-line install command for your headless Linux / macOS / Windows nodes.\n'

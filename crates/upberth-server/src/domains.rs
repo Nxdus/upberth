@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{FromRow, PgPool};
 use tokio::sync::RwLock;
+use tracing::warn;
+use upberth_protocol::CustomTlsCert;
 use uuid::Uuid;
 
 use crate::{auth::AuthUser, routes::reconcile_workspace_node_proxy, state::AppState};
@@ -26,6 +28,11 @@ pub struct DomainSettingsRow {
     pub wildcard_domain: Option<String>,
     pub wildcard_auto_https: bool,
     pub server_public_ip: Option<String>,
+    pub origin_cert_pem: Option<String>,
+    pub origin_key_ciphertext: Option<Vec<u8>>,
+    pub origin_key_nonce: Option<Vec<u8>>,
+    pub origin_cert_domains: Option<String>,
+    pub origin_cert_fingerprint: Option<String>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -40,6 +47,11 @@ impl DomainSettingsRow {
             wildcard_domain: None,
             wildcard_auto_https: true,
             server_public_ip: None,
+            origin_cert_pem: None,
+            origin_key_ciphertext: None,
+            origin_key_nonce: None,
+            origin_cert_domains: None,
+            origin_cert_fingerprint: None,
             updated_at: Utc::now(),
         }
     }
@@ -53,6 +65,10 @@ impl DomainSettingsRow {
             };
             format!("{scheme}://{d}")
         });
+        let origin_cert_configured = self.origin_cert_pem.is_some()
+            && self.origin_key_ciphertext.is_some()
+            && self.origin_key_nonce.is_some();
+        let origin_cert_domains = resolve_cert_domains(&self);
         DomainSettingsPublic {
             workspace_id: self.workspace_id,
             panel_domain: self.panel_domain,
@@ -63,6 +79,9 @@ impl DomainSettingsRow {
             wildcard_domain: self.wildcard_domain,
             wildcard_auto_https: self.wildcard_auto_https,
             server_public_ip: self.server_public_ip,
+            origin_cert_configured,
+            origin_cert_domains,
+            origin_cert_fingerprint: self.origin_cert_fingerprint,
             updated_at: self.updated_at,
         }
     }
@@ -79,6 +98,9 @@ pub struct DomainSettingsPublic {
     pub wildcard_domain: Option<String>,
     pub wildcard_auto_https: bool,
     pub server_public_ip: Option<String>,
+    pub origin_cert_configured: bool,
+    pub origin_cert_domains: Vec<String>,
+    pub origin_cert_fingerprint: Option<String>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -101,7 +123,9 @@ impl DomainStore {
             let row = sqlx::query_as::<_, DomainSettingsRow>(
                 r#"
                 SELECT workspace_id, panel_domain, panel_auto_https, panel_web_port, panel_api_port,
-                       wildcard_domain, wildcard_auto_https, server_public_ip, updated_at
+                       wildcard_domain, wildcard_auto_https, server_public_ip,
+                       origin_cert_pem, origin_key_ciphertext, origin_key_nonce,
+                       origin_cert_domains, origin_cert_fingerprint, updated_at
                 FROM domain_settings
                 WHERE workspace_id = $1
                 "#,
@@ -126,9 +150,11 @@ impl DomainStore {
                 r#"
                 INSERT INTO domain_settings (
                     workspace_id, panel_domain, panel_auto_https, panel_web_port, panel_api_port,
-                    wildcard_domain, wildcard_auto_https, server_public_ip, updated_at
+                    wildcard_domain, wildcard_auto_https, server_public_ip,
+                    origin_cert_pem, origin_key_ciphertext, origin_key_nonce,
+                    origin_cert_domains, origin_cert_fingerprint, updated_at
                 )
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
                 ON CONFLICT (workspace_id) DO UPDATE SET
                     panel_domain = EXCLUDED.panel_domain,
                     panel_auto_https = EXCLUDED.panel_auto_https,
@@ -137,9 +163,16 @@ impl DomainStore {
                     wildcard_domain = EXCLUDED.wildcard_domain,
                     wildcard_auto_https = EXCLUDED.wildcard_auto_https,
                     server_public_ip = EXCLUDED.server_public_ip,
+                    origin_cert_pem = EXCLUDED.origin_cert_pem,
+                    origin_key_ciphertext = EXCLUDED.origin_key_ciphertext,
+                    origin_key_nonce = EXCLUDED.origin_key_nonce,
+                    origin_cert_domains = EXCLUDED.origin_cert_domains,
+                    origin_cert_fingerprint = EXCLUDED.origin_cert_fingerprint,
                     updated_at = EXCLUDED.updated_at
                 RETURNING workspace_id, panel_domain, panel_auto_https, panel_web_port, panel_api_port,
-                          wildcard_domain, wildcard_auto_https, server_public_ip, updated_at
+                          wildcard_domain, wildcard_auto_https, server_public_ip,
+                          origin_cert_pem, origin_key_ciphertext, origin_key_nonce,
+                          origin_cert_domains, origin_cert_fingerprint, updated_at
                 "#,
             )
             .bind(row.workspace_id)
@@ -150,6 +183,11 @@ impl DomainStore {
             .bind(&row.wildcard_domain)
             .bind(row.wildcard_auto_https)
             .bind(&row.server_public_ip)
+            .bind(&row.origin_cert_pem)
+            .bind(&row.origin_key_ciphertext)
+            .bind(&row.origin_key_nonce)
+            .bind(&row.origin_cert_domains)
+            .bind(&row.origin_cert_fingerprint)
             .bind(row.updated_at)
             .fetch_one(pool)
             .await
@@ -229,6 +267,130 @@ pub fn build_wildcard_host(app_slug: &str, wildcard_domain: &str) -> String {
     format!("{safe_slug}.{base}")
 }
 
+fn origin_key_aad(workspace_id: Uuid) -> String {
+    format!("{workspace_id}:origin_tls_key")
+}
+
+pub fn normalize_cert_domains(raw: &str) -> Result<Vec<String>, String> {
+    let mut domains = Vec::new();
+    for part in raw.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let without_scheme = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"))
+            .unwrap_or(trimmed);
+        let host = without_scheme
+            .split('/')
+            .next()
+            .unwrap_or(without_scheme)
+            .split(':')
+            .next()
+            .unwrap_or(without_scheme)
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        let (is_wildcard, base) = match host.strip_prefix("*.") {
+            Some(rest) => (true, rest),
+            None => (false, host.as_str()),
+        };
+        if !base.contains('.')
+            || base.starts_with('-')
+            || base.ends_with('-')
+            || base.contains("..")
+            || !base
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        {
+            return Err(format!("Invalid certificate domain pattern: {trimmed}"));
+        }
+        let pattern = if is_wildcard {
+            format!("*.{base}")
+        } else {
+            base.to_string()
+        };
+        if !domains.contains(&pattern) {
+            domains.push(pattern);
+        }
+    }
+    Ok(domains)
+}
+
+fn resolve_cert_domains(row: &DomainSettingsRow) -> Vec<String> {
+    if let Some(raw) = row.origin_cert_domains.as_deref() {
+        if let Ok(list) = normalize_cert_domains(raw) {
+            if !list.is_empty() {
+                return list;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(base) = row.wildcard_domain.as_deref() {
+        out.push(base.to_string());
+        out.push(format!("*.{base}"));
+    }
+    if let Some(panel) = row.panel_domain.as_deref() {
+        let covered_by_wildcard = row
+            .wildcard_domain
+            .as_deref()
+            .is_some_and(|base| panel.ends_with(&format!(".{base}")));
+        if !covered_by_wildcard && !out.iter().any(|d| d == panel) {
+            out.push(panel.to_string());
+        }
+    }
+    out
+}
+
+pub fn validate_private_key_pem(pem: &str) -> Result<(), String> {
+    let trimmed = pem.trim();
+    const KINDS: [&str; 3] = ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY"];
+    for kind in KINDS {
+        let begin = format!("-----BEGIN {kind}-----");
+        let end = format!("-----END {kind}-----");
+        if let Some(start_idx) = trimmed.find(&begin) {
+            let after_begin = &trimmed[start_idx + begin.len()..];
+            if let Some(end_idx) = after_begin.find(&end) {
+                if !after_begin[..end_idx].trim().is_empty() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err("PEM private key block not found".into())
+}
+
+pub async fn build_workspace_tls_certs(state: &AppState, workspace_id: Uuid) -> Vec<CustomTlsCert> {
+    let Ok(row) = state.domains.get(workspace_id).await else {
+        return Vec::new();
+    };
+    let (Some(cert_pem), Some(ct), Some(nonce)) = (
+        row.origin_cert_pem.clone(),
+        row.origin_key_ciphertext.clone(),
+        row.origin_key_nonce.clone(),
+    ) else {
+        return Vec::new();
+    };
+    let domains = resolve_cert_domains(&row);
+    if domains.is_empty() {
+        return Vec::new();
+    }
+    let key_pem = match state.secrets.decrypt(&ct, &nonce, &origin_key_aad(workspace_id)) {
+        Ok(k) => k,
+        Err(err) => {
+            warn!(%workspace_id, %err, "Failed to decrypt Origin CA private key");
+            return Vec::new();
+        }
+    };
+    vec![CustomTlsCert {
+        id: format!("ws-{}", workspace_id.simple()),
+        domains,
+        cert_pem,
+        key_pem,
+    }]
+}
+
 /// Returns the workspace's configured Panel URL if set, otherwise falls back to server config `public_url`.
 pub async fn effective_public_url(state: &AppState, workspace_id: Uuid) -> String {
     if let Ok(settings) = state.domains.get(workspace_id).await {
@@ -267,6 +429,10 @@ pub struct UpdateDomainSettingsRequest {
     pub wildcard_domain: Option<String>,
     pub wildcard_auto_https: Option<bool>,
     pub server_public_ip: Option<String>,
+    pub origin_cert_pem: Option<String>,
+    pub origin_key_pem: Option<String>,
+    pub origin_cert_domains: Option<String>,
+    pub clear_origin_cert: Option<bool>,
     pub reconcile_node_id: Option<Uuid>,
 }
 
@@ -325,6 +491,59 @@ pub async fn update_domain_settings(
         }
     }
 
+    if body.clear_origin_cert == Some(true) {
+        row.origin_cert_pem = None;
+        row.origin_key_ciphertext = None;
+        row.origin_key_nonce = None;
+        row.origin_cert_domains = None;
+        row.origin_cert_fingerprint = None;
+    } else {
+        if let Some(raw_domains) = body.origin_cert_domains.as_deref() {
+            let parsed = normalize_cert_domains(raw_domains)
+                .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+            row.origin_cert_domains = if parsed.is_empty() {
+                None
+            } else {
+                Some(parsed.join(", "))
+            };
+        }
+
+        let cert_pem = body
+            .origin_cert_pem
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let key_pem = body
+            .origin_key_pem
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        match (cert_pem, key_pem) {
+            (Some(cert), Some(key)) => {
+                let fp = crate::mtls::fingerprint_from_pem(cert)
+                    .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+                validate_private_key_pem(key)
+                    .map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+                let (ct, nonce) = state
+                    .secrets
+                    .encrypt(key, &origin_key_aad(sess.workspace.id))
+                    .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+                row.origin_cert_pem = Some(cert.to_string());
+                row.origin_key_ciphertext = Some(ct);
+                row.origin_key_nonce = Some(nonce);
+                row.origin_cert_fingerprint = Some(fp);
+            }
+            (Some(_), None) | (None, Some(_)) => {
+                return Err(err_json(
+                    StatusCode::BAD_REQUEST,
+                    "Provide both Origin Certificate PEM and Private Key PEM",
+                ));
+            }
+            (None, None) => {}
+        }
+    }
+
     row.updated_at = Utc::now();
     let saved = state
         .domains
@@ -332,6 +551,9 @@ pub async fn update_domain_settings(
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
+    let origin_cert_configured = saved.origin_cert_pem.is_some()
+        && saved.origin_key_ciphertext.is_some()
+        && saved.origin_key_nonce.is_some();
     state
         .record_audit(
             sess.workspace.id,
@@ -342,6 +564,8 @@ pub async fn update_domain_settings(
             json!({
                 "panel_domain": saved.panel_domain,
                 "wildcard_domain": saved.wildcard_domain,
+                "origin_cert_configured": origin_cert_configured,
+                "origin_cert_fingerprint": saved.origin_cert_fingerprint,
             }),
         )
         .await;
@@ -513,5 +737,65 @@ mod tests {
         assert_eq!(caddy_routes[2].path_prefix, "/");
         assert_eq!(caddy_routes[3].host, "tiwder-app.apps.example.com");
         assert_eq!(caddy_routes[3].upstream, "host.docker.internal:4545");
+    }
+
+    #[test]
+    fn validates_cert_domains_and_private_keys() {
+        assert_eq!(
+            normalize_cert_domains("nxdus.com, *.NXDUS.COM\nhttps://upberth.nxdus.com/").unwrap(),
+            vec!["nxdus.com", "*.nxdus.com", "upberth.nxdus.com"]
+        );
+        assert!(normalize_cert_domains("localhost").is_err());
+        assert!(validate_private_key_pem(
+            "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"
+        )
+        .is_ok());
+        assert!(validate_private_key_pem(
+            "-----BEGIN EC PRIVATE KEY-----\nMHcC\n-----END EC PRIVATE KEY-----"
+        )
+        .is_ok());
+        assert!(validate_private_key_pem("not a key").is_err());
+    }
+
+    #[tokio::test]
+    async fn origin_cert_encrypts_at_rest_and_never_leaks_in_public_view() {
+        use crate::{config::ServerConfig, repo::Repository};
+
+        let state = AppState::new(
+            ServerConfig {
+                bind_addr: "127.0.0.1:8080".parse().unwrap(),
+                public_url: "http://127.0.0.1:8080".into(),
+                database_url: None,
+                master_key: "test-master-key-32-bytes-minimum!!".into(),
+                agent_token: "test-agent-token".into(),
+                heartbeat_interval_secs: 5,
+                secure_cookies: false,
+                ..ServerConfig::test_default()
+            },
+            Repository::in_memory(),
+        );
+        let ws = Uuid::new_v4();
+        let cert_pem = "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----";
+        let key_pem = "-----BEGIN PRIVATE KEY-----\nBAUG\n-----END PRIVATE KEY-----";
+        let (ct, nonce) = state.secrets.encrypt(key_pem, &origin_key_aad(ws)).unwrap();
+
+        let mut row = DomainSettingsRow::default_for(ws);
+        row.wildcard_domain = Some("nxdus.com".into());
+        row.panel_domain = Some("upberth.nxdus.com".into());
+        row.origin_cert_pem = Some(cert_pem.into());
+        row.origin_key_ciphertext = Some(ct);
+        row.origin_key_nonce = Some(nonce);
+        row.origin_cert_fingerprint = Some(crate::mtls::fingerprint_from_pem(cert_pem).unwrap());
+        state.domains.upsert(row.clone()).await.unwrap();
+
+        let public_json = serde_json::to_string(&row.into_public()).unwrap();
+        assert!(!public_json.contains("PRIVATE KEY"));
+        assert!(!public_json.contains("BAUG"));
+
+        let certs = build_workspace_tls_certs(&state, ws).await;
+        assert_eq!(certs.len(), 1);
+        assert_eq!(certs[0].domains, vec!["nxdus.com", "*.nxdus.com"]);
+        assert_eq!(certs[0].cert_pem, cert_pem);
+        assert_eq!(certs[0].key_pem, key_pem);
     }
 }

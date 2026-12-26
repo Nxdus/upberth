@@ -202,6 +202,14 @@ export function DomainSetup({
   const [panelDomain, setPanelDomain] = React.useState("")
   const [autoHttps, setAutoHttps] = React.useState(true)
   const [serverIp, setServerIp] = React.useState("")
+  const [originCertConfigured, setOriginCertConfigured] = React.useState(false)
+  const [originCertDomains, setOriginCertDomains] = React.useState("")
+  const [originCertFingerprint, setOriginCertFingerprint] = React.useState<
+    string | null
+  >(null)
+  const [originCertPem, setOriginCertPem] = React.useState("")
+  const [originKeyPem, setOriginKeyPem] = React.useState("")
+  const [removingOriginCert, setRemovingOriginCert] = React.useState(false)
   const [detectingIp, setDetectingIp] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
   const [dirty, setDirty] = React.useState(false)
@@ -238,6 +246,11 @@ export function DomainSetup({
     setPanelDomain(s.panel_domain ?? "")
     setAutoHttps(s.panel_auto_https && s.wildcard_auto_https)
     setServerIp(s.server_public_ip ?? "")
+    setOriginCertConfigured(Boolean(s.origin_cert_configured))
+    setOriginCertDomains((s.origin_cert_domains ?? []).join(", "))
+    setOriginCertFingerprint(s.origin_cert_fingerprint ?? null)
+    setOriginCertPem("")
+    setOriginKeyPem("")
     setDirty(false)
   }, [])
 
@@ -300,6 +313,17 @@ export function DomainSetup({
         wildcard_auto_https: autoHttps,
         server_public_ip: ip,
         reconcile_node_id: nodeId ?? null,
+        ...(!onboarding
+          ? {
+              origin_cert_domains: originCertDomains.trim(),
+              ...(originCertPem.trim() || originKeyPem.trim()
+                ? {
+                    origin_cert_pem: originCertPem.trim(),
+                    origin_key_pem: originKeyPem.trim(),
+                  }
+                : {}),
+            }
+          : {}),
       }
       let proxied = false
       if (onboarding) {
@@ -330,24 +354,77 @@ export function DomainSetup({
       const saved = data as {
         settings: DomainSettingsPublic
         reconciled_routes: number | null
+        reconcile_error: string | null
       }
       hydrate(saved.settings)
       onChangedRef.current?.(saved.settings)
-      toast.add({
-        type: "success",
-        title: onboarding ? "DNS checked and domains saved" : "Domains saved",
-        description: proxied
-          ? "Cloudflare proxy detected. Confirm the origin IP in Cloudflare."
-          : saved.reconciled_routes != null
-            ? `Synced ${saved.reconciled_routes} route(s) to Caddy.`
-            : undefined,
-      })
+      if (saved.reconcile_error) {
+        toast.add({
+          type: "error",
+          title: "Domains saved, proxy sync failed",
+          description: saved.reconcile_error,
+        })
+      } else {
+        toast.add({
+          type: "success",
+          title: onboarding ? "DNS checked and domains saved" : "Domains saved",
+          description: proxied
+            ? "Cloudflare proxy detected. Confirm the origin IP in Cloudflare."
+            : saved.reconciled_routes != null
+              ? `Synced ${saved.reconciled_routes} route(s) to Caddy.`
+              : undefined,
+        })
+      }
       onboarding?.onContinue()
     } catch {
       setError("Could not finish domain setup. Try again.")
     } finally {
       setSaving(false)
       onStatusChange?.("ready")
+    }
+  }
+
+  async function handleRemoveOriginCert() {
+    if (saving || removingOriginCert) return
+    setRemovingOriginCert(true)
+    setError(null)
+    try {
+      const res = await fetch("/api/upberth/domains/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          clear_origin_cert: true,
+          reconcile_node_id: nodeId ?? null,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setError(
+          (data as { error?: string }).error ??
+            "Failed to remove Origin CA certificate"
+        )
+        return
+      }
+      const saved = data as {
+        settings: DomainSettingsPublic
+        reconcile_error: string | null
+      }
+      hydrate(saved.settings)
+      onChangedRef.current?.(saved.settings)
+      if (saved.reconcile_error) {
+        toast.add({
+          type: "error",
+          title: "Certificate removed, proxy sync failed",
+          description: saved.reconcile_error,
+        })
+      } else {
+        toast.add({
+          type: "success",
+          title: "Origin CA certificate removed",
+        })
+      }
+    } finally {
+      setRemovingOriginCert(false)
     }
   }
 
@@ -587,8 +664,9 @@ export function DomainSetup({
               </div>
 
               <p className="text-[11px] text-muted-foreground">
-                Using Cloudflare? Proxied (orange) or DNS only both work.
-                Double-click the IP to change it.
+                Using Cloudflare? Use DNS only (grey cloud) for Auto-HTTPS, or
+                Proxied (orange cloud) with Full (strict) and an Origin CA
+                certificate below. Double-click the IP to change it.
               </p>
             </>
           )}
@@ -649,6 +727,122 @@ export function DomainSetup({
             </p>
           ) : null}
         </section>
+
+        {!onboarding && (
+          <section className="flex flex-col gap-4 border p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium">
+                  Cloudflare Origin CA (Full strict)
+                </span>
+                <Badge
+                  variant={originCertConfigured ? "default" : "outline"}
+                  className="text-[10px] font-normal"
+                >
+                  {originCertConfigured ? "Configured" : "Not configured"}
+                </Badge>
+              </div>
+              {originCertConfigured && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={removingOriginCert || saving}
+                  onClick={() => void handleRemoveOriginCert()}
+                >
+                  {removingOriginCert && <Spinner data-icon="inline-start" />}
+                  {removingOriginCert ? "Removing…" : "Remove certificate"}
+                </Button>
+              )}
+            </div>
+
+            <p className="text-[11px] text-muted-foreground">
+              Create a 15-year cert in Cloudflare → SSL/TLS → Origin Server,
+              set encryption mode to Full (strict), and keep DNS records Proxied
+              (orange cloud). The private key is encrypted at rest and never
+              shown again.
+            </p>
+
+            {originCertConfigured && originCertFingerprint && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <span>SHA-256:</span>
+                <span className="font-mono text-foreground">
+                  {originCertFingerprint.slice(0, 16)}…
+                </span>
+              </div>
+            )}
+
+            <Field>
+              <FieldLabel htmlFor="origin-cert-domains">
+                Covered domains (optional)
+              </FieldLabel>
+              <Input
+                id="origin-cert-domains"
+                placeholder={
+                  base
+                    ? `${base}, *.${base}`
+                    : panel || "example.com, *.example.com"
+                }
+                className="font-mono text-xs"
+                value={originCertDomains}
+                onChange={(e) => {
+                  setOriginCertDomains(e.target.value)
+                  setDirty(true)
+                }}
+              />
+              <FieldDescription>
+                Comma-separated hostnames or wildcards. Leave blank to cover
+                your configured apps and panel domains.
+              </FieldDescription>
+            </Field>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor="origin-cert-pem">
+                  Origin Certificate (PEM)
+                </FieldLabel>
+                <textarea
+                  id="origin-cert-pem"
+                  rows={5}
+                  spellCheck={false}
+                  placeholder={
+                    originCertConfigured
+                      ? "Paste new certificate PEM to replace…"
+                      : "-----BEGIN CERTIFICATE-----"
+                  }
+                  className="w-full rounded-none border border-input bg-transparent px-2.5 py-2 font-mono text-[11px] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50"
+                  value={originCertPem}
+                  onChange={(e) => {
+                    setOriginCertPem(e.target.value)
+                    setDirty(true)
+                  }}
+                />
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="origin-key-pem">
+                  Private Key (PEM)
+                </FieldLabel>
+                <textarea
+                  id="origin-key-pem"
+                  rows={5}
+                  spellCheck={false}
+                  placeholder={
+                    originCertConfigured
+                      ? "Paste new private key PEM to replace…"
+                      : "-----BEGIN PRIVATE KEY-----"
+                  }
+                  className="w-full rounded-none border border-input bg-transparent px-2.5 py-2 font-mono text-[11px] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50"
+                  value={originKeyPem}
+                  onChange={(e) => {
+                    setOriginKeyPem(e.target.value)
+                    setDirty(true)
+                  }}
+                />
+              </Field>
+            </div>
+          </section>
+        )}
       </fieldset>
 
       {!onboarding && (
