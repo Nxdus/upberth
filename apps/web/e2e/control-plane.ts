@@ -292,6 +292,33 @@ Bun.serve({
       "/alerts/events": {
         events: empty || isLab || scenario === "healthy" ? [] : [alert],
       },
+      "/alerts/incidents":
+        empty || isLab
+          ? []
+          : [
+              { ...alert, last_seen_at: date, resolved_at: null },
+              {
+                ...alert,
+                id: "alert-resolved",
+                node_id: offline.node_id,
+                node_name: offline.node_name,
+                last_seen_at: date,
+                resolved_at: date,
+              },
+            ],
+      "/alerts/events/alert-memory": {
+        ...alert,
+        last_seen_at: date,
+        resolved_at: null,
+      },
+      "/alerts/events/alert-resolved": {
+        ...alert,
+        id: "alert-resolved",
+        node_id: offline.node_id,
+        node_name: offline.node_name,
+        last_seen_at: date,
+        resolved_at: date,
+      },
       "/alerts/rules": { rules: [] },
       "/notifications/channels": { channels: [] },
       "/nodes/edge-1/metrics": { samples: [] },

@@ -1475,6 +1475,15 @@ impl Repository {
         }
     }
 
+    pub async fn node_workspace_id(&self, node_id: Uuid) -> Result<Option<Uuid>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => sqlx::query_scalar("SELECT workspace_id FROM nodes WHERE id = $1 AND status <> 'revoked'")
+                .bind(node_id).fetch_optional(pool).await.map_err(|error| error.to_string()),
+            Backend::Memory(memory) => Ok(memory.read().await.nodes.get(&node_id)
+                .filter(|node| node.record.status != "revoked").map(|node| node.record.workspace_id)),
+        }
+    }
+
     pub async fn list_workspace_nodes(&self, workspace_id: Uuid) -> Result<Vec<EnrolledNode>, String> {
         match &self.backend {
             Backend::Postgres(pool) => {
@@ -3493,8 +3502,9 @@ impl Repository {
                 let rows = sqlx::query(
                     "SELECT d.* FROM deployments d
                      JOIN applications a ON a.id = d.application_id AND a.workspace_id = d.workspace_id
+                     JOIN environments e ON e.id = a.environment_id
                      WHERE d.workspace_id = $1
-                       AND ($2::uuid IS NULL OR a.project_id = $2)
+                       AND ($2::uuid IS NULL OR e.project_id = $2)
                        AND ($3::uuid IS NULL OR d.application_id = $3)
                        AND ($4::uuid IS NULL OR a.environment_id = $4)
                        AND ($5::text IS NULL OR d.status = $5)

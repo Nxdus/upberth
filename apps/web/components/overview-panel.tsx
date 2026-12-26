@@ -779,9 +779,9 @@ export function OverviewPanel({
                   <Button
                     size="xs"
                     variant="ghost"
-                    render={<Link href="/observability" />}
+                    render={<Link href="/alerts?tab=events" />}
                   >
-                    Observability
+                    View alert history
                   </Button>
                 </CardAction>
               </CardHeader>

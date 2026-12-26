@@ -2,6 +2,7 @@
 
 import { useSearchParams } from "next/navigation"
 import { PageHeader } from "@/components/layout/page-header"
+import { AlertIncidentsPanel } from "@/components/alert-incidents-panel"
 import * as React from "react"
 import Link from "next/link"
 import { UptimeChecksPanel } from "@/components/uptime-checks-panel"
@@ -1008,11 +1009,32 @@ export function BackupsPanel({
   )
 }
 
-export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
-  const [activeTab, setActiveTab] = React.useState("metrics")
-  const [selectedNodeId, setSelectedNodeId] = React.useState(
-    nodes[0]?.node_id ?? ""
-  )
+export function ObservabilityPanel({
+  nodes,
+  alerts = false,
+}: {
+  nodes: NodeSnapshot[]
+  alerts?: boolean
+}) {
+  const search = useSearchParams()
+  const tab = search.get("tab") ?? ""
+  const allowedTabs = alerts
+    ? ["active", "resolved", "rules", "events", "channels"]
+    : ["metrics", "uptime", "rules", "events", "channels"]
+  const activeTab = allowedTabs.includes(tab)
+    ? tab
+    : alerts
+      ? "active"
+      : "metrics"
+  const selectedNodeId = search.get("node")
+  const metricLimit = search.get("samples") === "120" ? 120 : 30
+  function setView(key: string, value: string) {
+    const url = new URL(window.location.href)
+    if (value) url.searchParams.set(key, value)
+    else url.searchParams.delete(key)
+    window.history.pushState(null, "", url)
+  }
+  const setActiveTab = (value: string) => setView("tab", value)
   const [samples, setSamples] = React.useState<MetricSampleRecord[]>([])
   const [metricsStatus, setMetricsStatus] = React.useState<
     "loading" | "ready" | "error"
@@ -1057,11 +1079,18 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
 
   const selectedNode = nodes.find((n) => n.node_id === effectiveNodeId) ?? null
 
-  const loadedNodeRef = React.useRef<string>("")
-  const effectiveMetricsStatus = !effectiveNodeId ? "ready" : metricsStatus
+  const [loadedMetricsScope, setLoadedMetricsScope] = React.useState("")
+  const metricsScope = `${effectiveNodeId}:${metricLimit}`
+  const effectiveMetricsStatus = !effectiveNodeId
+    ? "ready"
+    : loadedMetricsScope === metricsScope
+      ? metricsStatus
+      : "loading"
+  const requestVersion = React.useRef(0)
 
   const loadData = React.useCallback(
     async (manual = false) => {
+      const version = ++requestVersion.current
       if (manual) setRefreshing(true)
       try {
         const reqs: Promise<Response>[] = [
@@ -1069,15 +1098,19 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
           fetch("/api/upberth/alerts/events", { cache: "no-store" }),
           fetch("/api/upberth/notifications/channels", { cache: "no-store" }),
         ]
-        if (effectiveNodeId) {
+        if (!alerts && effectiveNodeId) {
           reqs.push(
-            fetch(`/api/upberth/nodes/${effectiveNodeId}/metrics?limit=30`, {
-              cache: "no-store",
-            })
+            fetch(
+              `/api/upberth/nodes/${effectiveNodeId}/metrics?limit=${metricLimit}`,
+              {
+                cache: "no-store",
+              }
+            )
           )
         }
         const [ruleResult, eventResult, channelResult, metricResult] =
           await Promise.allSettled(reqs)
+        if (version !== requestVersion.current) return
         const ruleRes =
           ruleResult.status === "fulfilled" ? ruleResult.value : null
         const evRes =
@@ -1108,23 +1141,25 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
         } else {
           setChannelsStatus((prev) => (prev === "ready" ? prev : "error"))
         }
-        if (!effectiveNodeId) {
+        if (!effectiveNodeId || alerts) {
           setMetricsStatus("ready")
         } else if (metRes?.ok) {
           const metData = (await metRes.json()) as {
             samples?: MetricSampleRecord[]
           }
           setSamples(Array.isArray(metData?.samples) ? metData.samples : [])
-          loadedNodeRef.current = effectiveNodeId
+          if (version !== requestVersion.current) return
+          setLoadedMetricsScope(metricsScope)
           setMetricsStatus("ready")
         } else {
-          setMetricsStatus((prev) => (prev === "ready" ? prev : "error"))
+          setLoadedMetricsScope(metricsScope)
+          setMetricsStatus("error")
         }
       } finally {
         if (manual) setRefreshing(false)
       }
     },
-    [effectiveNodeId]
+    [alerts, effectiveNodeId, metricLimit, metricsScope]
   )
 
   React.useEffect(() => {
@@ -1264,7 +1299,7 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-heading text-lg font-semibold tracking-tight">
-          Observability
+          {alerts ? "Alerts" : "Observability"}
         </h1>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1274,11 +1309,7 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                 value={effectiveNodeId}
                 onValueChange={(v) => {
                   const next = v ?? ""
-                  setSelectedNodeId(next)
-                  if (next && next !== loadedNodeRef.current) {
-                    setSamples([])
-                    setMetricsStatus("loading")
-                  }
+                  setView("node", next)
                 }}
               >
                 <SelectTrigger size="sm" className="w-44">
@@ -1293,6 +1324,20 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                         {n.node_name}
                       </SelectItem>
                     ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <Select
+                value={String(metricLimit)}
+                onValueChange={(value) => setView("samples", value ?? "30")}
+              >
+                <SelectTrigger aria-label="Metric samples" size="sm">
+                  <SelectValue>{metricLimit} samples</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="30">30 samples</SelectItem>
+                    <SelectItem value="120">120 samples</SelectItem>
                   </SelectGroup>
                 </SelectContent>
               </Select>
@@ -1334,11 +1379,26 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
         className="gap-5"
       >
         <div className="border-b">
-          <TabsList variant="line" className="h-9 flex-wrap gap-2 p-0">
-            <TabsTrigger value="metrics" className="px-2">
-              <ActivityIcon data-icon="inline-start" />
-              Metrics
-            </TabsTrigger>
+          <TabsList
+            variant="line"
+            className="h-auto min-h-9 flex-wrap gap-2 p-0"
+          >
+            {alerts && (
+              <>
+                <TabsTrigger value="active" className="min-h-9 px-2">
+                  Active
+                </TabsTrigger>
+                <TabsTrigger value="resolved" className="min-h-9 px-2">
+                  Resolved
+                </TabsTrigger>
+              </>
+            )}
+            {!alerts && (
+              <TabsTrigger value="metrics" className="min-h-9 px-2">
+                <ActivityIcon data-icon="inline-start" />
+                Metrics
+              </TabsTrigger>
+            )}
             <TabsTrigger value="rules" className="px-2">
               <ShieldAlertIcon data-icon="inline-start" />
               Alert Rules
@@ -1351,12 +1411,28 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
               <BellIcon data-icon="inline-start" />
               Channels
             </TabsTrigger>
-            <TabsTrigger value="uptime" className="px-2">
-              <ActivityIcon data-icon="inline-start" />
-              Uptime
-            </TabsTrigger>
+            {!alerts && (
+              <TabsTrigger value="uptime" className="min-h-9 px-2">
+                <ActivityIcon data-icon="inline-start" />
+                Uptime
+              </TabsTrigger>
+            )}
           </TabsList>
         </div>
+        {alerts && (
+          <>
+            <TabsContent value="active">
+              <AlertIncidentsPanel key="active" nodes={nodes} view="active" />
+            </TabsContent>
+            <TabsContent value="resolved">
+              <AlertIncidentsPanel
+                key="resolved"
+                nodes={nodes}
+                view="resolved"
+              />
+            </TabsContent>
+          </>
+        )}
 
         {/* UPTIME TAB */}
         <TabsContent value="uptime">
@@ -1567,7 +1643,7 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                       </TableCell>
                       <TableCell className="font-medium">
                         <Link
-                          href={`/nodes/${ev.node_id}`}
+                          href={`/alerts/${ev.id}`}
                           className="hover:underline"
                         >
                           {ev.node_name}
@@ -1582,7 +1658,7 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                         {ev.value.toFixed(1)}
                         {ev.metric === "temperature_celsius"
                           ? "°C"
-                          : "%"} &ge; {ev.threshold}
+                          : "%"} / {ev.threshold}
                         {ev.metric === "temperature_celsius" ? "°C" : "%"}
                       </TableCell>
                       <TableCell className="max-w-md truncate text-xs text-muted-foreground">
