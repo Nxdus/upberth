@@ -20,7 +20,7 @@ use crate::{
     models::EncryptedSecret,
     notifier::send_notification,
     ops_store::{
-        AlertEventRecord, AlertRuleRecord, BackupPolicyRecord, BackupPolicyWithSecrets,
+        AlertDetail, AlertEventRecord, AlertRuleRecord, BackupPolicyRecord, BackupPolicyWithSecrets,
         BackupRunRecord, DockerCleanupPolicyRecord, ManagedServiceRecord, MetricSampleRecord,
         NotificationChannelPublic, NotificationChannelRow, ServiceConfigUpdate,
     },
@@ -1557,12 +1557,41 @@ pub async fn list_alert_events(
     AuthUser(sess): AuthUser,
     State(state): State<AppState>,
 ) -> Result<Json<AlertEventsResponse>, ApiErr> {
-    let events = state
+    let mut events = state
         .ops
         .list_alert_events(sess.workspace.id)
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let nodes = state.repo.list_workspace_nodes(sess.workspace.id).await
+        .map_err(|error| err_json(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    let node_ids: std::collections::HashSet<_> = nodes.into_iter().map(|node| node.id).collect();
+    events.retain(|event| node_ids.contains(&event.node_id));
     Ok(Json(AlertEventsResponse { events }))
+}
+
+pub async fn list_alert_incidents(
+    AuthUser(sess): AuthUser,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<AlertDetail>>, ApiErr> {
+    let incidents = state.ops.list_alert_incidents(sess.workspace.id).await
+        .map_err(|error| err_json(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    Ok(Json(incidents))
+}
+
+pub async fn get_alert_detail(
+    AuthUser(sess): AuthUser,
+    Path(id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<Json<AlertDetail>, ApiErr> {
+    let alert = state.ops.get_alert_detail(sess.workspace.id, id).await
+        .map_err(|error| err_json(StatusCode::INTERNAL_SERVER_ERROR, error))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Alert not found"))?;
+    let node_workspace = state.repo.node_workspace_id(alert.event.node_id).await
+        .map_err(|error| err_json(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    if node_workspace != Some(sess.workspace.id) {
+        return Err(err_json(StatusCode::NOT_FOUND, "Alert not found"));
+    }
+    Ok(Json(alert))
 }
 
 #[derive(Debug, Serialize)]
@@ -1723,7 +1752,10 @@ pub async fn evaluate_metrics_alerts(
     node_name: &str,
     metrics: &HostMetrics,
 ) {
-    let Ok(rules) = state.ops.list_all_enabled_alert_rules().await else {
+    let Ok(Some(workspace_id)) = state.repo.node_workspace_id(node_id).await else {
+        return;
+    };
+    let Ok(rules) = state.ops.list_enabled_alert_rules(workspace_id).await else {
         return;
     };
     let mem_pct = if metrics.memory_total_bytes > 0 {
@@ -1735,21 +1767,25 @@ pub async fn evaluate_metrics_alerts(
     for rule in rules {
         let (value, unit) = match rule.metric.as_str() {
             "cpu_percent" => (metrics.cpu_usage_percent, "%"),
-            "memory_percent" => (mem_pct, "%"),
+            "memory_percent" if metrics.memory_total_bytes > 0 => (mem_pct, "%"),
             "temperature_celsius" => match metrics.max_temperature_celsius {
                 Some(temp) => (temp, "°C"),
                 None => continue,
             },
             _ => continue,
         };
-        if value >= rule.threshold {
+        if !value.is_finite() {
+            continue;
+        }
+        let breached = value >= rule.threshold;
+        {
             let message = format!(
                 "Node {node_name}: {} reached {:.1}{unit} (threshold {:.1}{unit})",
                 rule.metric, value, rule.threshold
             );
-            let _ = state
+            let result = state
                 .ops
-                .record_alert_event(AlertEventRecord {
+                .observe_alert(AlertEventRecord {
                     id: Uuid::new_v4(),
                     workspace_id: rule.workspace_id,
                     rule_id: Some(rule.id),
@@ -1760,8 +1796,11 @@ pub async fn evaluate_metrics_alerts(
                     threshold: rule.threshold,
                     message: message.clone(),
                     created_at: Utc::now(),
-                })
+                }, breached)
                 .await;
+            if !matches!(result, Ok(true)) {
+                continue;
+            }
 
             // Fire outbound notifications asynchronously
             let state_clone = state.clone();
@@ -1969,7 +2008,9 @@ mod tests {
             .unwrap();
         assert_eq!(rule_res.status(), StatusCode::CREATED);
 
-        let node_id = Uuid::new_v4();
+        let workspace_id = svc["workspace_id"].as_str().unwrap().parse::<Uuid>().unwrap();
+        state.repo.create_enrollment_token(workspace_id, Uuid::new_v4(), "test-alert-enrollment", None, 15).await.unwrap();
+        let node_id = state.repo.enroll_node_with_token("test-alert-enrollment", None, "prod-01", "linux", "amd64", "test-node-token").await.unwrap().id;
         let metrics = HostMetrics {
             cpu_usage_percent: 91.4,
             memory_used_bytes: 8_000_000_000,
@@ -1992,6 +2033,15 @@ mod tests {
         };
         state.ops.record_metric_sample(node_id, &metrics).await.unwrap();
         evaluate_metrics_alerts(&state, node_id, "prod-01", &metrics).await;
+        evaluate_metrics_alerts(&state, node_id, "prod-01", &metrics).await;
+        let incidents = state.ops.list_alert_incidents(workspace_id).await.unwrap();
+        assert_eq!(incidents.len(), 1);
+        assert!(incidents[0].resolved_at.is_none());
+        let mut recovered = metrics.clone();
+        recovered.cpu_usage_percent = 30.0;
+        evaluate_metrics_alerts(&state, node_id, "prod-01", &recovered).await;
+        assert!(state.ops.list_alert_incidents(workspace_id).await.unwrap()[0].resolved_at.is_some());
+        evaluate_metrics_alerts(&state, Uuid::new_v4(), "unregistered", &metrics).await;
 
         let ev_res = app
             .clone()

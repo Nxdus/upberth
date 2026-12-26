@@ -398,6 +398,8 @@ pub fn build_router(state: AppState) -> Router {
             delete(phase3::delete_alert_rule),
         )
         .route("/api/v1/alerts/events", get(phase3::list_alert_events))
+        .route("/api/v1/alerts/incidents", get(phase3::list_alert_incidents))
+        .route("/api/v1/alerts/events/{id}", get(phase3::get_alert_detail))
         .route(
             "/api/v1/notifications/channels",
             get(phase3::list_notification_channels).post(phase3::create_notification_channel),

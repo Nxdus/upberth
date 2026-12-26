@@ -104,7 +104,7 @@ pub struct AlertRuleRecord {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct AlertEventRecord {
     pub id: Uuid,
     pub workspace_id: Uuid,
@@ -116,6 +116,15 @@ pub struct AlertEventRecord {
     pub threshold: f32,
     pub message: String,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct AlertDetail {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub event: AlertEventRecord,
+    pub last_seen_at: Option<DateTime<Utc>>,
+    pub resolved_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -200,6 +209,7 @@ struct MemoryOps {
     metrics: HashMap<Uuid, Vec<MetricSampleRecord>>,
     alert_rules: HashMap<Uuid, AlertRuleRecord>,
     alert_events: Vec<AlertEventRecord>,
+    alert_incidents: Vec<AlertDetail>,
     channels: HashMap<Uuid, NotificationChannelRow>,
     cleanup_policies: HashMap<Uuid, DockerCleanupPolicyRecord>,
 }
@@ -1120,14 +1130,15 @@ impl OpsStore {
         }
     }
 
-    pub async fn list_all_enabled_alert_rules(&self) -> Result<Vec<AlertRuleRecord>, String> {
+    pub async fn list_enabled_alert_rules(&self, workspace_id: Uuid) -> Result<Vec<AlertRuleRecord>, String> {
         match &self.backend {
             OpsBackend::Postgres(pool) => {
                 let rows = sqlx::query(
                     "SELECT id, workspace_id, name, metric, threshold, enabled, created_at
                      FROM alert_rules
-                     WHERE enabled = TRUE",
+                     WHERE enabled = TRUE AND workspace_id = $1",
                 )
+                .bind(workspace_id)
                 .fetch_all(pool)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -1138,7 +1149,7 @@ impl OpsStore {
                 .await
                 .alert_rules
                 .values()
-                .filter(|r| r.enabled)
+                .filter(|r| r.enabled && r.workspace_id == workspace_id)
                 .cloned()
                 .collect()),
         }
@@ -1169,6 +1180,9 @@ impl OpsStore {
                     .unwrap_or(false);
                 if belongs {
                     guard.alert_rules.remove(&rule_id);
+                    for incident in &mut guard.alert_incidents {
+                        if incident.event.rule_id == Some(rule_id) { incident.event.rule_id = None; }
+                    }
                     return Ok(true);
                 }
                 Ok(false)
@@ -1176,38 +1190,91 @@ impl OpsStore {
         }
     }
 
-    pub async fn record_alert_event(&self, event: AlertEventRecord) -> Result<(), String> {
+    pub async fn observe_alert(&self, event: AlertEventRecord, breached: bool) -> Result<bool, String> {
+        let Some(rule_id) = event.rule_id else { return Ok(false) };
         match &self.backend {
             OpsBackend::Postgres(pool) => {
-                sqlx::query(
-                    "INSERT INTO alert_events
-                        (id, workspace_id, rule_id, node_id, node_name, metric, value, threshold, message, created_at)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-                )
-                .bind(event.id)
-                .bind(event.workspace_id)
-                .bind(event.rule_id)
-                .bind(event.node_id)
-                .bind(&event.node_name)
-                .bind(&event.metric)
-                .bind(event.value)
-                .bind(event.threshold)
-                .bind(&event.message)
-                .bind(event.created_at)
-                .execute(pool)
-                .await
-                .map_err(|e| e.to_string())?;
-                Ok(())
-            }
-            OpsBackend::Memory(mem) => {
-                let mut guard = mem.write().await;
-                guard.alert_events.push(event);
-                if guard.alert_events.len() > 200 {
-                    let drain = guard.alert_events.len() - 200;
-                    guard.alert_events.drain(0..drain);
+                let result = sqlx::query(
+                    "UPDATE alert_events
+                     SET last_seen_at = $4, value = $5, threshold = $6,
+                         resolved_at = CASE WHEN $7 THEN NULL ELSE $4 END
+                     WHERE workspace_id = $1 AND rule_id = $2 AND node_id = $3
+                       AND last_seen_at IS NOT NULL AND resolved_at IS NULL
+                       AND last_seen_at <= $4",
+                ).bind(event.workspace_id).bind(rule_id).bind(event.node_id)
+                    .bind(event.created_at).bind(event.value).bind(event.threshold).bind(breached)
+                    .execute(pool).await.map_err(|error| error.to_string())?;
+                if !breached || result.rows_affected() > 0 {
+                    return Ok(false);
                 }
-                Ok(())
+                let opened = sqlx::query(
+                    "INSERT INTO alert_events
+                        (id, workspace_id, rule_id, node_id, node_name, metric, value, threshold, message, created_at, last_seen_at)
+                     SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10
+                     WHERE EXISTS (SELECT 1 FROM alert_rules WHERE id = $3 AND workspace_id = $2 AND enabled)
+                     ON CONFLICT (workspace_id, rule_id, node_id)
+                       WHERE last_seen_at IS NOT NULL AND resolved_at IS NULL AND rule_id IS NOT NULL
+                     DO NOTHING",
+                ).bind(event.id).bind(event.workspace_id).bind(rule_id).bind(event.node_id)
+                    .bind(&event.node_name).bind(&event.metric).bind(event.value).bind(event.threshold)
+                    .bind(&event.message).bind(event.created_at)
+                    .execute(pool).await.map_err(|error| error.to_string())?;
+                Ok(opened.rows_affected() > 0)
             }
+            OpsBackend::Memory(memory) => {
+                let mut store = memory.write().await;
+                if let Some(incident) = store.alert_incidents.iter_mut().find(|incident| {
+                    incident.event.workspace_id == event.workspace_id &&
+                    incident.event.node_id == event.node_id &&
+                    incident.event.rule_id == Some(rule_id) &&
+                    incident.resolved_at.is_none()
+                }) {
+                    if incident.last_seen_at.is_none_or(|previous| previous <= event.created_at) {
+                        incident.last_seen_at = Some(event.created_at);
+                        incident.event.value = event.value;
+                        incident.event.threshold = event.threshold;
+                        if !breached { incident.resolved_at = Some(event.created_at); }
+                    }
+                    return Ok(false);
+                }
+                if !breached || !store.alert_rules.get(&rule_id).is_some_and(|rule| rule.enabled && rule.workspace_id == event.workspace_id) {
+                    return Ok(false);
+                }
+                store.alert_events.push(event.clone());
+                if store.alert_events.len() > 200 {
+                    let drain = store.alert_events.len() - 200;
+                    store.alert_events.drain(..drain);
+                }
+                store.alert_incidents.push(AlertDetail { last_seen_at: Some(event.created_at), resolved_at: None, event });
+                Ok(true)
+            }
+        }
+    }
+
+    pub async fn list_alert_incidents(&self, workspace_id: Uuid) -> Result<Vec<AlertDetail>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => sqlx::query_as(
+                "SELECT * FROM alert_events WHERE workspace_id = $1 AND last_seen_at IS NOT NULL
+                 ORDER BY (resolved_at IS NULL AND rule_id IS NOT NULL) DESC, last_seen_at DESC LIMIT 200",
+            ).bind(workspace_id).fetch_all(pool).await.map_err(|error| error.to_string()),
+            OpsBackend::Memory(memory) => {
+                let guard = memory.read().await;
+                let mut rows: Vec<_> = guard.alert_incidents.iter()
+                    .filter(|incident| incident.event.workspace_id == workspace_id).cloned().collect();
+                rows.sort_unstable_by_key(|incident| std::cmp::Reverse((incident.resolved_at.is_none() && incident.event.rule_id.is_some(), incident.last_seen_at)));
+                rows.truncate(200);
+                Ok(rows)
+            }
+        }
+    }
+
+    pub async fn get_alert_detail(&self, workspace_id: Uuid, event_id: Uuid) -> Result<Option<AlertDetail>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => sqlx::query_as(
+                "SELECT * FROM alert_events WHERE workspace_id = $1 AND id = $2",
+            ).bind(workspace_id).bind(event_id).fetch_optional(pool).await.map_err(|error| error.to_string()),
+            OpsBackend::Memory(memory) => Ok(memory.read().await.alert_incidents.iter()
+                .find(|incident| incident.event.workspace_id == workspace_id && incident.event.id == event_id).cloned()),
         }
     }
 

@@ -20,6 +20,7 @@ import {
   type NavSection,
 } from "@/components/app-sidebar"
 import { ApplicationsWorkspace } from "@/components/applications-workspace"
+import { AlertDetailPanel } from "@/components/alert-incidents-panel"
 import { AuthScreen } from "@/components/auth-screen"
 import { CreateApplicationDialog } from "@/components/create-application-dialog"
 import { DeploymentsPanel } from "@/components/deployments-panel"
@@ -234,7 +235,12 @@ function parseDashboardRoute(pathname: string): {
   }
 
   return {
-    section: first === "deployments" ? "deployments" : "overview",
+    section:
+      first === "deployments"
+        ? "deployments"
+        : first === "alerts"
+          ? "alerts"
+          : "overview",
     projectId: null,
     appId: null,
     nodeId: null,
@@ -289,6 +295,8 @@ function WorkspaceDashboard({
   const createPage = pathname === "/applications/new"
   const route = parseDashboardRoute(pathname)
   const activeSection = route.section
+  const alertId =
+    activeSection === "alerts" ? pathname.split("/")[2] : undefined
   const deploymentId =
     activeSection === "deployments" ? pathname.split("/")[2] : undefined
   const settingsSection = route.settingsSection
@@ -680,7 +688,13 @@ function WorkspaceDashboard({
       if (!res.ok) throw new Error("Workspace switch failed")
       const nextAuth = (await res.json()) as AuthState
       setAuth(nextAuth)
-      if (routeProjectId || routeNodeId || routeServiceId || deploymentId) {
+      if (
+        routeProjectId ||
+        routeNodeId ||
+        routeServiceId ||
+        deploymentId ||
+        alertId
+      ) {
         router.push(NAV_SECTION_HREFS[activeSection])
       }
       toast.add({
@@ -1474,8 +1488,14 @@ function WorkspaceDashboard({
           )}
 
           {activeSection === "observability" && (
-            <ObservabilityPanel nodes={nodes} />
+            <ObservabilityPanel key="observability" nodes={nodes} />
           )}
+          {activeSection === "alerts" &&
+            (alertId ? (
+              <AlertDetailPanel key={alertId} id={alertId} nodes={nodes} />
+            ) : (
+              <ObservabilityPanel key="alerts" nodes={nodes} alerts />
+            ))}
 
           {activeSection === "settings" && (
             <SettingsPanel

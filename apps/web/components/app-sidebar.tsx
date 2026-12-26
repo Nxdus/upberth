@@ -55,6 +55,7 @@ export type NavSection =
   | "services"
   | "backups"
   | "observability"
+  | "alerts"
   | "settings"
 
 export const NAV_SECTION_LABELS: Record<NavSection, string> = {
@@ -65,6 +66,7 @@ export const NAV_SECTION_LABELS: Record<NavSection, string> = {
   services: "Services",
   backups: "Backups",
   observability: "Observability",
+  alerts: "Alerts",
   settings: "Settings",
 }
 
@@ -76,6 +78,7 @@ export const NAV_SECTION_HREFS: Record<NavSection, string> = {
   services: "/services",
   backups: "/backups",
   observability: "/observability",
+  alerts: "/alerts",
   settings: "/settings",
 }
 
@@ -83,7 +86,7 @@ const NAV_GROUPS: { label?: string; sections: NavSection[] }[] = [
   { sections: ["overview"] },
   { label: "Workspace", sections: ["applications", "deployments", "services"] },
   { label: "Infrastructure", sections: ["nodes", "backups"] },
-  { label: "Monitoring", sections: ["observability"] },
+  { label: "Monitoring", sections: ["observability", "alerts"] },
   { sections: ["settings"] },
 ]
 const NAV_ICONS = {
@@ -94,6 +97,7 @@ const NAV_ICONS = {
   services: DatabaseIcon,
   backups: HardDriveIcon,
   observability: BellIcon,
+  alerts: BellIcon,
   settings: SettingsIcon,
 } satisfies Record<NavSection, typeof BoxIcon>
 
