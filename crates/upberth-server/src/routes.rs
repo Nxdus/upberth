@@ -619,22 +619,25 @@ pub async fn delete_application(
     if !deleted {
         return Err(err_json(StatusCode::NOT_FOUND, "Application not found"));
     }
-    // Best-effort remove any orphaned per-app Tailscale sidecar container & volume.
-    if let Some(node_id) = app.and_then(|a| a.node_id) {
-        let _ = state
-            .send_to_node(
-                node_id,
-                ServerMessage::AppTailscaleSidecar(
-                    upberth_protocol::AppTailscaleSidecarCommand {
-                        request_id: Uuid::new_v4(),
-                        action: upberth_protocol::AppTailscaleSidecarAction::Remove {
-                            application_id: app_id,
-                            purge_state: true,
+    // Best-effort remove any orphaned per-app Tailscale sidecar and reconcile proxy routes.
+    if let Some(app_record) = app {
+        if let Some(node_id) = app_record.node_id {
+            let _ = state
+                .send_to_node(
+                    node_id,
+                    ServerMessage::AppTailscaleSidecar(
+                        upberth_protocol::AppTailscaleSidecarCommand {
+                            request_id: Uuid::new_v4(),
+                            action: upberth_protocol::AppTailscaleSidecarAction::Remove {
+                                application_id: app_id,
+                                purge_state: true,
+                            },
                         },
-                    },
-                ),
-            )
-            .await;
+                    ),
+                )
+                .await;
+            let _ = reconcile_app_routes(&state, &app_record, node_id).await;
+        }
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -4049,5 +4052,144 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(https_root.status(), StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn delete_application_reconciles_caddy_routes() {
+        let state = test_state();
+        let node_id = uuid::Uuid::new_v4();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state
+            .register_node(
+                upberth_protocol::AgentHello {
+                    protocol_version: upberth_protocol::PROTOCOL_VERSION,
+                    node_id,
+                    node_name: "edge-del".into(),
+                    hostname: "edge-del.internal".into(),
+                    agent_version: "0.1.0".into(),
+                    os: "linux".into(),
+                    arch: "x86_64".into(),
+                    runtime_mode: None,
+                    capabilities: upberth_protocol::NodeCapabilities {
+                        docker: true,
+                        compose: true,
+                        caddy: true,
+                        tailscale: false,
+                    },
+                },
+                tx,
+            )
+            .await;
+        let app = crate::build_router(state.clone());
+
+        let setup_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/auth/setup")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"email":"del@example.com","password":"password123","display_name":"Del"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let cookie = setup_res
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+
+        let proj_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/projects")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"name":"Cleanup","description":""}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let proj: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(proj_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let project_id = proj["id"].as_str().unwrap();
+
+        let app_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/applications")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"project_id":"{project_id}","node_id":"{node_id}","name":"temp-app","build_strategy":"prebuilt_image","image":"nginx:alpine","container_port":80}}"#
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let created: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(app_res.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let app_id = created["id"].as_str().unwrap();
+
+        let route_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/applications/{app_id}/routes"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"host":"temp.example.com","path_prefix":"/","auto_https":true}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(route_res.status(), StatusCode::CREATED);
+        while rx.try_recv().is_ok() {}
+
+        let del_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!("/api/v1/applications/{app_id}"))
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(del_res.status(), StatusCode::NO_CONTENT);
+
+        let mut saw_empty_reconcile = false;
+        while let Ok(msg) = rx.try_recv() {
+            if let upberth_protocol::ServerMessage::ReconcileRoutes(cmd) = msg {
+                assert!(cmd.routes.is_empty(), "expected deleted app route to be gone");
+                saw_empty_reconcile = true;
+            }
+        }
+        assert!(saw_empty_reconcile, "expected ReconcileRoutes after delete_application");
     }
 }
