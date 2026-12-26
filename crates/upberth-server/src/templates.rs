@@ -1,12 +1,17 @@
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use axum::{
     extract::{Path, State},
     http::StatusCode,
     Json,
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use upberth_protocol::{BuildStrategy, RouteExposureMode, TailscaleProtocol, VolumeMountKind};
+use upberth_protocol::{
+    BuildStrategy, InlineComposeFile, RouteExposureMode, TailscaleProtocol, VolumeMountKind,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -24,240 +29,183 @@ fn err_json(status: StatusCode, msg: impl Into<String>) -> ApiErr {
     (status, Json(serde_json::json!({ "error": msg.into() })))
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateKind {
+    #[default]
+    PrebuiltImage,
+    InlineCompose,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemplateVolumeSpec {
     pub kind: VolumeMountKind,
-    pub name: &'static str,
-    pub host_path: Option<&'static str>,
-    pub mount_path: &'static str,
+    pub name: String,
+    pub host_path: Option<String>,
+    pub mount_path: String,
     pub read_only: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemplateEnvSpec {
-    pub key: &'static str,
-    pub default_value: Option<&'static str>,
-    pub description: &'static str,
+    pub key: String,
+    pub default_value: Option<String>,
+    pub description: String,
     pub is_secret: bool,
     pub auto_generate: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemplateComposeSpec {
+    pub yaml: String,
+    #[serde(default)]
+    pub files: Vec<InlineComposeFile>,
+    pub primary_service: String,
+    pub primary_port: u16,
+    #[serde(default)]
+    pub requires_domain: bool,
+    #[serde(default)]
+    pub services: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppTemplate {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub category: &'static str,
-    pub description: &'static str,
-    pub image: &'static str,
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub description: String,
+    #[serde(default)]
+    pub kind: TemplateKind,
+    #[serde(default)]
+    pub image: String,
     pub container_port: u16,
-    pub healthcheck_path: &'static str,
-    pub docs_url: &'static str,
+    pub healthcheck_path: String,
+    pub docs_url: String,
+    #[serde(default)]
     pub volumes: Vec<TemplateVolumeSpec>,
+    #[serde(default)]
     pub env_vars: Vec<TemplateEnvSpec>,
+    #[serde(default, skip_serializing)]
+    pub compose: Option<TemplateComposeSpec>,
+    #[serde(default)]
+    pub requires_domain: bool,
+    #[serde(default)]
+    pub services: Vec<String>,
+    #[serde(default)]
+    pub compose_yaml: Option<String>,
+}
+
+const CATALOG_JSON: &str = include_str!("../templates/catalog.json");
+
+fn load_catalog() -> Vec<AppTemplate> {
+    let mut items: Vec<AppTemplate> =
+        serde_json::from_str(CATALOG_JSON).expect("templates/catalog.json must be valid JSON");
+    for item in &mut items {
+        if let Some(compose) = &item.compose {
+            item.requires_domain = compose.requires_domain;
+            if item.services.is_empty() {
+                item.services = compose.services.clone();
+            }
+            if item.compose_yaml.is_none() {
+                item.compose_yaml = Some(compose.yaml.clone());
+            }
+        }
+    }
+    items
 }
 
 pub fn catalog() -> Vec<AppTemplate> {
-    vec![
-        AppTemplate {
-            id: "uptime-kuma",
-            name: "Uptime Kuma",
-            category: "Monitoring",
-            description: "Self-hosted uptime monitoring tool with status pages and alerts.",
-            image: "louislam/uptime-kuma:1",
-            container_port: 3001,
-            healthcheck_path: "/",
-            docs_url: "https://github.com/louislam/uptime-kuma",
-            volumes: vec![TemplateVolumeSpec {
-                kind: VolumeMountKind::Volume,
-                name: "data",
-                host_path: None,
-                mount_path: "/app/data",
-                read_only: false,
-            }],
-            env_vars: vec![],
-        },
-        AppTemplate {
-            id: "pocketbase",
-            name: "PocketBase",
-            category: "Backend",
-            description: "Open-source backend in 1 binary with SQLite, auth, realtime, and admin UI.",
-            image: "ghcr.io/muchobien/pocketbase:latest",
-            container_port: 8090,
-            healthcheck_path: "/api/health",
-            docs_url: "https://pocketbase.io/docs/",
-            volumes: vec![TemplateVolumeSpec {
-                kind: VolumeMountKind::Volume,
-                name: "pb-data",
-                host_path: None,
-                mount_path: "/pb_data",
-                read_only: false,
-            }],
-            env_vars: vec![],
-        },
-        AppTemplate {
-            id: "n8n",
-            name: "n8n",
-            category: "Automation",
-            description: "Fair-code workflow automation platform with 400+ integrations and AI nodes.",
-            image: "docker.n8n.io/n8nio/n8n:latest",
-            container_port: 5678,
-            healthcheck_path: "/healthz",
-            docs_url: "https://docs.n8n.io/",
-            volumes: vec![TemplateVolumeSpec {
-                kind: VolumeMountKind::Volume,
-                name: "n8n-data",
-                host_path: None,
-                mount_path: "/home/node/.n8n",
-                read_only: false,
-            }],
-            env_vars: vec![
-                TemplateEnvSpec {
-                    key: "GENERIC_TIMEZONE",
-                    default_value: Some("UTC"),
-                    description: "Timezone used by cron/schedule nodes.",
-                    is_secret: false,
-                    auto_generate: false,
-                },
-                TemplateEnvSpec {
-                    key: "N8N_SECURE_COOKIE",
-                    default_value: Some("false"),
-                    description: "Set to true when served exclusively over HTTPS.",
-                    is_secret: false,
-                    auto_generate: false,
-                },
-                TemplateEnvSpec {
-                    key: "N8N_ENCRYPTION_KEY",
-                    default_value: None,
-                    description: "Key used to encrypt stored credentials.",
-                    is_secret: true,
-                    auto_generate: true,
-                },
-            ],
-        },
-        AppTemplate {
-            id: "vaultwarden",
-            name: "Vaultwarden",
-            category: "Security",
-            description: "Lightweight Bitwarden-compatible password manager server written in Rust.",
-            image: "vaultwarden/server:latest",
-            container_port: 80,
-            healthcheck_path: "/alive",
-            docs_url: "https://github.com/dani-garcia/vaultwarden",
-            volumes: vec![TemplateVolumeSpec {
-                kind: VolumeMountKind::Volume,
-                name: "vw-data",
-                host_path: None,
-                mount_path: "/data",
-                read_only: false,
-            }],
-            env_vars: vec![
-                TemplateEnvSpec {
-                    key: "SIGNUPS_ALLOWED",
-                    default_value: Some("true"),
-                    description: "Disable after creating your initial account.",
-                    is_secret: false,
-                    auto_generate: false,
-                },
-                TemplateEnvSpec {
-                    key: "ADMIN_TOKEN",
-                    default_value: None,
-                    description: "Protects the /admin settings panel.",
-                    is_secret: true,
-                    auto_generate: true,
-                },
-            ],
-        },
-        AppTemplate {
-            id: "dozzle",
-            name: "Dozzle",
-            category: "Monitoring",
-            description: "Real-time Docker container log viewer with minimal resource usage.",
-            image: "amir20/dozzle:latest",
-            container_port: 8080,
-            healthcheck_path: "/healthcheck",
-            docs_url: "https://dozzle.dev/",
-            volumes: vec![TemplateVolumeSpec {
-                kind: VolumeMountKind::Bind,
-                name: "docker-sock",
-                host_path: Some("/var/run/docker.sock"),
-                mount_path: "/var/run/docker.sock",
-                read_only: true,
-            }],
-            env_vars: vec![],
-        },
-        AppTemplate {
-            id: "gotify",
-            name: "Gotify",
-            category: "Notifications",
-            description: "Simple self-hosted server for sending and receiving push notifications.",
-            image: "gotify/server:latest",
-            container_port: 80,
-            healthcheck_path: "/health",
-            docs_url: "https://gotify.net/docs/",
-            volumes: vec![TemplateVolumeSpec {
-                kind: VolumeMountKind::Volume,
-                name: "gotify-data",
-                host_path: None,
-                mount_path: "/app/data",
-                read_only: false,
-            }],
-            env_vars: vec![TemplateEnvSpec {
-                key: "GOTIFY_DEFAULTUSER_PASS",
-                default_value: None,
-                description: "Initial password for the default admin account.",
-                is_secret: true,
-                auto_generate: true,
-            }],
-        },
-        AppTemplate {
-            id: "ntfy",
-            name: "ntfy",
-            category: "Notifications",
-            description: "HTTP-based pub-sub notification service for phones and scripts.",
-            image: "binwiederhier/ntfy:latest",
-            container_port: 80,
-            healthcheck_path: "/v1/health",
-            docs_url: "https://docs.ntfy.sh/",
-            volumes: vec![TemplateVolumeSpec {
-                kind: VolumeMountKind::Volume,
-                name: "ntfy-cache",
-                host_path: None,
-                mount_path: "/var/cache/ntfy",
-                read_only: false,
-            }],
-            env_vars: vec![TemplateEnvSpec {
-                key: "NTFY_BASE_URL",
-                default_value: Some("http://localhost"),
-                description: "Public URL used for attachment links.",
-                is_secret: false,
-                auto_generate: false,
-            }],
-        },
-        AppTemplate {
-            id: "meilisearch",
-            name: "Meilisearch",
-            category: "Search",
-            description: "Lightning-fast, typo-tolerant full-text search engine API.",
-            image: "getmeili/meilisearch:v1.12",
-            container_port: 7700,
-            healthcheck_path: "/health",
-            docs_url: "https://www.meilisearch.com/docs",
-            volumes: vec![TemplateVolumeSpec {
-                kind: VolumeMountKind::Volume,
-                name: "meili-data",
-                host_path: None,
-                mount_path: "/meili_data",
-                read_only: false,
-            }],
-            env_vars: vec![TemplateEnvSpec {
-                key: "MEILI_MASTER_KEY",
-                default_value: None,
-                description: "Master API key protecting search and indexing endpoints.",
-                is_secret: true,
-                auto_generate: true,
-            }],
-        },
-    ]
+    static CATALOG: OnceLock<Vec<AppTemplate>> = OnceLock::new();
+    CATALOG.get_or_init(load_catalog).clone()
+}
+
+fn normalize_domain_fqdn(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    without_scheme
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(':')
+        .to_string()
+}
+
+fn normalize_domain_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{}", normalize_domain_fqdn(trimmed))
+    }
+}
+
+pub fn render_template_placeholders(
+    input: &str,
+    domain: Option<&str>,
+    env_overrides: &BTreeMap<String, String>,
+    generated_secrets: &mut BTreeMap<String, String>,
+) -> Result<String, String> {
+    let mut output = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("{{") {
+        output.push_str(&rest[..start]);
+        let after_start = &rest[start + 2..];
+        let Some(end) = after_start.find("}}") else {
+            output.push_str("{{");
+            rest = after_start;
+            continue;
+        };
+        let token = after_start[..end].trim();
+        rest = &after_start[end + 2..];
+        if let Some(key) = token.strip_prefix("SECRET:") {
+            let key = key.trim();
+            let value = if let Some(ov) = env_overrides.get(key).filter(|v| !v.is_empty()) {
+                ov.clone()
+            } else if let Some(existing) = generated_secrets.get(key) {
+                existing.clone()
+            } else {
+                let secret = generate_token("ub_tpl");
+                generated_secrets.insert(key.to_string(), secret.clone());
+                secret
+            };
+            output.push_str(&value);
+        } else if let Some(key) = token.strip_prefix("LARAVEL_KEY:") {
+            let key = key.trim();
+            let value = if let Some(ov) = env_overrides.get(key).filter(|v| !v.is_empty()) {
+                ov.clone()
+            } else if let Some(existing) = generated_secrets.get(key) {
+                existing.clone()
+            } else {
+                let mut bytes = [0u8; 32];
+                rand::rngs::OsRng.fill_bytes(&mut bytes);
+                let secret = format!("base64:{}", STANDARD.encode(bytes));
+                generated_secrets.insert(key.to_string(), secret.clone());
+                secret
+            };
+            output.push_str(&value);
+        } else if token.starts_with("FQDN:") {
+            let raw = domain
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "A domain is required to deploy this stack template".to_string())?;
+            output.push_str(&normalize_domain_fqdn(raw));
+        } else if token.starts_with("URL:") {
+            let raw = domain
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "A domain is required to deploy this stack template".to_string())?;
+            output.push_str(&normalize_domain_url(raw));
+        } else {
+            output.push_str("{{");
+            output.push_str(token);
+            output.push_str("}}");
+        }
+    }
+    output.push_str(rest);
+    Ok(output)
 }
 
 #[derive(Debug, Serialize)]
@@ -318,15 +266,85 @@ pub async fn deploy_template(
         })?,
     };
 
+    let clean_domain = body
+        .domain
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
     let app_name = body
         .name
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(template.name)
+        .unwrap_or(&template.name)
         .to_string();
     let short = &Uuid::new_v4().simple().to_string()[..6];
     let slug = format!("{}-{short}", slugify(&app_name));
+
+    let mut generated_secrets = BTreeMap::new();
+    let (
+        build_strategy,
+        image,
+        inline_compose_yaml,
+        inline_compose_files_json,
+        container_port,
+        route_compose_service,
+    ) = match (&template.kind, &template.compose) {
+        (TemplateKind::InlineCompose, Some(compose)) => {
+            if compose.requires_domain && clean_domain.is_none() {
+                return Err(err_json(
+                    StatusCode::BAD_REQUEST,
+                    "A domain is required to deploy this stack template",
+                ));
+            }
+            let rendered_yaml = render_template_placeholders(
+                &compose.yaml,
+                clean_domain,
+                &body.env_overrides,
+                &mut generated_secrets,
+            )
+            .map_err(|msg| err_json(StatusCode::BAD_REQUEST, msg))?;
+            let mut rendered_files = Vec::with_capacity(compose.files.len());
+            for file in &compose.files {
+                let content = render_template_placeholders(
+                    &file.content,
+                    clean_domain,
+                    &body.env_overrides,
+                    &mut generated_secrets,
+                )
+                .map_err(|msg| err_json(StatusCode::BAD_REQUEST, msg))?;
+                rendered_files.push(InlineComposeFile {
+                    path: file.path.clone(),
+                    content,
+                });
+            }
+            let files_json = if rendered_files.is_empty() {
+                None
+            } else {
+                Some(
+                    serde_json::to_string(&rendered_files)
+                        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?,
+                )
+            };
+            (
+                BuildStrategy::Compose,
+                None,
+                Some(rendered_yaml),
+                files_json,
+                compose.primary_port,
+                Some(compose.primary_service.clone()),
+            )
+        }
+        _ => (
+            BuildStrategy::PrebuiltImage,
+            Some(template.image.clone()),
+            None,
+            None,
+            template.container_port,
+            None,
+        ),
+    };
 
     let app = state
         .repo
@@ -337,16 +355,18 @@ pub async fn deploy_template(
             node_id: body.node_id,
             slug,
             name: app_name,
-            build_strategy: BuildStrategy::PrebuiltImage,
+            build_strategy,
             git_repository: None,
             git_branch: None,
             github_connection_id: None,
             github_repo_full_name: None,
-            image: Some(template.image.to_string()),
+            image,
             dockerfile_path: None,
             compose_path: None,
-            healthcheck_path: Some(template.healthcheck_path.to_string()),
-            container_port: template.container_port,
+            inline_compose_yaml,
+            inline_compose_files_json,
+            healthcheck_path: Some(template.healthcheck_path.clone()),
+            container_port,
             webhook_secret: None,
         })
         .await
@@ -359,9 +379,9 @@ pub async fn deploy_template(
                 sess.workspace.id,
                 app.id,
                 vol.kind,
-                vol.name.to_string(),
-                vol.host_path.map(ToString::to_string),
-                vol.mount_path.to_string(),
+                vol.name.clone(),
+                vol.host_path.clone(),
+                vol.mount_path.clone(),
                 None,
                 vol.read_only,
             )
@@ -369,17 +389,18 @@ pub async fn deploy_template(
             .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     }
 
-    let mut generated_secrets = BTreeMap::new();
     let mut env_items = Vec::new();
     for ev in &template.env_vars {
-        let value = if let Some(ov) = body.env_overrides.get(ev.key).filter(|v| !v.is_empty()) {
+        let value = if let Some(ov) = body.env_overrides.get(&ev.key).filter(|v| !v.is_empty()) {
             ov.clone()
+        } else if let Some(existing) = generated_secrets.get(&ev.key) {
+            existing.clone()
         } else if ev.auto_generate {
             let secret = generate_token("ub_tpl");
-            generated_secrets.insert(ev.key.to_string(), secret.clone());
+            generated_secrets.insert(ev.key.clone(), secret.clone());
             secret
-        } else if let Some(def) = ev.default_value {
-            def.to_string()
+        } else if let Some(def) = &ev.default_value {
+            def.clone()
         } else {
             continue;
         };
@@ -389,7 +410,7 @@ pub async fn deploy_template(
             .encrypt(&value, &aad)
             .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
         env_items.push((
-            ev.key.to_string(),
+            ev.key.clone(),
             EncryptedSecret { ciphertext, nonce },
             false,
             ev.is_secret,
@@ -403,12 +424,7 @@ pub async fn deploy_template(
             .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     }
 
-    if let Some(domain) = body
-        .domain
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(domain) = clean_domain {
         state
             .repo
             .create_route(
@@ -416,9 +432,9 @@ pub async fn deploy_template(
                 app.id,
                 domain,
                 "/",
-                template.container_port,
+                container_port,
                 true,
-                None,
+                route_compose_service,
                 RouteExposureMode::Domain,
                 None,
                 false,
@@ -436,7 +452,10 @@ pub async fn deploy_template(
                 DeployDispatchOptions {
                     triggered_by: Some(sess.user.id),
                     commit_sha: None,
-                    commit_message: Some(format!("One-click deploy from template: {}", template.name)),
+                    commit_message: Some(format!(
+                        "One-click deploy from template: {}",
+                        template.name
+                    )),
                     rollback_from_id: None,
                     preview_pr_number: None,
                     preview_branch: None,
@@ -457,7 +476,11 @@ pub async fn deploy_template(
             "template.deployed",
             "application",
             app.id.to_string(),
-            serde_json::json!({ "template_id": template.id, "image": template.image }),
+            serde_json::json!({
+                "template_id": template.id,
+                "kind": template.kind,
+                "image": template.image,
+            }),
         )
         .await;
 
@@ -479,14 +502,96 @@ mod tests {
     #[test]
     fn template_catalog_has_unique_ids_and_valid_ports() {
         let items = catalog();
-        assert!(items.len() >= 6);
+        assert!(items.len() >= 49);
         let mut ids = std::collections::HashSet::new();
         for item in &items {
-            assert!(ids.insert(item.id), "duplicate template id {}", item.id);
+            assert!(ids.insert(item.id.as_str()), "duplicate template id {}", item.id);
             assert!(item.container_port > 0);
             assert!(item.healthcheck_path.starts_with('/'));
-            assert!(!item.image.is_empty());
+            for vol in &item.volumes {
+                assert!(
+                    vol.mount_path.starts_with('/'),
+                    "invalid mount path for {}: {}",
+                    item.id,
+                    vol.mount_path
+                );
+            }
+            match item.kind {
+                TemplateKind::PrebuiltImage => assert!(
+                    !item.image.is_empty(),
+                    "missing image for prebuilt template {}",
+                    item.id
+                ),
+                TemplateKind::InlineCompose => {
+                    let compose = item
+                        .compose
+                        .as_ref()
+                        .expect("inline compose template must specify compose spec");
+                    assert!(!compose.yaml.trim().is_empty());
+                    assert!(!compose.primary_service.trim().is_empty());
+                    assert!(compose.primary_port > 0);
+                    assert!(
+                        !compose.yaml.contains("SERVICE_PASSWORD_")
+                            && !compose.yaml.contains("SERVICE_URL_")
+                            && !compose.yaml.contains("SERVICE_FQDN_"),
+                        "template {} still contains unmapped Coolify placeholder",
+                        item.id
+                    );
+                    let doc: serde_yaml::Value = serde_yaml::from_str(&compose.yaml)
+                        .unwrap_or_else(|e| panic!("invalid compose YAML in {}: {e}", item.id));
+                    assert!(
+                        doc.get("services")
+                            .and_then(|s| s.get(&compose.primary_service))
+                            .is_some(),
+                        "primary_service {} missing from services in {}",
+                        compose.primary_service,
+                        item.id
+                    );
+                    if !compose.services.is_empty() {
+                        assert!(
+                            compose.services.contains(&compose.primary_service),
+                            "primary_service {} not listed in services metadata for {}",
+                            compose.primary_service,
+                            item.id
+                        );
+                    }
+                }
+            }
         }
+    }
+
+    #[test]
+    fn template_compose_renders_placeholders_and_rejects_missing_domain() {
+        let mut secrets = BTreeMap::new();
+        let mut overrides = BTreeMap::new();
+        overrides.insert("CUSTOM_KEY".into(), "user-value".into());
+
+        let rendered = render_template_placeholders(
+            "HOST={{FQDN:APP}} URL={{URL:APP}} S1={{SECRET:DB_PASS}} S2={{SECRET:DB_PASS}} C={{SECRET:CUSTOM_KEY}} K={{LARAVEL_KEY:APP_KEY}}",
+            Some("https://app.example.com/"),
+            &overrides,
+            &mut secrets,
+        )
+        .expect("render placeholders");
+
+        assert!(rendered.contains("HOST=app.example.com"));
+        assert!(rendered.contains("URL=https://app.example.com"));
+        assert!(rendered.contains("C=user-value"));
+        let db_pass = secrets.get("DB_PASS").expect("generated DB_PASS");
+        assert!(db_pass.starts_with("ub_tpl_"));
+        assert!(rendered.contains(&format!("S1={db_pass} S2={db_pass}")));
+        let app_key = secrets.get("APP_KEY").expect("generated APP_KEY");
+        assert!(app_key.starts_with("base64:"));
+        assert_eq!(STANDARD.decode(&app_key["base64:".len()..]).unwrap().len(), 32);
+        assert!(rendered.contains(&format!("K={app_key}")));
+
+        let err = render_template_placeholders(
+            "URL={{URL:APP}}",
+            None,
+            &BTreeMap::new(),
+            &mut BTreeMap::new(),
+        );
+        assert!(err.is_err());
     }
 
     #[test]
@@ -496,11 +601,23 @@ mod tests {
             "packages/shared/*".to_string(),
             "*.lock".to_string(),
         ];
-        assert!(matches_watch_paths(&patterns, &["apps/api/src/main.rs".into()]));
-        assert!(matches_watch_paths(&patterns, &["packages/shared/index.ts".into()]));
-        assert!(!matches_watch_paths(&patterns, &["packages/shared/sub/deep.ts".into()]));
+        assert!(matches_watch_paths(
+            &patterns,
+            &["apps/api/src/main.rs".into()]
+        ));
+        assert!(matches_watch_paths(
+            &patterns,
+            &["packages/shared/index.ts".into()]
+        ));
+        assert!(!matches_watch_paths(
+            &patterns,
+            &["packages/shared/sub/deep.ts".into()]
+        ));
         assert!(matches_watch_paths(&patterns, &["Cargo.lock".into()]));
-        assert!(!matches_watch_paths(&patterns, &["apps/web/app/page.tsx".into()]));
+        assert!(!matches_watch_paths(
+            &patterns,
+            &["apps/web/app/page.tsx".into()]
+        ));
         // Empty watch_paths or omitted files fail open
         assert!(matches_watch_paths(&[], &["anything.txt".into()]));
         assert!(matches_watch_paths(&patterns, &[]));

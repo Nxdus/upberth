@@ -210,6 +210,10 @@ pub async fn build_config_snapshot(
             image: app.image.clone(),
             dockerfile_path: app.dockerfile_path.clone(),
             compose_path: app.compose_path.clone(),
+            inline_compose_sha256: app
+                .inline_compose_yaml
+                .as_deref()
+                .map(crate::crypto::sha256_hex),
             healthcheck_path: app.healthcheck_path.clone(),
             container_port: app.container_port,
             domains,
@@ -297,6 +301,12 @@ pub async fn pre_deploy_diff(
             "compose_path",
             prev.compose_path,
             current_snap.compose_path,
+        );
+        compare_field(
+            &mut changed_fields,
+            "inline_compose_sha256",
+            prev.inline_compose_sha256,
+            current_snap.inline_compose_sha256,
         );
         compare_field(
             &mut changed_fields,
@@ -999,6 +1009,8 @@ mod tests {
                 image: None,
                 dockerfile_path: None,
                 compose_path: None,
+                inline_compose_yaml: None,
+                inline_compose_files_json: None,
                 healthcheck_path: None,
                 container_port: 3000,
                 webhook_secret: None,

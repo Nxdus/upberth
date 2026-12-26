@@ -571,6 +571,8 @@ pub async fn create_application(
                 .compose_path
                 .filter(|s| !s.trim().is_empty())
                 .or_else(|| Some("docker-compose.yml".into())),
+            inline_compose_yaml: None,
+            inline_compose_files_json: None,
             healthcheck_path: body
                 .healthcheck_path
                 .filter(|s| !s.trim().is_empty())
@@ -2288,7 +2290,8 @@ pub async fn dispatch_application_deploy(
         return Ok(updated);
     };
 
-    let git_token = if app.build_strategy != BuildStrategy::PrebuiltImage {
+    let is_inline_compose = app.inline_compose_yaml.is_some();
+    let git_token = if app.build_strategy != BuildStrategy::PrebuiltImage && !is_inline_compose {
         if let Some(conn_id) = app.github_connection_id {
             match crate::github::resolve_github_access_token(state, app.workspace_id, conn_id).await
             {
@@ -2345,7 +2348,7 @@ pub async fn dispatch_application_deploy(
         None
     };
 
-    let ssh_private_key = if app.build_strategy != BuildStrategy::PrebuiltImage {
+    let ssh_private_key = if app.build_strategy != BuildStrategy::PrebuiltImage && !is_inline_compose {
         if let Some(key_id) = app.git_deploy_key_id {
             crate::phase5_git::decrypt_deploy_key(state, app.workspace_id, key_id).await
         } else {
@@ -2354,6 +2357,12 @@ pub async fn dispatch_application_deploy(
     } else {
         None
     };
+
+    let inline_compose_files: Vec<upberth_protocol::InlineComposeFile> = app
+        .inline_compose_files_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
 
     let cmd = ServerMessage::Deploy(Box::new(DeployCommand {
         deployment_id: deployment.id,
@@ -2366,6 +2375,8 @@ pub async fn dispatch_application_deploy(
         image: app.image.clone(),
         dockerfile_path: app.dockerfile_path.clone(),
         compose_path: app.compose_path.clone(),
+        inline_compose: app.inline_compose_yaml.clone(),
+        inline_compose_files,
         base_dir: app.base_dir.clone(),
         compose_project,
         healthcheck_path: app.healthcheck_path.clone(),
