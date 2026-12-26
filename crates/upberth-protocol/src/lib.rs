@@ -17,6 +17,8 @@ pub enum AgentMessage {
     DeployStatus(DeployStatusUpdate),
     ReconcileRoutesAck(ReconcileRoutesResult),
     ContainerActionResult(ContainerActionResponse),
+    HostContainersResult(HostContainersResponse),
+    HostContainerControlResult(HostContainerControlResponse),
     TerminalOutput(TerminalOutputEvent),
     TerminalClosed(TerminalClosedEvent),
     ProvisionServiceResult(ProvisionServiceResponse),
@@ -47,6 +49,8 @@ pub enum ServerMessage {
         include_stopped: bool,
     },
     ContainerAction(ContainerActionCommand),
+    ListHostContainers { request_id: Uuid },
+    HostContainerControl(HostContainerControlCommand),
     TerminalOpen(TerminalOpenCommand),
     TerminalInput(TerminalInputCommand),
     TerminalClose(TerminalCloseCommand),
@@ -771,6 +775,123 @@ pub struct ContainerActionResponse {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostContainerMount {
+    pub mount_type: String,
+    pub source: String,
+    pub destination: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub rw: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostContainerPort {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_port: Option<u16>,
+    pub container_port: u16,
+    pub protocol: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostContainerInfo {
+    pub id: String,
+    pub name: String,
+    pub image: String,
+    pub state: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compose_project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compose_service: Option<String>,
+    #[serde(default)]
+    pub ports: Vec<HostContainerPort>,
+    #[serde(default)]
+    pub mounts: Vec<HostContainerMount>,
+    #[serde(default)]
+    pub is_core_protected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostContainersResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    #[serde(default)]
+    pub containers: Vec<HostContainerInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HostContainerControlAction {
+    Start,
+    Stop,
+    Restart,
+    Logs,
+    Remove,
+}
+
+impl HostContainerControlAction {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "start" => Some(Self::Start),
+            "stop" => Some(Self::Stop),
+            "restart" => Some(Self::Restart),
+            "logs" => Some(Self::Logs),
+            "remove" => Some(Self::Remove),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Restart => "restart",
+            Self::Logs => "logs",
+            Self::Remove => "remove",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HostContainerControlTarget {
+    Container { container_name: String },
+    ComposeProject { project_name: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostContainerControlCommand {
+    pub request_id: Uuid,
+    pub target: HostContainerControlTarget,
+    pub action: HostContainerControlAction,
+    #[serde(default)]
+    pub remove_volumes: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostContainerControlResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    pub output: String,
+    #[serde(default)]
+    pub removed_containers: Vec<String>,
+    #[serde(default)]
+    pub removed_volumes: Vec<String>,
+    #[serde(default)]
+    pub skipped_volumes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TerminalOpenCommand {
     pub session_id: Uuid,
@@ -1232,5 +1353,108 @@ mod tests {
         let proxy_parsed: ServerMessage =
             serde_json::from_str(&serde_json::to_string(&proxy).unwrap()).unwrap();
         assert_eq!(proxy, proxy_parsed);
+    }
+
+    #[test]
+    fn host_container_messages_roundtrip_serde() {
+        assert_eq!(PROTOCOL_VERSION, 1);
+        let req_id = Uuid::new_v4();
+
+        let list = ServerMessage::ListHostContainers { request_id: req_id };
+        let list_parsed: ServerMessage =
+            serde_json::from_str(&serde_json::to_string(&list).unwrap()).unwrap();
+        assert_eq!(list, list_parsed);
+
+        let list_resp = AgentMessage::HostContainersResult(HostContainersResponse {
+            request_id: req_id,
+            success: true,
+            containers: vec![HostContainerInfo {
+                id: "abc123def456".into(),
+                name: "langkruabiz-app-cb6b2626-seaweedfs-1".into(),
+                image: "chrislusf/seaweedfs:latest".into(),
+                state: "running".into(),
+                status: "Up 9 hours (healthy)".into(),
+                health: Some("healthy".into()),
+                created_at: Some("2026-12-26T09:00:00Z".into()),
+                compose_project: Some("langkruabiz-app-cb6b2626".into()),
+                compose_service: Some("seaweedfs".into()),
+                ports: vec![HostContainerPort {
+                    host_ip: Some("0.0.0.0".into()),
+                    host_port: Some(8333),
+                    container_port: 8333,
+                    protocol: "tcp".into(),
+                }],
+                mounts: vec![
+                    HostContainerMount {
+                        mount_type: "bind".into(),
+                        source: "/data/langkruabiz-seaweedfs".into(),
+                        destination: "/data".into(),
+                        name: None,
+                        rw: true,
+                    },
+                    HostContainerMount {
+                        mount_type: "volume".into(),
+                        source: "/var/lib/docker/volumes/pg_data/_data".into(),
+                        destination: "/var/lib/postgresql/data".into(),
+                        name: Some("pg_data".into()),
+                        rw: true,
+                    },
+                ],
+                is_core_protected: false,
+            }],
+            error: None,
+        });
+        let list_resp_parsed: AgentMessage =
+            serde_json::from_str(&serde_json::to_string(&list_resp).unwrap()).unwrap();
+        assert_eq!(list_resp, list_resp_parsed);
+
+        let ctrl_container = ServerMessage::HostContainerControl(HostContainerControlCommand {
+            request_id: req_id,
+            target: HostContainerControlTarget::Container {
+                container_name: "langkrua-app-8fd9b833".into(),
+            },
+            action: HostContainerControlAction::Stop,
+            remove_volumes: false,
+        });
+        let ctrl_parsed: ServerMessage =
+            serde_json::from_str(&serde_json::to_string(&ctrl_container).unwrap()).unwrap();
+        assert_eq!(ctrl_container, ctrl_parsed);
+
+        let raw_default_remove = serde_json::json!({
+            "type": "host_container_control",
+            "payload": {
+                "request_id": req_id,
+                "target": {
+                    "kind": "compose_project",
+                    "project_name": "langkruabiz-app-cb6b2626"
+                },
+                "action": "remove"
+            }
+        });
+        let parsed_default: ServerMessage = serde_json::from_value(raw_default_remove).unwrap();
+        assert_eq!(
+            parsed_default,
+            ServerMessage::HostContainerControl(HostContainerControlCommand {
+                request_id: req_id,
+                target: HostContainerControlTarget::ComposeProject {
+                    project_name: "langkruabiz-app-cb6b2626".into(),
+                },
+                action: HostContainerControlAction::Remove,
+                remove_volumes: false,
+            })
+        );
+
+        let ctrl_resp = AgentMessage::HostContainerControlResult(HostContainerControlResponse {
+            request_id: req_id,
+            success: true,
+            output: "Removed 4 containers".into(),
+            removed_containers: vec!["langkruabiz-app-cb6b2626-seaweedfs-1".into()],
+            removed_volumes: vec!["langkruabiz-app-cb6b2626_postgres_data".into()],
+            skipped_volumes: vec!["shared_vol".into()],
+            error: None,
+        });
+        let ctrl_resp_parsed: AgentMessage =
+            serde_json::from_str(&serde_json::to_string(&ctrl_resp).unwrap()).unwrap();
+        assert_eq!(ctrl_resp, ctrl_resp_parsed);
     }
 }
