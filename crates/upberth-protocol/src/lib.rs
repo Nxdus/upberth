@@ -28,6 +28,8 @@ pub enum AgentMessage {
     TailscaleControlResult(TailscaleControlResponse),
     AppTailscaleSidecarResult(AppTailscaleSidecarResponse),
     AgentUpdateResult(AgentUpdateResponse),
+    ExecTaskResult(ExecTaskResponse),
+    VolumeBackupResult(BackupRunResponse),
 }
 
 /// Messages sent from `upberth-server` to a connected `upberth-agent`.
@@ -57,6 +59,8 @@ pub enum ServerMessage {
     TailscaleControl(TailscaleControlCommand),
     AppTailscaleSidecar(AppTailscaleSidecarCommand),
     UpdateAgent(AgentUpdateCommand),
+    ExecTask(ExecTaskCommand),
+    RunVolumeBackup(Box<VolumeBackupCommand>),
     Error { code: String, message: String },
 }
 
@@ -190,9 +194,25 @@ pub struct HostMetrics {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fans: Vec<FanSensor>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpus: Vec<GpuSensor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lan_ips: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tailscale: Option<TailscaleStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GpuSensor {
+    pub index: u32,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utilization_percent: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_used_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_total_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_celsius: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -201,6 +221,8 @@ pub enum BuildStrategy {
     Dockerfile,
     Compose,
     PrebuiltImage,
+    Nixpacks,
+    Railpack,
 }
 
 impl BuildStrategy {
@@ -209,6 +231,8 @@ impl BuildStrategy {
             Self::Dockerfile => "dockerfile",
             Self::Compose => "compose",
             Self::PrebuiltImage => "prebuilt_image",
+            Self::Nixpacks => "nixpacks",
+            Self::Railpack => "railpack",
         }
     }
 
@@ -217,6 +241,8 @@ impl BuildStrategy {
             "dockerfile" => Some(Self::Dockerfile),
             "compose" => Some(Self::Compose),
             "prebuilt_image" => Some(Self::PrebuiltImage),
+            "nixpacks" => Some(Self::Nixpacks),
+            "railpack" => Some(Self::Railpack),
             _ => None,
         }
     }
@@ -263,6 +289,32 @@ pub struct DeployCommand {
     pub docker_network: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_networks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry_auth: Option<RegistryAuthSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_private_key: Option<String>,
+    #[serde(default)]
+    pub gpu_passthrough: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_device_path: Option<String>,
+}
+
+/// Ephemeral container registry credentials sent to an agent only during a single deploy pull.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RegistryAuthSpec {
+    pub server: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for RegistryAuthSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegistryAuthSpec")
+            .field("server", &self.server)
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -756,6 +808,11 @@ pub enum ManagedServiceKind {
     Postgres,
     Redis,
     Seaweedfs,
+    Mysql,
+    Mariadb,
+    Mongodb,
+    Valkey,
+    Meilisearch,
 }
 
 impl ManagedServiceKind {
@@ -764,6 +821,11 @@ impl ManagedServiceKind {
             Self::Postgres => "postgres",
             Self::Redis => "redis",
             Self::Seaweedfs => "seaweedfs",
+            Self::Mysql => "mysql",
+            Self::Mariadb => "mariadb",
+            Self::Mongodb => "mongodb",
+            Self::Valkey => "valkey",
+            Self::Meilisearch => "meilisearch",
         }
     }
 
@@ -772,6 +834,11 @@ impl ManagedServiceKind {
             "postgres" => Some(Self::Postgres),
             "redis" => Some(Self::Redis),
             "seaweedfs" => Some(Self::Seaweedfs),
+            "mysql" => Some(Self::Mysql),
+            "mariadb" => Some(Self::Mariadb),
+            "mongodb" => Some(Self::Mongodb),
+            "valkey" => Some(Self::Valkey),
+            "meilisearch" => Some(Self::Meilisearch),
             _ => None,
         }
     }
@@ -781,6 +848,11 @@ impl ManagedServiceKind {
             Self::Postgres => 5432,
             Self::Redis => 6379,
             Self::Seaweedfs => 8333,
+            Self::Mysql => 3306,
+            Self::Mariadb => 3306,
+            Self::Mongodb => 27017,
+            Self::Valkey => 6379,
+            Self::Meilisearch => 7700,
         }
     }
 
@@ -789,8 +861,39 @@ impl ManagedServiceKind {
             Self::Postgres => "postgres:17-alpine",
             Self::Redis => "redis:7-alpine",
             Self::Seaweedfs => "chrislusf/seaweedfs:latest",
+            Self::Mysql => "mysql:8.4",
+            Self::Mariadb => "mariadb:11",
+            Self::Mongodb => "mongo:8",
+            Self::Valkey => "valkey/valkey:8-alpine",
+            Self::Meilisearch => "getmeili/meilisearch:v1.12",
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExecTaskCommand {
+    pub run_id: Uuid,
+    pub container_name: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExecTaskResponse {
+    pub run_id: Uuid,
+    pub success: bool,
+    pub exit_code: Option<i32>,
+    pub output: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VolumeBackupCommand {
+    pub run_id: Uuid,
+    pub volume_name: String,
+    pub object_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -976,6 +1079,7 @@ mod tests {
                     critical_celsius: Some(100.0),
                 }],
                 fans: vec![],
+                gpus: vec![],
                 lan_ips: vec!["192.168.1.50".into()],
                 tailscale: Some(TailscaleStatus {
                     installed: true,
@@ -1040,6 +1144,10 @@ mod tests {
             resource_limits: None,
             docker_network: Some("upberth-proj-abcdef123456".into()),
             extra_networks: vec![],
+            registry_auth: None,
+            ssh_private_key: None,
+            gpu_passthrough: false,
+            gpu_device_path: None,
         }));
 
         let json = serde_json::to_string(&deploy).expect("serialize DeployCommand");

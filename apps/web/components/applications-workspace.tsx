@@ -6,6 +6,7 @@ import {
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  LayersIcon,
   LayoutTemplateIcon,
   MoreHorizontalIcon,
   PencilIcon,
@@ -16,6 +17,7 @@ import {
 
 import { AppDetailPanel } from "@/components/app-detail-panel"
 import { AppTemplatesDialog } from "@/components/app-templates-dialog"
+import { ProjectEnvironmentsDialog } from "@/components/project-environments-dialog"
 import { StatusSkeleton, TableCardSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -29,6 +31,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -72,6 +75,7 @@ import { toast } from "@/components/ui/toast"
 import type {
   ApplicationRecord,
   DeploymentRecord,
+  EnvironmentRecord,
   ProjectRecord,
 } from "@/lib/api-types"
 import type { NodeSnapshot } from "@/lib/control-plane"
@@ -376,6 +380,9 @@ export function ApplicationsWorkspace({
   const [deleteError, setDeleteError] = React.useState<string | null>(null)
   const [deleting, setDeleting] = React.useState(false)
   const [templatesOpen, setTemplatesOpen] = React.useState(false)
+  const [environmentsOpen, setEnvironmentsOpen] = React.useState(false)
+  const [projectEnvs, setProjectEnvs] = React.useState<EnvironmentRecord[]>([])
+  const [envFilter, setEnvFilter] = React.useState<string>("all")
   const selectedApp = apps.find((a) => a.id === selectedAppId) ?? null
   const effectiveProjectId =
     selectedApp?.project_id ?? selectedProjectId ?? projects[0]?.id ?? null
@@ -383,8 +390,38 @@ export function ApplicationsWorkspace({
     projects.find((p) => p.id === effectiveProjectId) ?? null
 
   const projectApps = selectedProject
-    ? apps.filter((a) => a.project_id === selectedProject.id)
+    ? apps.filter(
+        (a) =>
+          a.project_id === selectedProject.id &&
+          (envFilter === "all" || a.environment_id === envFilter)
+      )
     : []
+
+  const envNameById = React.useMemo(() => {
+    const map = new Map<string, string>()
+    for (const e of projectEnvs) map.set(e.id, e.name)
+    return map
+  }, [projectEnvs])
+
+  React.useEffect(() => {
+    if (!selectedProject) return
+    let active = true
+    fetch(`/api/upberth/projects/${selectedProject.id}/environments`, {
+      cache: "no-store",
+    })
+      .then((r) =>
+        r.ok
+          ? (r.json() as Promise<{ environments: EnvironmentRecord[] }>)
+          : null
+      )
+      .then((data) => {
+        if (active && data) setProjectEnvs(data.environments ?? [])
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [selectedProject])
 
   const telemetryById = useProjectAppTelemetry(
     projectApps,
@@ -488,6 +525,16 @@ export function ApplicationsWorkspace({
               <FolderPlusIcon data-icon="inline-start" />
               New Project
             </Button>
+            {selectedProject && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setEnvironmentsOpen(true)}
+              >
+                <LayersIcon data-icon="inline-start" />
+                Environments
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -690,6 +737,7 @@ export function ApplicationsWorkspace({
                       null)
                     : null
                 }
+                nodes={nodes}
                 nodeName={
                   selectedApp.node_id
                     ? (nodeNameById.get(selectedApp.node_id) ?? null)
@@ -700,14 +748,37 @@ export function ApplicationsWorkspace({
               />
             ) : selectedProject ? (
               <>
-                <div className="flex min-w-0 flex-col gap-1">
-                  <h2 className="truncate font-heading text-base font-semibold tracking-tight">
-                    {selectedProject.name}
-                  </h2>
-                  {selectedProject.description && (
-                    <p className="text-xs text-muted-foreground">
-                      {selectedProject.description}
-                    </p>
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <h2 className="truncate font-heading text-base font-semibold tracking-tight">
+                      {selectedProject.name}
+                    </h2>
+                    {selectedProject.description && (
+                      <p className="text-xs text-muted-foreground">
+                        {selectedProject.description}
+                      </p>
+                    )}
+                  </div>
+                  {projectEnvs.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Button
+                        size="xs"
+                        variant={envFilter === "all" ? "default" : "outline"}
+                        onClick={() => setEnvFilter("all")}
+                      >
+                        All
+                      </Button>
+                      {projectEnvs.map((env) => (
+                        <Button
+                          key={env.id}
+                          size="xs"
+                          variant={envFilter === env.id ? "default" : "outline"}
+                          onClick={() => setEnvFilter(env.id)}
+                        >
+                          {env.name}
+                        </Button>
+                      ))}
+                    </div>
                   )}
                 </div>
 
@@ -779,16 +850,23 @@ export function ApplicationsWorkspace({
                               >
                                 <TableCell className="font-medium">
                                   <div className="flex min-w-0 flex-col">
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation()
-                                        onSelectApp(app)
-                                      }}
-                                      className="w-fit rounded-none text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-                                    >
-                                      {app.name}
-                                    </button>
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          onSelectApp(app)
+                                        }}
+                                        className="w-fit rounded-none text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                                      >
+                                        {app.name}
+                                      </button>
+                                      {projectEnvs.length > 1 && envNameById.get(app.environment_id) && (
+                                        <Badge variant="outline" className="text-[10px]">
+                                          {envNameById.get(app.environment_id)}
+                                        </Badge>
+                                      )}
+                                    </div>
                                     <span className="truncate font-mono text-xs font-normal text-muted-foreground sm:hidden">
                                       :{app.container_port}
                                     </span>
@@ -958,6 +1036,12 @@ export function ApplicationsWorkspace({
           onRefreshApps?.()
           onSelectApp(res.application)
         }}
+      />
+
+      <ProjectEnvironmentsDialog
+        open={environmentsOpen}
+        onOpenChange={setEnvironmentsOpen}
+        project={selectedProject}
       />
     </div>
   )

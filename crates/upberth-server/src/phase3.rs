@@ -108,8 +108,18 @@ pub async fn create_service(
         ManagedServiceKind::Postgres => {
             format!("postgresql://{username}:{password}@127.0.0.1:{host_port}/{database_name}")
         }
-        ManagedServiceKind::Redis => format!("redis://:{password}@127.0.0.1:{host_port}"),
-        ManagedServiceKind::Seaweedfs => format!("http://127.0.0.1:{host_port}"),
+        ManagedServiceKind::Redis | ManagedServiceKind::Valkey => {
+            format!("redis://:{password}@127.0.0.1:{host_port}")
+        }
+        ManagedServiceKind::Seaweedfs | ManagedServiceKind::Meilisearch => {
+            format!("http://127.0.0.1:{host_port}")
+        }
+        ManagedServiceKind::Mysql | ManagedServiceKind::Mariadb => {
+            format!("mysql://{username}:{password}@127.0.0.1:{host_port}/{database_name}")
+        }
+        ManagedServiceKind::Mongodb => {
+            format!("mongodb://{username}:{password}@127.0.0.1:{host_port}/{database_name}?authSource=admin")
+        }
     };
 
     let cred_aad = format!("{}:{}:svc_cred", sess.workspace.id, id);
@@ -211,13 +221,25 @@ pub(crate) fn build_service_uris(
             format!("postgresql://{username}:{password}@127.0.0.1:{host_port}/{database_name}"),
             format!("postgresql://{username}:{password}@{container_name}:5432/{database_name}"),
         ),
-        ManagedServiceKind::Redis => (
+        ManagedServiceKind::Redis | ManagedServiceKind::Valkey => (
             format!("redis://:{password}@127.0.0.1:{host_port}"),
             format!("redis://:{password}@{container_name}:6379"),
         ),
         ManagedServiceKind::Seaweedfs => (
             format!("http://127.0.0.1:{host_port}"),
             format!("http://{container_name}:8333"),
+        ),
+        ManagedServiceKind::Mysql | ManagedServiceKind::Mariadb => (
+            format!("mysql://{username}:{password}@127.0.0.1:{host_port}/{database_name}"),
+            format!("mysql://{username}:{password}@{container_name}:3306/{database_name}"),
+        ),
+        ManagedServiceKind::Mongodb => (
+            format!("mongodb://{username}:{password}@127.0.0.1:{host_port}/{database_name}?authSource=admin"),
+            format!("mongodb://{username}:{password}@{container_name}:27017/{database_name}?authSource=admin"),
+        ),
+        ManagedServiceKind::Meilisearch => (
+            format!("http://127.0.0.1:{host_port}"),
+            format!("http://{container_name}:7700"),
         ),
     }
 }
@@ -1929,6 +1951,7 @@ mod tests {
             max_temperature_celsius: Some(82.5),
             temperatures: vec![],
             fans: vec![],
+            gpus: vec![],
             lan_ips: vec![],
             tailscale: None,
         };

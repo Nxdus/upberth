@@ -126,6 +126,7 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
   "team",
   "security",
   "git",
+  "registries",
   "domains",
   "keys",
   "audit",

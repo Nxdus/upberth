@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { UptimeChecksPanel } from "@/components/uptime-checks-panel"
 import {
   ActivityIcon,
   AlertTriangleIcon,
@@ -1243,8 +1244,17 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
               <BellIcon data-icon="inline-start" />
               Channels
             </TabsTrigger>
+            <TabsTrigger value="uptime" className="px-2">
+              <ActivityIcon data-icon="inline-start" />
+              Uptime
+            </TabsTrigger>
           </TabsList>
         </div>
+
+        {/* UPTIME TAB */}
+        <TabsContent value="uptime">
+          <UptimeChecksPanel />
+        </TabsContent>
 
         {/* METRICS TAB */}
         <TabsContent value="metrics">

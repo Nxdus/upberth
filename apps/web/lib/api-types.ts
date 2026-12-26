@@ -29,7 +29,12 @@ export interface ProjectRecord {
   created_at: string
 }
 
-export type BuildStrategy = "dockerfile" | "compose" | "prebuilt_image"
+export type BuildStrategy =
+  | "dockerfile"
+  | "compose"
+  | "prebuilt_image"
+  | "nixpacks"
+  | "railpack"
 
 export interface ApplicationRecord {
   id: string
@@ -58,7 +63,141 @@ export interface ApplicationRecord {
   pids_limit?: number | null
   base_dir?: string | null
   watch_paths?: string[]
+  registry_id?: string | null
+  git_provider?: string | null
+  git_deploy_key_id?: string | null
+  gpu_passthrough?: boolean
+  gpu_device_path?: string | null
   created_at: string
+}
+
+export interface CronJobRecord {
+  id: string
+  workspace_id: string
+  application_id: string
+  name: string
+  schedule_cron: string
+  command: string
+  enabled: boolean
+  last_run_at: string | null
+  last_status: string | null
+  created_at: string
+}
+
+export interface CronJobRunRecord {
+  id: string
+  workspace_id: string
+  job_id: string
+  application_id: string
+  status: string
+  exit_code: number | null
+  output: string
+  error_message: string | null
+  started_at: string
+  finished_at: string | null
+}
+
+export interface UptimeCheckRecord {
+  id: string
+  workspace_id: string
+  application_id: string | null
+  name: string
+  url: string
+  interval_secs: number
+  timeout_secs: number
+  expected_status: number
+  ssl_alert_days: number
+  enabled: boolean
+  last_status: string
+  last_status_code: number | null
+  last_latency_ms: number | null
+  last_ssl_days_remaining: number | null
+  last_error: string | null
+  last_checked_at: string | null
+  created_at: string
+}
+
+export interface VolumeBackupPolicyRecord {
+  id: string
+  workspace_id: string
+  application_id: string
+  volume_id: string
+  name: string
+  schedule_cron: string
+  retention_count: number
+  s3_endpoint: string | null
+  s3_bucket: string
+  s3_prefix: string
+  enabled: boolean
+  created_at: string
+}
+
+export interface VolumeBackupRunRecord {
+  id: string
+  workspace_id: string
+  policy_id: string
+  application_id: string
+  volume_id: string
+  status: string
+  object_key: string
+  local_path: string | null
+  size_bytes: number
+  sha256: string | null
+  error_message: string | null
+  started_at: string
+  finished_at: string | null
+}
+
+export interface FanCurvePoint {
+  temp_c: number
+  duty_percent: number
+}
+
+export interface NodeFanCurveRecord {
+  id: string
+  workspace_id: string
+  node_id: string
+  fan_id: string
+  enabled: boolean
+  points: FanCurvePoint[]
+  updated_at: string
+}
+
+export interface GitDeployKeyPublic {
+  id: string
+  workspace_id: string
+  name: string
+  provider: string
+  public_key_hint: string
+  created_at: string
+}
+
+export interface EnvironmentRecord {
+  id: string
+  project_id: string
+  name: string
+  created_at: string
+}
+
+export interface ContainerRegistryPublic {
+  id: string
+  workspace_id: string
+  name: string
+  server: string
+  username: string
+  created_at: string
+  updated_at: string
+}
+
+export interface SharedEnvVarPublic {
+  id: string
+  project_id: string
+  environment_id: string | null
+  key: string
+  value: string | null
+  is_build_time: boolean
+  is_secret: boolean
+  updated_at: string
 }
 
 export interface TemplateVolumeSpec {
@@ -302,7 +441,15 @@ export interface RotateWebhookResponse {
   secret: string
 }
 
-export type ManagedServiceKind = "postgres" | "redis" | "seaweedfs"
+export type ManagedServiceKind =
+  | "postgres"
+  | "redis"
+  | "seaweedfs"
+  | "mysql"
+  | "mariadb"
+  | "mongodb"
+  | "valkey"
+  | "meilisearch"
 
 export interface ManagedServiceRecord {
   id: string

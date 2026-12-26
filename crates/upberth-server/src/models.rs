@@ -44,6 +44,57 @@ pub struct ProjectRecord {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvironmentRecord {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContainerRegistryPublic {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub name: String,
+    pub server: String,
+    pub username: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ContainerRegistryWithSecret {
+    pub public: ContainerRegistryPublic,
+    pub secret: EncryptedSecret,
+}
+
+#[derive(Debug, Clone)]
+pub struct SharedEnvVarRow {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub project_id: Uuid,
+    pub environment_id: Option<Uuid>,
+    pub key: String,
+    pub ciphertext: Vec<u8>,
+    pub nonce: Vec<u8>,
+    pub is_build_time: bool,
+    pub is_secret: bool,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SharedEnvVarPublic {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub environment_id: Option<Uuid>,
+    pub key: String,
+    pub value: Option<String>,
+    pub is_build_time: bool,
+    pub is_secret: bool,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApplicationRecord {
     pub id: Uuid,
     pub workspace_id: Uuid,
@@ -76,6 +127,16 @@ pub struct ApplicationRecord {
     pub base_dir: Option<String>,
     #[serde(default)]
     pub watch_paths: Vec<String>,
+    #[serde(default)]
+    pub registry_id: Option<Uuid>,
+    #[serde(default)]
+    pub git_provider: Option<String>,
+    #[serde(default)]
+    pub git_deploy_key_id: Option<Uuid>,
+    #[serde(default)]
+    pub gpu_passthrough: bool,
+    #[serde(default)]
+    pub gpu_device_path: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -135,6 +196,8 @@ pub struct ReleaseConfigSnapshot {
     pub base_dir: Option<String>,
     #[serde(default)]
     pub watch_paths: Vec<String>,
+    #[serde(default)]
+    pub registry_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

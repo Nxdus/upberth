@@ -174,21 +174,101 @@ async fn run_pipeline(
             .await?;
             (tag, Some(container_name))
         }
+        BuildStrategy::Nixpacks | BuildStrategy::Railpack => {
+            let repo_dir = clone_git_repo(cmd, &build_root, out_tx, seq).await?;
+            let build_dir = resolve_build_dir(&repo_dir, cmd.base_dir.as_deref())?;
+            let tag = format!("upberth/{}:{short_id}", cmd.app_slug);
+            let builder = if cmd.strategy == BuildStrategy::Railpack {
+                "railpack"
+            } else {
+                "nixpacks"
+            };
+            let mut args = vec!["build".to_string(), ".".to_string(), "--name".to_string(), tag.clone()];
+            if cmd.no_cache && builder == "nixpacks" {
+                args.push("--no-cache".into());
+            }
+            for (k, v) in &cmd.build_env {
+                args.push("--env".into());
+                args.push(format!("{k}={v}"));
+            }
+            emit_log(
+                out_tx,
+                cmd.deployment_id,
+                seq,
+                LogStream::System,
+                format!("Building with zero-config builder `{builder}`"),
+            );
+            run_streaming(builder, &args, Some(&build_dir), cmd.deployment_id, out_tx, seq).await?;
+
+            let container_name = format!("{}{preview_suffix}-{short_id}", cmd.app_slug);
+            start_and_cutover_container(
+                cmd,
+                &tag,
+                &container_name,
+                &env_file,
+                data_dir,
+                caddy_admin_url,
+                out_tx,
+                seq,
+            )
+            .await?;
+            (tag, Some(container_name))
+        }
         BuildStrategy::PrebuiltImage => {
             let image = cmd
                 .image
                 .as_deref()
                 .ok_or_else(|| "Prebuilt image strategy requires `image`".to_string())?;
             if !image.starts_with("upberth/") {
-                run_streaming(
-                    "docker",
-                    &["pull".into(), image.into()],
-                    None,
-                    cmd.deployment_id,
-                    out_tx,
-                    seq,
-                )
-                .await?;
+                if let Some(auth) = &cmd.registry_auth {
+                    let auth_dir = build_root.join(".docker-auth");
+                    std::fs::create_dir_all(&auth_dir)
+                        .map_err(|e| format!("Failed creating temp docker auth dir: {e}"))?;
+                    emit_log(
+                        out_tx,
+                        cmd.deployment_id,
+                        seq,
+                        LogStream::System,
+                        format!(
+                            "Authenticating pull with registry {} as {}",
+                            auth.server, auth.username
+                        ),
+                    );
+                    let login_res = docker_login_with_config(
+                        &auth_dir,
+                        &auth.server,
+                        &auth.username,
+                        &auth.password,
+                    )
+                    .await;
+                    let pull_res = match login_res {
+                        Ok(()) => {
+                            let cfg = auth_dir.to_string_lossy().to_string();
+                            run_streaming(
+                                "docker",
+                                &["--config".into(), cfg, "pull".into(), image.into()],
+                                None,
+                                cmd.deployment_id,
+                                out_tx,
+                                seq,
+                            )
+                            .await
+                        }
+                        Err(err) => Err(err),
+                    };
+                    let _ = std::fs::remove_dir_all(&auth_dir);
+                    pull_res?;
+                } else {
+                    run_streaming(
+                        "docker",
+                        &["pull".into(), image.into()],
+                        None,
+                        cmd.deployment_id,
+                        out_tx,
+                        seq,
+                    )
+                    .await?;
+                }
             }
 
             let container_name = format!("{}{preview_suffix}-{short_id}", cmd.app_slug);
@@ -312,7 +392,35 @@ async fn clone_git_repo(
 
     let mut extra_env: Vec<(String, String)> = vec![("GIT_TERMINAL_PROMPT".into(), "0".into())];
     let mut redact: Vec<String> = Vec::new();
-    if let Some(token) = cmd.git_token.as_deref().filter(|t| !t.trim().is_empty()) {
+    let mut temp_ssh_key: Option<PathBuf> = None;
+    if let Some(ssh_key) = cmd.ssh_private_key.as_deref().filter(|k| !k.trim().is_empty()) {
+        let key_path = build_root.join(".upberth_deploy_key");
+        let normalized = if ssh_key.ends_with('\n') {
+            ssh_key.to_string()
+        } else {
+            format!("{ssh_key}\n")
+        };
+        std::fs::write(&key_path, normalized)
+            .map_err(|e| format!("Failed writing temporary SSH deploy key: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600));
+        }
+        let key_str = key_path.to_string_lossy().replace('\\', "/");
+        extra_env.push((
+            "GIT_SSH_COMMAND".into(),
+            format!("ssh -i \"{key_str}\" -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes"),
+        ));
+        temp_ssh_key = Some(key_path);
+        emit_log(
+            out_tx,
+            cmd.deployment_id,
+            seq,
+            LogStream::System,
+            "Authenticating Git clone with SSH deploy key".into(),
+        );
+    } else if let Some(token) = cmd.git_token.as_deref().filter(|t| !t.trim().is_empty()) {
         let encoded = BASE64.encode(format!("x-access-token:{token}"));
         extra_env.push(("GIT_CONFIG_COUNT".into(), "1".into()));
         extra_env.push(("GIT_CONFIG_KEY_0".into(), "http.extraheader".into()));
@@ -331,7 +439,7 @@ async fn clone_git_repo(
         );
     }
 
-    run_streaming_with_env(
+    let res = run_streaming_with_env(
         "git",
         &args,
         None,
@@ -341,7 +449,11 @@ async fn clone_git_repo(
         out_tx,
         seq,
     )
-    .await?;
+    .await;
+    if let Some(key_path) = temp_ssh_key {
+        let _ = std::fs::remove_file(key_path);
+    }
+    res?;
     Ok(repo_dir)
 }
 
@@ -490,6 +602,20 @@ fn build_container_run_args(
     for vol_arg in volume_args {
         run_args.push("-v".to_string());
         run_args.push(vol_arg.clone());
+    }
+
+    if cmd.gpu_passthrough {
+        run_args.push("--gpus".to_string());
+        run_args.push("all".to_string());
+    }
+    if let Some(device_path) = cmd
+        .gpu_device_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        run_args.push("--device".to_string());
+        run_args.push(device_path.to_string());
     }
 
     run_args.push(image.to_string());
@@ -837,6 +963,50 @@ fn redact_line(mut line: String, secrets: &[String]) -> String {
     line
 }
 
+async fn docker_login_with_config(
+    auth_dir: &Path,
+    server: &str,
+    username: &str,
+    password: &str,
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut child = Command::new("docker")
+        .args([
+            "--config",
+            &auth_dir.to_string_lossy(),
+            "login",
+            server,
+            "--username",
+            username,
+            "--password-stdin",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed starting docker login: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(password.as_bytes())
+            .await
+            .map_err(|e| format!("Failed writing registry credentials to stdin: {e}"))?;
+        let _ = stdin.shutdown().await;
+    }
+
+    let output = child
+        .wait_with_output()
+        .await
+        .map_err(|e| format!("Failed waiting for docker login: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let sanitized = stderr.replace(password, "[REDACTED]");
+        return Err(format!("docker login {server} failed: {}", sanitized.trim()));
+    }
+    Ok(())
+}
+
 fn write_env_file(
     path: &Path,
     env: &std::collections::BTreeMap<String, String>,
@@ -929,6 +1099,10 @@ mod tests {
             }),
             docker_network: Some("upberth-proj-0123456789ab".into()),
             extra_networks: vec![],
+            registry_auth: None,
+            ssh_private_key: None,
+            gpu_passthrough: true,
+            gpu_device_path: Some("/dev/dri".into()),
         };
 
         let args = build_container_run_args(
@@ -938,6 +1112,8 @@ mod tests {
             Path::new("/tmp/.env"),
             &["upberth_app_my-app_uploads:/var/data".into()],
         );
+        assert!(args.windows(2).any(|w| w == ["--gpus", "all"]));
+        assert!(args.windows(2).any(|w| w == ["--device", "/dev/dri"]));
         assert!(args.windows(2).any(|w| w == ["--network", "upberth-proj-0123456789ab"]));
         assert!(args.windows(2).any(|w| w == ["--memory", "512m"]));
         assert!(args.windows(2).any(|w| w == ["--cpus", "1.5"]));
@@ -982,6 +1158,10 @@ mod tests {
             resource_limits: None,
             docker_network: None,
             extra_networks: vec![],
+            registry_auth: None,
+            ssh_private_key: None,
+            gpu_passthrough: false,
+            gpu_device_path: None,
         };
         let resolved = resolve_volume_specs(&cmd, Path::new(".")).unwrap();
         assert_eq!(resolved[0].0, "upberth_app_blog_app_data_dir:/data:ro");

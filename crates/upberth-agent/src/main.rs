@@ -316,6 +316,21 @@ async fn run_session(
                                     let _ = tx.send(AgentMessage::BackupRestoreResult(res));
                                 });
                             }
+                            Ok(ServerMessage::ExecTask(cmd)) => {
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = ops::run_exec_task(cmd).await;
+                                    let _ = tx.send(AgentMessage::ExecTaskResult(res));
+                                });
+                            }
+                            Ok(ServerMessage::RunVolumeBackup(cmd)) => {
+                                let tx = out_tx.clone();
+                                let dir = cfg.data_dir.clone();
+                                tokio::spawn(async move {
+                                    let res = ops::run_volume_backup(*cmd, &dir).await;
+                                    let _ = tx.send(AgentMessage::VolumeBackupResult(res));
+                                });
+                            }
                             Ok(ServerMessage::DockerPrune(cmd)) => {
                                 let tx = out_tx.clone();
                                 tokio::spawn(async move {

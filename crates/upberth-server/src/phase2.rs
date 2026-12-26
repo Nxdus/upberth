@@ -43,6 +43,12 @@ pub struct UpdateApplicationRequest {
     pub pids_limit: Option<Option<i32>>,
     pub base_dir: Option<Option<String>>,
     pub watch_paths: Option<Vec<String>>,
+    pub registry_id: Option<Option<Uuid>>,
+    pub environment_id: Option<Uuid>,
+    pub git_provider: Option<String>,
+    pub git_deploy_key_id: Option<Option<Uuid>>,
+    pub gpu_passthrough: Option<bool>,
+    pub gpu_device_path: Option<Option<String>>,
 }
 
 pub async fn update_application(
@@ -111,6 +117,40 @@ pub async fn update_application(
         out
     });
 
+    if let Some(Some(rid)) = body.registry_id {
+        let reg = state
+            .repo
+            .get_registry_with_secret(sess.workspace.id, rid)
+            .await
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        if reg.is_none() {
+            return Err(err_json(StatusCode::BAD_REQUEST, "Container registry not found"));
+        }
+    }
+    if let Some(eid) = body.environment_id {
+        let app = state
+            .repo
+            .get_application(sess.workspace.id, app_id)
+            .await
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+            .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
+        let envs = state
+            .repo
+            .list_environments(sess.workspace.id, app.project_id)
+            .await
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        if !envs.iter().any(|e| e.id == eid) {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "Environment does not belong to this application's project",
+            ));
+        }
+    }
+
+    let gpu_device_path = body.gpu_device_path.map(|opt| {
+        opt.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    });
+
     let updated = state
         .repo
         .update_application(
@@ -127,6 +167,12 @@ pub async fn update_application(
             body.pids_limit,
             base_dir,
             watch_paths,
+            body.registry_id,
+            body.environment_id,
+            body.git_provider,
+            body.git_deploy_key_id,
+            body.gpu_passthrough,
+            gpu_device_path,
         )
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
@@ -173,6 +219,7 @@ pub async fn build_config_snapshot(
             volumes,
             base_dir: app.base_dir.clone(),
             watch_paths: app.watch_paths.clone(),
+            registry_id: app.registry_id,
         },
         env_keys,
     ))
@@ -304,6 +351,12 @@ pub async fn pre_deploy_diff(
             "watch_paths",
             Some(prev.watch_paths.join(", ")),
             Some(current_snap.watch_paths.join(", ")),
+        );
+        compare_field(
+            &mut changed_fields,
+            "registry_id",
+            prev.registry_id.map(|id| id.to_string()),
+            current_snap.registry_id.map(|id| id.to_string()),
         );
     }
 
@@ -476,9 +529,13 @@ pub struct CreateServiceLinkRequest {
 
 fn default_env_key_for_service(kind: ManagedServiceKind) -> &'static str {
     match kind {
-        ManagedServiceKind::Postgres => "DATABASE_URL",
-        ManagedServiceKind::Redis => "REDIS_URL",
+        ManagedServiceKind::Postgres
+        | ManagedServiceKind::Mysql
+        | ManagedServiceKind::Mariadb => "DATABASE_URL",
+        ManagedServiceKind::Mongodb => "MONGODB_URI",
+        ManagedServiceKind::Redis | ManagedServiceKind::Valkey => "REDIS_URL",
         ManagedServiceKind::Seaweedfs => "S3_ENDPOINT",
+        ManagedServiceKind::Meilisearch => "MEILISEARCH_URL",
     }
 }
 

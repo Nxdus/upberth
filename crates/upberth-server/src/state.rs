@@ -17,6 +17,7 @@ use crate::{
     domains::DomainStore,
     github::{GitHubStore, PendingManifestState},
     ops_store::OpsStore,
+    phase5_ops::Phase5Store,
     repo::Repository,
     tailscale_sidecar::TailscaleSidecarStore,
     team_store::{AuditLogRecord, TeamStore},
@@ -81,6 +82,7 @@ pub struct AppState {
     pub domains: DomainStore,
     pub sidecars: TailscaleSidecarStore,
     pub updates: UpdateStore,
+    pub phase5: Phase5Store,
     pub secrets: SecretBox,
     pub nodes: Arc<RwLock<HashMap<Uuid, NodeSnapshot>>>,
     pub bootstrap_nodes: Arc<RwLock<std::collections::HashSet<Uuid>>>,
@@ -110,6 +112,7 @@ impl AppState {
         let domains = DomainStore::from_pool(repo.pg_pool());
         let sidecars = TailscaleSidecarStore::from_pool(repo.pg_pool());
         let updates = UpdateStore::from_pool(repo.pg_pool());
+        let phase5 = Phase5Store::from_pool(repo.pg_pool());
         Self {
             config: Arc::new(config),
             repo,
@@ -119,6 +122,7 @@ impl AppState {
             domains,
             sidecars,
             updates,
+            phase5,
             secrets,
             nodes: Arc::new(RwLock::new(HashMap::new())),
             bootstrap_nodes: Arc::new(RwLock::new(std::collections::HashSet::new())),

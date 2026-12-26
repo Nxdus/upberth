@@ -43,6 +43,7 @@ import {
 
 import { ApplicationMetrics } from "@/components/application-metrics"
 import { AppEnvPanel, type EnvSuggestionsState } from "@/components/app-env-panel"
+import { AppOpsPanel } from "@/components/app-ops-panel"
 import { AppRuntimePanel } from "@/components/app-runtime-panel"
 import { AppTailscaleSidecarCard } from "@/components/app-tailscale-sidecar-card"
 import { ContainerLogsConsole } from "@/components/container-logs-console"
@@ -1739,12 +1740,14 @@ const VALID_APP_TABS = new Set([
 export function AppDetailPanel({
   app,
   node,
+  nodes = [],
   nodeName,
   onAppDeleted,
   onRefreshApps,
 }: {
   app: ApplicationRecord
   node?: NodeSnapshot | null
+  nodes?: NodeSnapshot[]
   nodeName?: string | null
   onAppDeleted: (appId: string) => void
   onRefreshApps?: () => void
@@ -2970,6 +2973,10 @@ export function AppDetailPanel({
               <HardDriveIcon data-icon="inline-start" />
               Runtime
             </TabsTrigger>
+            <TabsTrigger value="ops" className="px-2">
+              <ActivityIcon data-icon="inline-start" />
+              Ops
+            </TabsTrigger>
             <TabsTrigger value="domains" className="px-2">
               <GlobeIcon data-icon="inline-start" />
               Domains
@@ -4169,8 +4176,17 @@ export function AppDetailPanel({
         {/* RUNTIME TAB (Resource Limits, Volumes & Config Files, Linked Services) */}
         <TabsContent value="runtime" className="flex flex-col gap-4">
           <AppRuntimePanel
-            key={`${app.id}-${app.memory_limit_mb ?? ""}-${app.cpu_limit ?? ""}-${app.pids_limit ?? ""}-${app.base_dir ?? ""}-${(app.watch_paths ?? []).join(",")}`}
+            key={`${app.id}-${app.environment_id}-${app.registry_id ?? ""}-${app.memory_limit_mb ?? ""}-${app.cpu_limit ?? ""}-${app.pids_limit ?? ""}-${app.base_dir ?? ""}-${(app.watch_paths ?? []).join(",")}`}
             app={app}
+            onRefreshApps={onRefreshApps}
+          />
+        </TabsContent>
+        {/* OPS TAB (Cron Jobs, Volume Backups, GPU Passthrough, Node Migration) */}
+        <TabsContent value="ops" className="flex flex-col gap-4">
+          <AppOpsPanel
+            key={`${app.id}-${app.node_id ?? ""}-${app.gpu_passthrough ? 1 : 0}-${app.gpu_device_path ?? ""}`}
+            app={app}
+            nodes={nodes}
             onRefreshApps={onRefreshApps}
           />
         </TabsContent>

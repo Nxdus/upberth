@@ -9,9 +9,10 @@ use upberth_protocol::{
 use uuid::Uuid;
 
 use crate::models::{
-    ApplicationRecord, ApplicationVolumeRecord, AuthenticatedSession, DeploymentLogRecord,
-    DeploymentRecord, EncryptedSecret, EnrolledNode, EnvVarRow, PreviewDeploymentRecord,
-    ProjectRecord, ReleaseConfigSnapshot, RouteRecord, UserAuthRecord, UserSummary,
+    ApplicationRecord, ApplicationVolumeRecord, AuthenticatedSession, ContainerRegistryPublic,
+    ContainerRegistryWithSecret, DeploymentLogRecord, DeploymentRecord, EncryptedSecret,
+    EnrolledNode, EnvVarRow, EnvironmentRecord, PreviewDeploymentRecord, ProjectRecord,
+    ReleaseConfigSnapshot, RouteRecord, SharedEnvVarRow, UserAuthRecord, UserSummary,
     WorkspaceSummary,
 };
 
@@ -19,6 +20,14 @@ use crate::models::{
 pub enum DeleteProjectResult {
     Deleted,
     NotFound,
+    HasApplications(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeleteEnvResult {
+    Deleted,
+    NotFound,
+    IsLast,
     HasApplications(usize),
 }
 
@@ -44,6 +53,9 @@ struct MemoryStore {
     enrollment_tokens: HashMap<String, MemoryEnrollmentToken>,
     nodes: HashMap<Uuid, MemoryNode>,
     projects: Vec<ProjectRecord>,
+    environments: Vec<EnvironmentRecord>,
+    registries: HashMap<Uuid, ContainerRegistryWithSecret>,
+    shared_env_vars: Vec<SharedEnvVarRow>,
     applications: HashMap<Uuid, MemoryApplication>,
     volumes: HashMap<Uuid, Vec<ApplicationVolumeRecord>>,
     env_vars: HashMap<Uuid, Vec<EnvVarRow>>,
@@ -1500,9 +1512,13 @@ impl Repository {
             Backend::Postgres(pool) => {
                 let rows = sqlx::query(
                     "SELECT p.id, p.workspace_id, p.slug, p.name, p.description, p.created_at,
-                            e.id AS env_id
+                            (
+                                SELECT e.id FROM environments e
+                                WHERE e.project_id = p.id
+                                ORDER BY (e.name = 'production') DESC, e.created_at ASC
+                                LIMIT 1
+                            ) AS env_id
                      FROM projects p
-                     JOIN environments e ON e.project_id = p.id
                      WHERE p.workspace_id = $1
                      ORDER BY p.created_at DESC",
                 )
@@ -1584,16 +1600,26 @@ impl Repository {
                 })
             }
             Backend::Memory(mem) => {
+                let project_id = Uuid::new_v4();
+                let env_id = Uuid::new_v4();
+                let now = Utc::now();
                 let record = ProjectRecord {
-                    id: Uuid::new_v4(),
+                    id: project_id,
                     workspace_id,
                     slug,
                     name: name.into(),
                     description: description.into(),
-                    default_environment_id: Uuid::new_v4(),
-                    created_at: Utc::now(),
+                    default_environment_id: env_id,
+                    created_at: now,
                 };
-                mem.write().await.projects.push(record.clone());
+                let mut guard = mem.write().await;
+                guard.projects.push(record.clone());
+                guard.environments.push(EnvironmentRecord {
+                    id: env_id,
+                    project_id,
+                    name: "production".into(),
+                    created_at: now,
+                });
                 Ok(record)
             }
         }
@@ -1608,9 +1634,13 @@ impl Repository {
             Backend::Postgres(pool) => {
                 let row = sqlx::query(
                     "SELECT p.id, p.workspace_id, p.slug, p.name, p.description, p.created_at,
-                            e.id AS env_id
+                            (
+                                SELECT e.id FROM environments e
+                                WHERE e.project_id = p.id
+                                ORDER BY (e.name = 'production') DESC, e.created_at ASC
+                                LIMIT 1
+                            ) AS env_id
                      FROM projects p
-                     JOIN environments e ON e.project_id = p.id
                      WHERE p.workspace_id = $1 AND p.id = $2
                      LIMIT 1",
                 )
@@ -1804,7 +1834,9 @@ impl Repository {
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
                             a.active_deployment_id, a.memory_limit_mb, a.cpu_limit, a.pids_limit,
-                            a.base_dir, a.watch_paths, a.created_at
+                            a.base_dir, a.watch_paths, a.registry_id,
+                            a.git_provider, a.git_deploy_key_id, a.gpu_passthrough, a.gpu_device_path,
+                            a.created_at
                      FROM applications a
                      JOIN environments e ON e.id = a.environment_id
                      WHERE a.workspace_id = $1
@@ -1846,7 +1878,9 @@ impl Repository {
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
                             a.active_deployment_id, a.memory_limit_mb, a.cpu_limit, a.pids_limit,
-                            a.base_dir, a.watch_paths, a.created_at
+                            a.base_dir, a.watch_paths, a.registry_id,
+                            a.git_provider, a.git_deploy_key_id, a.gpu_passthrough, a.gpu_device_path,
+                            a.created_at
                      FROM applications a
                      JOIN environments e ON e.id = a.environment_id
                      WHERE a.workspace_id = $1 AND a.id = $2",
@@ -1885,7 +1919,9 @@ impl Repository {
                             a.pr_previews_enabled, a.preview_base_domain,
                             a.webhook_secret_ciphertext, a.webhook_secret_nonce,
                             a.active_deployment_id, a.memory_limit_mb, a.cpu_limit, a.pids_limit,
-                            a.base_dir, a.watch_paths, a.created_at
+                            a.base_dir, a.watch_paths, a.registry_id,
+                            a.git_provider, a.git_deploy_key_id, a.gpu_passthrough, a.gpu_device_path,
+                            a.created_at
                      FROM applications a
                      JOIN environments e ON e.id = a.environment_id
                      WHERE a.id = $1",
@@ -1980,6 +2016,11 @@ impl Repository {
                     pids_limit: None,
                     base_dir: None,
                     watch_paths: Vec::new(),
+                    registry_id: None,
+                    git_provider: Some("github".into()),
+                    git_deploy_key_id: None,
+                    gpu_passthrough: false,
+                    gpu_device_path: None,
                     created_at: row.get("created_at"),
                 })
             }
@@ -2012,6 +2053,11 @@ impl Repository {
                     pids_limit: None,
                     base_dir: None,
                     watch_paths: Vec::new(),
+                    registry_id: None,
+                    git_provider: Some("github".into()),
+                    git_deploy_key_id: None,
+                    gpu_passthrough: false,
+                    gpu_device_path: None,
                     created_at: Utc::now(),
                 };
                 mem.write().await.applications.insert(
@@ -2042,6 +2088,12 @@ impl Repository {
         pids_limit: Option<Option<i32>>,
         base_dir: Option<Option<String>>,
         watch_paths: Option<Vec<String>>,
+        registry_id: Option<Option<Uuid>>,
+        environment_id: Option<Uuid>,
+        git_provider: Option<String>,
+        git_deploy_key_id: Option<Option<Uuid>>,
+        gpu_passthrough: Option<bool>,
+        gpu_device_path: Option<Option<String>>,
     ) -> Result<Option<ApplicationRecord>, String> {
         match &self.backend {
             Backend::Postgres(pool) => {
@@ -2082,6 +2134,24 @@ impl Repository {
                 if let Some(wp) = watch_paths {
                     app.watch_paths = wp;
                 }
+                if let Some(rid) = registry_id {
+                    app.registry_id = rid;
+                }
+                if let Some(eid) = environment_id {
+                    app.environment_id = eid;
+                }
+                if let Some(gp) = git_provider {
+                    app.git_provider = Some(gp);
+                }
+                if let Some(dk) = git_deploy_key_id {
+                    app.git_deploy_key_id = dk;
+                }
+                if let Some(gpu) = gpu_passthrough {
+                    app.gpu_passthrough = gpu;
+                }
+                if let Some(dev) = gpu_device_path {
+                    app.gpu_device_path = dev;
+                }
 
                 sqlx::query(
                     "UPDATE applications
@@ -2089,7 +2159,10 @@ impl Repository {
                          healthcheck_path = $6, pr_previews_enabled = $7,
                          preview_base_domain = $8, memory_limit_mb = $9,
                          cpu_limit = $10, pids_limit = $11, base_dir = $12,
-                         watch_paths = $13, updated_at = now()
+                         watch_paths = $13, registry_id = $14, environment_id = $15,
+                         git_provider = $16, git_deploy_key_id = $17,
+                         gpu_passthrough = $18, gpu_device_path = $19,
+                         updated_at = now()
                      WHERE workspace_id = $1 AND id = $2",
                 )
                 .bind(workspace_id)
@@ -2105,6 +2178,12 @@ impl Repository {
                 .bind(app.pids_limit)
                 .bind(&app.base_dir)
                 .bind(&app.watch_paths)
+                .bind(app.registry_id)
+                .bind(app.environment_id)
+                .bind(&app.git_provider)
+                .bind(app.git_deploy_key_id)
+                .bind(app.gpu_passthrough)
+                .bind(&app.gpu_device_path)
                 .execute(pool)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -2151,6 +2230,24 @@ impl Repository {
                 }
                 if let Some(wp) = watch_paths {
                     entry.record.watch_paths = wp;
+                }
+                if let Some(rid) = registry_id {
+                    entry.record.registry_id = rid;
+                }
+                if let Some(eid) = environment_id {
+                    entry.record.environment_id = eid;
+                }
+                if let Some(gp) = git_provider {
+                    entry.record.git_provider = Some(gp);
+                }
+                if let Some(dk) = git_deploy_key_id {
+                    entry.record.git_deploy_key_id = dk;
+                }
+                if let Some(gpu) = gpu_passthrough {
+                    entry.record.gpu_passthrough = gpu;
+                }
+                if let Some(dev) = gpu_device_path {
+                    entry.record.gpu_device_path = dev;
                 }
                 Ok(Some(entry.record.clone()))
             }
@@ -3473,6 +3570,587 @@ impl Repository {
             }
         }
     }
+
+    pub async fn list_environments(
+        &self,
+        workspace_id: Uuid,
+        project_id: Uuid,
+    ) -> Result<Vec<EnvironmentRecord>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT e.id, e.project_id, e.name, e.created_at
+                     FROM environments e
+                     JOIN projects p ON p.id = e.project_id
+                     WHERE p.workspace_id = $1 AND e.project_id = $2
+                     ORDER BY (e.name = 'production') DESC, e.created_at ASC",
+                )
+                .bind(workspace_id)
+                .bind(project_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows
+                    .into_iter()
+                    .map(|r| EnvironmentRecord {
+                        id: r.get("id"),
+                        project_id: r.get("project_id"),
+                        name: r.get("name"),
+                        created_at: r.get("created_at"),
+                    })
+                    .collect())
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                if !guard
+                    .projects
+                    .iter()
+                    .any(|p| p.workspace_id == workspace_id && p.id == project_id)
+                {
+                    return Ok(Vec::new());
+                }
+                let mut list: Vec<EnvironmentRecord> = guard
+                    .environments
+                    .iter()
+                    .filter(|e| e.project_id == project_id)
+                    .cloned()
+                    .collect();
+                list.sort_by(|a, b| {
+                    let a_prod = a.name == "production";
+                    let b_prod = b.name == "production";
+                    b_prod.cmp(&a_prod).then_with(|| a.created_at.cmp(&b.created_at))
+                });
+                Ok(list)
+            }
+        }
+    }
+
+    pub async fn create_environment(
+        &self,
+        workspace_id: Uuid,
+        project_id: Uuid,
+        name: &str,
+    ) -> Result<EnvironmentRecord, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let exists = sqlx::query(
+                    "SELECT id FROM projects WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(project_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                if exists.is_none() {
+                    return Err("Project not found".into());
+                }
+                let row = sqlx::query(
+                    "INSERT INTO environments (project_id, name) VALUES ($1, $2)
+                     RETURNING id, project_id, name, created_at",
+                )
+                .bind(project_id)
+                .bind(name)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(EnvironmentRecord {
+                    id: row.get("id"),
+                    project_id: row.get("project_id"),
+                    name: row.get("name"),
+                    created_at: row.get("created_at"),
+                })
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                if !guard
+                    .projects
+                    .iter()
+                    .any(|p| p.workspace_id == workspace_id && p.id == project_id)
+                {
+                    return Err("Project not found".into());
+                }
+                if guard
+                    .environments
+                    .iter()
+                    .any(|e| e.project_id == project_id && e.name == name)
+                {
+                    return Err(format!("Environment '{name}' already exists"));
+                }
+                let rec = EnvironmentRecord {
+                    id: Uuid::new_v4(),
+                    project_id,
+                    name: name.to_string(),
+                    created_at: Utc::now(),
+                };
+                guard.environments.push(rec.clone());
+                Ok(rec)
+            }
+        }
+    }
+
+    pub async fn delete_environment(
+        &self,
+        workspace_id: Uuid,
+        project_id: Uuid,
+        env_id: Uuid,
+    ) -> Result<DeleteEnvResult, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let count_envs: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM environments e
+                     JOIN projects p ON p.id = e.project_id
+                     WHERE p.workspace_id = $1 AND e.project_id = $2",
+                )
+                .bind(workspace_id)
+                .bind(project_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                let exists: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM environments e
+                        JOIN projects p ON p.id = e.project_id
+                        WHERE p.workspace_id = $1 AND e.project_id = $2 AND e.id = $3
+                    )",
+                )
+                .bind(workspace_id)
+                .bind(project_id)
+                .bind(env_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                if !exists {
+                    return Ok(DeleteEnvResult::NotFound);
+                }
+                if count_envs <= 1 {
+                    return Ok(DeleteEnvResult::IsLast);
+                }
+                let app_count: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM applications WHERE workspace_id = $1 AND environment_id = $2",
+                )
+                .bind(workspace_id)
+                .bind(env_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                if app_count > 0 {
+                    return Ok(DeleteEnvResult::HasApplications(app_count as usize));
+                }
+                sqlx::query("DELETE FROM environments WHERE id = $1 AND project_id = $2")
+                    .bind(env_id)
+                    .bind(project_id)
+                    .execute(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(DeleteEnvResult::Deleted)
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                if !guard
+                    .projects
+                    .iter()
+                    .any(|p| p.workspace_id == workspace_id && p.id == project_id)
+                {
+                    return Ok(DeleteEnvResult::NotFound);
+                }
+                let env_count = guard
+                    .environments
+                    .iter()
+                    .filter(|e| e.project_id == project_id)
+                    .count();
+                if !guard
+                    .environments
+                    .iter()
+                    .any(|e| e.project_id == project_id && e.id == env_id)
+                {
+                    return Ok(DeleteEnvResult::NotFound);
+                }
+                if env_count <= 1 {
+                    return Ok(DeleteEnvResult::IsLast);
+                }
+                let app_count = guard
+                    .applications
+                    .values()
+                    .filter(|a| a.record.workspace_id == workspace_id && a.record.environment_id == env_id)
+                    .count();
+                if app_count > 0 {
+                    return Ok(DeleteEnvResult::HasApplications(app_count));
+                }
+                guard
+                    .environments
+                    .retain(|e| !(e.project_id == project_id && e.id == env_id));
+                guard
+                    .shared_env_vars
+                    .retain(|v| v.environment_id != Some(env_id));
+                Ok(DeleteEnvResult::Deleted)
+            }
+        }
+    }
+
+    pub async fn list_registries(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<Vec<ContainerRegistryPublic>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, name, server, username, created_at, updated_at
+                     FROM container_registries
+                     WHERE workspace_id = $1
+                     ORDER BY created_at DESC",
+                )
+                .bind(workspace_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows
+                    .into_iter()
+                    .map(|r| ContainerRegistryPublic {
+                        id: r.get("id"),
+                        workspace_id: r.get("workspace_id"),
+                        name: r.get("name"),
+                        server: r.get("server"),
+                        username: r.get("username"),
+                        created_at: r.get("created_at"),
+                        updated_at: r.get("updated_at"),
+                    })
+                    .collect())
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<ContainerRegistryPublic> = guard
+                    .registries
+                    .values()
+                    .filter(|r| r.public.workspace_id == workspace_id)
+                    .map(|r| r.public.clone())
+                    .collect();
+                list.sort_by_key(|b| std::cmp::Reverse(b.created_at));
+                Ok(list)
+            }
+        }
+    }
+
+    pub async fn create_registry(
+        &self,
+        id: Uuid,
+        workspace_id: Uuid,
+        name: String,
+        server: String,
+        username: String,
+        secret: EncryptedSecret,
+    ) -> Result<ContainerRegistryPublic, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let r = sqlx::query(
+                    "INSERT INTO container_registries
+                        (id, workspace_id, name, server, username, secret_ciphertext, secret_nonce)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)
+                     RETURNING id, workspace_id, name, server, username, created_at, updated_at",
+                )
+                .bind(id)
+                .bind(workspace_id)
+                .bind(&name)
+                .bind(&server)
+                .bind(&username)
+                .bind(&secret.ciphertext)
+                .bind(&secret.nonce)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(ContainerRegistryPublic {
+                    id: r.get("id"),
+                    workspace_id: r.get("workspace_id"),
+                    name: r.get("name"),
+                    server: r.get("server"),
+                    username: r.get("username"),
+                    created_at: r.get("created_at"),
+                    updated_at: r.get("updated_at"),
+                })
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                if guard.registries.values().any(|r| {
+                    r.public.workspace_id == workspace_id
+                        && r.public.server == server
+                        && r.public.username == username
+                }) {
+                    return Err("Registry credentials for this server and username already exist".into());
+                }
+                let now = Utc::now();
+                let public = ContainerRegistryPublic {
+                    id,
+                    workspace_id,
+                    name,
+                    server,
+                    username,
+                    created_at: now,
+                    updated_at: now,
+                };
+                guard.registries.insert(
+                    id,
+                    ContainerRegistryWithSecret {
+                        public: public.clone(),
+                        secret,
+                    },
+                );
+                Ok(public)
+            }
+        }
+    }
+
+    pub async fn get_registry_with_secret(
+        &self,
+        workspace_id: Uuid,
+        registry_id: Uuid,
+    ) -> Result<Option<ContainerRegistryWithSecret>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let row = sqlx::query(
+                    "SELECT id, workspace_id, name, server, username, secret_ciphertext, secret_nonce,
+                            created_at, updated_at
+                     FROM container_registries
+                     WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(registry_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(row.map(|r| ContainerRegistryWithSecret {
+                    public: ContainerRegistryPublic {
+                        id: r.get("id"),
+                        workspace_id: r.get("workspace_id"),
+                        name: r.get("name"),
+                        server: r.get("server"),
+                        username: r.get("username"),
+                        created_at: r.get("created_at"),
+                        updated_at: r.get("updated_at"),
+                    },
+                    secret: EncryptedSecret {
+                        ciphertext: r.get("secret_ciphertext"),
+                        nonce: r.get("secret_nonce"),
+                    },
+                }))
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                Ok(guard
+                    .registries
+                    .get(&registry_id)
+                    .filter(|r| r.public.workspace_id == workspace_id)
+                    .cloned())
+            }
+        }
+    }
+
+    pub async fn delete_registry(
+        &self,
+        workspace_id: Uuid,
+        registry_id: Uuid,
+    ) -> Result<bool, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let res = sqlx::query(
+                    "DELETE FROM container_registries WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(registry_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected() > 0)
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let belongs = guard
+                    .registries
+                    .get(&registry_id)
+                    .map(|r| r.public.workspace_id == workspace_id)
+                    .unwrap_or(false);
+                if belongs {
+                    guard.registries.remove(&registry_id);
+                    for app in guard.applications.values_mut() {
+                        if app.record.registry_id == Some(registry_id) {
+                            app.record.registry_id = None;
+                        }
+                    }
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    pub async fn list_shared_env_vars(
+        &self,
+        workspace_id: Uuid,
+        project_id: Uuid,
+    ) -> Result<Vec<SharedEnvVarRow>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, project_id, environment_id, key,
+                            ciphertext, nonce, is_build_time, is_secret, updated_at
+                     FROM project_env_variables
+                     WHERE workspace_id = $1 AND project_id = $2
+                     ORDER BY environment_id NULLS FIRST, key ASC",
+                )
+                .bind(workspace_id)
+                .bind(project_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows
+                    .into_iter()
+                    .map(|r| SharedEnvVarRow {
+                        id: r.get("id"),
+                        workspace_id: r.get("workspace_id"),
+                        project_id: r.get("project_id"),
+                        environment_id: r.get("environment_id"),
+                        key: r.get("key"),
+                        ciphertext: r.get("ciphertext"),
+                        nonce: r.get("nonce"),
+                        is_build_time: r.get("is_build_time"),
+                        is_secret: r.get("is_secret"),
+                        updated_at: r.get("updated_at"),
+                    })
+                    .collect())
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<SharedEnvVarRow> = guard
+                    .shared_env_vars
+                    .iter()
+                    .filter(|v| v.workspace_id == workspace_id && v.project_id == project_id)
+                    .cloned()
+                    .collect();
+                list.sort_by(|a, b| a.environment_id.cmp(&b.environment_id).then_with(|| a.key.cmp(&b.key)));
+                Ok(list)
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_shared_env_var(
+        &self,
+        workspace_id: Uuid,
+        project_id: Uuid,
+        environment_id: Option<Uuid>,
+        key: String,
+        secret: EncryptedSecret,
+        is_build_time: bool,
+        is_secret: bool,
+    ) -> Result<SharedEnvVarRow, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let r = sqlx::query(
+                    "INSERT INTO project_env_variables
+                        (workspace_id, project_id, environment_id, key, ciphertext, nonce, is_build_time, is_secret)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                     ON CONFLICT (
+                        project_id,
+                        COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid),
+                        key
+                     )
+                     DO UPDATE SET
+                        ciphertext = EXCLUDED.ciphertext,
+                        nonce = EXCLUDED.nonce,
+                        is_build_time = EXCLUDED.is_build_time,
+                        is_secret = EXCLUDED.is_secret,
+                        updated_at = now()
+                     RETURNING id, workspace_id, project_id, environment_id, key,
+                               ciphertext, nonce, is_build_time, is_secret, updated_at",
+                )
+                .bind(workspace_id)
+                .bind(project_id)
+                .bind(environment_id)
+                .bind(&key)
+                .bind(&secret.ciphertext)
+                .bind(&secret.nonce)
+                .bind(is_build_time)
+                .bind(is_secret)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(SharedEnvVarRow {
+                    id: r.get("id"),
+                    workspace_id: r.get("workspace_id"),
+                    project_id: r.get("project_id"),
+                    environment_id: r.get("environment_id"),
+                    key: r.get("key"),
+                    ciphertext: r.get("ciphertext"),
+                    nonce: r.get("nonce"),
+                    is_build_time: r.get("is_build_time"),
+                    is_secret: r.get("is_secret"),
+                    updated_at: r.get("updated_at"),
+                })
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let now = Utc::now();
+                if let Some(existing) = guard.shared_env_vars.iter_mut().find(|v| {
+                    v.workspace_id == workspace_id
+                        && v.project_id == project_id
+                        && v.environment_id == environment_id
+                        && v.key == key
+                }) {
+                    existing.ciphertext = secret.ciphertext;
+                    existing.nonce = secret.nonce;
+                    existing.is_build_time = is_build_time;
+                    existing.is_secret = is_secret;
+                    existing.updated_at = now;
+                    return Ok(existing.clone());
+                }
+                let row = SharedEnvVarRow {
+                    id: Uuid::new_v4(),
+                    workspace_id,
+                    project_id,
+                    environment_id,
+                    key,
+                    ciphertext: secret.ciphertext,
+                    nonce: secret.nonce,
+                    is_build_time,
+                    is_secret,
+                    updated_at: now,
+                };
+                guard.shared_env_vars.push(row.clone());
+                Ok(row)
+            }
+        }
+    }
+
+    pub async fn delete_shared_env_var(
+        &self,
+        workspace_id: Uuid,
+        project_id: Uuid,
+        env_var_id: Uuid,
+    ) -> Result<bool, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let res = sqlx::query(
+                    "DELETE FROM project_env_variables
+                     WHERE workspace_id = $1 AND project_id = $2 AND id = $3",
+                )
+                .bind(workspace_id)
+                .bind(project_id)
+                .bind(env_var_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected() > 0)
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let before = guard.shared_env_vars.len();
+                guard.shared_env_vars.retain(|v| {
+                    !(v.workspace_id == workspace_id
+                        && v.project_id == project_id
+                        && v.id == env_var_id)
+                });
+                Ok(guard.shared_env_vars.len() < before)
+            }
+        }
+    }
 }
 
 fn row_to_application(r: sqlx::postgres::PgRow) -> ApplicationRecord {
@@ -3504,6 +4182,11 @@ fn row_to_application(r: sqlx::postgres::PgRow) -> ApplicationRecord {
         pids_limit: r.get("pids_limit"),
         base_dir: r.get("base_dir"),
         watch_paths: r.get("watch_paths"),
+        registry_id: r.get("registry_id"),
+        git_provider: r.get("git_provider"),
+        git_deploy_key_id: r.get("git_deploy_key_id"),
+        gpu_passthrough: r.get("gpu_passthrough"),
+        gpu_device_path: r.get("gpu_device_path"),
         created_at: r.get("created_at"),
     }
 }

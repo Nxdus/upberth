@@ -54,6 +54,7 @@ async fn main() {
     upberth_server::phase3::spawn_cleanup_scheduler(state.clone());
     upberth_server::phase3::spawn_backup_scheduler(state.clone());
     upberth_server::updates::spawn_update_scheduler(state.clone());
+    upberth_server::phase5_ops::spawn_phase5_scheduler(state.clone());
     let app = build_router(state);
 
     let listener = TcpListener::bind(bind_addr)

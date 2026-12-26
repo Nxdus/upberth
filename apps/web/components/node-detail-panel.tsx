@@ -1459,6 +1459,44 @@ export function NodeDetailPanel({
                 <NodeMetricsGrid samples={samples} />
               )}
 
+              {node.metrics?.gpus && node.metrics.gpus.length > 0 && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>GPUs ({node.metrics.gpus.length})</CardTitle>
+                  </CardHeader>
+                  <CardContent className="flex flex-col gap-2 text-xs">
+                    {node.metrics.gpus.map((gpu) => (
+                      <div
+                        key={gpu.index}
+                        className="flex flex-wrap items-center justify-between gap-2 border px-3 py-2"
+                      >
+                        <span className="font-medium">
+                          #{gpu.index} {gpu.name}
+                        </span>
+                        <div className="flex items-center gap-3 font-mono text-muted-foreground tabular-nums">
+                          {gpu.utilization_percent !== null &&
+                            gpu.utilization_percent !== undefined && (
+                              <span>{Math.round(gpu.utilization_percent)}% util</span>
+                            )}
+                          {gpu.memory_used_mb !== null &&
+                            gpu.memory_total_mb !== null &&
+                            gpu.memory_used_mb !== undefined &&
+                            gpu.memory_total_mb !== undefined && (
+                              <span>
+                                {gpu.memory_used_mb} / {gpu.memory_total_mb} MiB
+                              </span>
+                            )}
+                          {gpu.temperature_celsius !== null &&
+                            gpu.temperature_celsius !== undefined && (
+                              <span>{Math.round(gpu.temperature_celsius)}°C</span>
+                            )}
+                        </div>
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              )}
+
               <NodeFanControlCard
                 nodeId={node.node_id}
                 isOnline={node.status === "online"}

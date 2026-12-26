@@ -149,7 +149,14 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                     }
                     Ok(AgentMessage::Heartbeat(hb)) => {
                         let node_id = connected_node_id.unwrap_or(hb.node_id);
+                        let max_temp = hb.metrics.max_temperature_celsius;
                         state.record_heartbeat(node_id, hb.metrics).await;
+                        if let Some(temp) = max_temp {
+                            let st = state.clone();
+                            tokio::spawn(async move {
+                                crate::phase5_ops::evaluate_fan_curves(&st, node_id, temp).await;
+                            });
+                        }
                         let ack = ServerMessage::HeartbeatAck(HeartbeatAck {
                             received_at: Utc::now(),
                         });
@@ -308,6 +315,18 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                     }
                     Ok(AgentMessage::AppTailscaleSidecarResult(res)) => {
                         state.resolve_pending_sidecar(res).await;
+                    }
+                    Ok(AgentMessage::ExecTaskResult(res)) => {
+                        let st = state.clone();
+                        tokio::spawn(async move {
+                            crate::phase5_ops::finish_cron_run(&st, res).await;
+                        });
+                    }
+                    Ok(AgentMessage::VolumeBackupResult(res)) => {
+                        let st = state.clone();
+                        tokio::spawn(async move {
+                            crate::phase5_ops::finish_volume_backup_run(&st, res).await;
+                        });
                     }
                     Err(err) => {
                         warn!(error = %err, "Failed to decode AgentMessage");

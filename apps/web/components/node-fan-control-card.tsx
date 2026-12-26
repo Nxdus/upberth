@@ -297,6 +297,40 @@ export function NodeFanControlCard({
                       >
                         Auto
                       </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={isBusy}
+                        onClick={() => {
+                          void fetch(`/api/upberth/nodes/${nodeId}/fan-curves`, {
+                            method: "PUT",
+                            headers: { "content-type": "application/json" },
+                            body: JSON.stringify({
+                              fan_id: fan.id,
+                              enabled: true,
+                              points: [
+                                { temp_c: 40, duty_percent: 30 },
+                                { temp_c: 60, duty_percent: Math.max(40, duty) },
+                                { temp_c: 80, duty_percent: 100 },
+                              ],
+                            }),
+                          }).then((r) => {
+                            if (r.ok) {
+                              toast.add({
+                                type: "success",
+                                title: `Saved auto fan curve for ${fan.label}`,
+                              })
+                            } else {
+                              toast.add({
+                                type: "error",
+                                title: "Failed to save fan curve",
+                              })
+                            }
+                          })
+                        }}
+                      >
+                        Curve
+                      </Button>
                     </div>
                   ) : (
                     <p className="text-xs text-muted-foreground">

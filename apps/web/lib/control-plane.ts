@@ -20,6 +20,15 @@ export interface TemperatureSensor {
   critical_celsius?: number | null
 }
 
+export interface GpuSensor {
+  index: number
+  name: string
+  utilization_percent?: number | null
+  memory_used_mb?: number | null
+  memory_total_mb?: number | null
+  temperature_celsius?: number | null
+}
+
 export interface TailscaleStatus {
   installed: boolean
   connected: boolean
@@ -58,6 +67,7 @@ export interface HostMetrics {
   running_containers: number
   max_temperature_celsius?: number | null
   temperatures?: TemperatureSensor[]
+  gpus?: GpuSensor[]
   lan_ips?: string[]
   tailscale?: TailscaleStatus | null
 }

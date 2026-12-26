@@ -108,6 +108,11 @@ const ENGINE_LABELS: Record<ManagedServiceKind, string> = {
   postgres: "PostgreSQL 17",
   redis: "Redis 7",
   seaweedfs: "SeaweedFS S3",
+  mysql: "MySQL 8.4",
+  mariadb: "MariaDB 11",
+  mongodb: "MongoDB 8",
+  valkey: "Valkey 8",
+  meilisearch: "Meilisearch",
 }
 
 function readStepFromUrl(): OnboardingStep {

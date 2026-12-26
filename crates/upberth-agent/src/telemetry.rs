@@ -7,7 +7,7 @@ use std::{
 };
 
 use sysinfo::{Components, Disks, Networks, System};
-use upberth_protocol::{HostMetrics, NodeCapabilities, TemperatureSensor};
+use upberth_protocol::{GpuSensor, HostMetrics, NodeCapabilities, TemperatureSensor};
 
 pub struct TelemetryCollector {
     sys: System,
@@ -149,6 +149,12 @@ impl TelemetryCollector {
             .map(|s| s.temperature_celsius)
             .reduce(f32::max);
 
+        let gpus = if self.has_nvidia_smi {
+            read_nvidia_smi_gpus()
+        } else {
+            Vec::new()
+        };
+
         crate::fan::thermal_failsafe(max_temperature_celsius);
         let fans = crate::fan::list_fans();
         let lan_ips = collect_lan_ips_from_networks(&self.networks);
@@ -170,6 +176,7 @@ impl TelemetryCollector {
             max_temperature_celsius,
             temperatures,
             fans,
+            gpus,
             lan_ips,
             tailscale,
         }
@@ -237,6 +244,38 @@ fn command_exists(program: &str, args: &[&str]) -> bool {
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
+}
+
+fn read_nvidia_smi_gpus() -> Vec<GpuSensor> {
+    let Ok(output) = Command::new("nvidia-smi")
+        .args([
+            "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+            "--format=csv,noheader,nounits",
+        ])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+            if parts.len() < 6 {
+                return None;
+            }
+            Some(GpuSensor {
+                index: parts[0].parse().ok()?,
+                name: parts[1].to_string(),
+                utilization_percent: parts[2].parse().ok(),
+                memory_used_mb: parts[3].parse().ok(),
+                memory_total_mb: parts[4].parse().ok(),
+                temperature_celsius: parts[5].parse().ok(),
+            })
+        })
+        .collect()
 }
 
 fn read_nvidia_smi_temperatures() -> Vec<TemperatureSensor> {

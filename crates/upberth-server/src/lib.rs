@@ -13,6 +13,9 @@ pub mod ops_store;
 pub mod phase2;
 pub mod phase3;
 pub mod phase4;
+pub mod phase5_git;
+pub mod phase5_ops;
+pub mod registries;
 pub mod repo;
 pub mod routes;
 pub mod s3;
@@ -76,6 +79,32 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::get_project)
                 .patch(routes::update_project)
                 .delete(routes::delete_project),
+        )
+        // Multi-environment & shared env vars per project
+        .route(
+            "/api/v1/projects/{id}/environments",
+            get(registries::list_environments).post(registries::create_environment),
+        )
+        .route(
+            "/api/v1/projects/{id}/environments/{env_id}",
+            delete(registries::delete_environment),
+        )
+        .route(
+            "/api/v1/projects/{id}/env",
+            get(registries::list_shared_env_vars).put(registries::upsert_shared_env_var),
+        )
+        .route(
+            "/api/v1/projects/{id}/env/{env_var_id}",
+            delete(registries::delete_shared_env_var),
+        )
+        // Private container registries
+        .route(
+            "/api/v1/registries",
+            get(registries::list_registries).post(registries::create_registry),
+        )
+        .route(
+            "/api/v1/registries/{id}",
+            delete(registries::delete_registry),
         )
         .route(
             "/api/v1/applications",
@@ -142,6 +171,55 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/applications/{id}/service-links/{service_id}",
             delete(phase2::delete_service_link),
+        )
+        // Phase 5: Cron jobs, volume backups, uptime checks, deploy keys, fan curves, app migrate
+        .route(
+            "/api/v1/applications/{id}/cron-jobs",
+            get(phase5_ops::list_cron_jobs).post(phase5_ops::create_cron_job),
+        )
+        .route(
+            "/api/v1/applications/{id}/cron-jobs/{job_id}",
+            delete(phase5_ops::delete_cron_job),
+        )
+        .route(
+            "/api/v1/applications/{id}/cron-jobs/{job_id}/run",
+            post(phase5_ops::run_cron_job_now),
+        )
+        .route(
+            "/api/v1/applications/{id}/volume-backups",
+            get(phase5_ops::list_volume_backups).post(phase5_ops::create_volume_backup_policy),
+        )
+        .route(
+            "/api/v1/applications/{id}/volume-backups/{policy_id}/run",
+            post(phase5_ops::trigger_volume_backup),
+        )
+        .route(
+            "/api/v1/applications/{id}/migrate",
+            post(phase5_git::migrate_application),
+        )
+        .route(
+            "/api/v1/uptime/checks",
+            get(phase5_ops::list_uptime_checks).post(phase5_ops::create_uptime_check),
+        )
+        .route(
+            "/api/v1/uptime/checks/{id}",
+            delete(phase5_ops::delete_uptime_check),
+        )
+        .route(
+            "/api/v1/nodes/{id}/fan-curves",
+            get(phase5_ops::list_fan_curves).put(phase5_ops::upsert_fan_curve),
+        )
+        .route(
+            "/api/v1/git/deploy-keys",
+            get(phase5_git::list_deploy_keys).post(phase5_git::create_deploy_key),
+        )
+        .route(
+            "/api/v1/git/deploy-keys/{id}",
+            delete(phase5_git::delete_deploy_key),
+        )
+        .route(
+            "/api/v1/webhooks/git/{provider}/{app_id}",
+            post(phase5_git::generic_git_webhook),
         )
         // Encrypted env variables
         .route(

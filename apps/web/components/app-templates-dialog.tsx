@@ -12,7 +12,6 @@ import {
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -390,9 +389,10 @@ export function AppTemplatesDialog({
             ) : (
               <div className="grid max-h-[380px] gap-2 overflow-y-auto sm:grid-cols-2">
                 {filtered.map((tpl) => (
-                  <Card
+                  <button
+                    type="button"
                     key={tpl.id}
-                    className="flex cursor-pointer flex-col justify-between gap-2 p-3 transition-colors hover:bg-muted/50"
+                    className="flex cursor-pointer flex-col justify-between gap-2 border p-3 text-left transition-colors hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:outline-none"
                     onClick={() => selectTemplate(tpl)}
                   >
                     <div className="flex flex-col gap-1">
@@ -406,11 +406,11 @@ export function AppTemplatesDialog({
                         {tpl.description}
                       </p>
                     </div>
-                    <div className="flex items-center justify-between text-xs font-mono text-muted-foreground">
+                    <div className="flex w-full items-center justify-between text-xs font-mono text-muted-foreground">
                       <span className="truncate">{tpl.image}</span>
                       <span>:{tpl.container_port}</span>
                     </div>
-                  </Card>
+                  </button>
                 ))}
               </div>
             )}
