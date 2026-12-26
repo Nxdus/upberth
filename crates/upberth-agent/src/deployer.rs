@@ -21,7 +21,7 @@ use upberth_protocol::{
 };
 use uuid::Uuid;
 
-use crate::caddy::reconcile_routes;
+use crate::caddy::reconcile_routes_with_tls;
 
 pub fn spawn_deployment(
     cmd: DeployCommand,
@@ -219,7 +219,7 @@ async fn run_pipeline(
                     None,
                     None,
                 );
-                let res = reconcile_routes(caddy_admin_url, &cmd.routes).await;
+                let res = reconcile_routes_with_tls(caddy_admin_url, &cmd.routes, &cmd.tls_certs).await;
                 if let Some(err) = res.error {
                     emit_log(
                         out_tx,
@@ -372,7 +372,7 @@ async fn start_and_cutover_container(
                 r
             })
             .collect();
-        let res = reconcile_routes(caddy_admin_url, &updated_routes).await;
+        let res = reconcile_routes_with_tls(caddy_admin_url, &updated_routes, &cmd.tls_certs).await;
         if let Some(err) = res.error {
             emit_log(
                 out_tx,

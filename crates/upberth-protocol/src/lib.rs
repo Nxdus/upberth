@@ -243,6 +243,8 @@ pub struct DeployCommand {
     pub runtime_env: BTreeMap<String, String>,
     #[serde(default)]
     pub routes: Vec<CaddyRouteSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tls_certs: Vec<CustomTlsCert>,
     #[serde(default)]
     pub previous_container_name: Option<String>,
     #[serde(default)]
@@ -392,11 +394,21 @@ pub struct CaddyRouteSpec {
     pub tailscale_protocol: TailscaleProtocol,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomTlsCert {
+    pub id: String,
+    pub domains: Vec<String>,
+    pub cert_pem: String,
+    pub key_pem: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ReconcileRoutesCommand {
     #[serde(default)]
     pub request_id: Option<Uuid>,
     pub routes: Vec<CaddyRouteSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tls_certs: Vec<CustomTlsCert>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -940,6 +952,7 @@ mod tests {
                 tailscale_funnel: false,
                 tailscale_protocol: TailscaleProtocol::Https,
             }],
+            tls_certs: vec![],
             compose_project: None,
             previous_container_name: Some("upberth-web-app-old12345".into()),
             preview_pr_number: Some(42),

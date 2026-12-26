@@ -19,7 +19,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $defaultControlPlaneUrl = "__UPBERTH_CONTROL_PLANE_URL__"
-if ($defaultControlPlaneUrl -eq "__UPBERTH_CONTROL_PLANE_URL__") {
+if ($defaultControlPlaneUrl -like "__UPBERTH_*__") {
     $defaultControlPlaneUrl = ""
 }
 if ([string]::IsNullOrWhiteSpace($ControlPlaneUrl)) {

@@ -212,7 +212,7 @@ async fn run_session(
                                 let admin_url = cfg.caddy_admin_url.clone();
                                 let tx = out_tx.clone();
                                 tokio::spawn(async move {
-                                    let mut res = caddy::reconcile_routes(&admin_url, &cmd.routes).await;
+                                    let mut res = caddy::reconcile_routes_with_tls(&admin_url, &cmd.routes, &cmd.tls_certs).await;
                                     res.request_id = cmd.request_id;
                                     let _ = tx.send(AgentMessage::ReconcileRoutesAck(res));
                                 });
