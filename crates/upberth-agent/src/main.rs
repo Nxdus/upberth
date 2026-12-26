@@ -5,6 +5,7 @@ mod container;
 mod deployer;
 mod enroll;
 mod fan;
+mod host_containers;
 mod ipmi;
 mod lan_proxy;
 mod mdns;
@@ -284,6 +285,20 @@ async fn run_session(
                                 tokio::spawn(async move {
                                     let res = container::run_container_action(cmd).await;
                                     let _ = tx.send(AgentMessage::ContainerActionResult(res));
+                                });
+                            }
+                            Ok(ServerMessage::ListHostContainers { request_id }) => {
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = host_containers::list_host_containers(request_id).await;
+                                    let _ = tx.send(AgentMessage::HostContainersResult(res));
+                                });
+                            }
+                            Ok(ServerMessage::HostContainerControl(cmd)) => {
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = host_containers::control_host_containers(cmd).await;
+                                    let _ = tx.send(AgentMessage::HostContainerControlResult(res));
                                 });
                             }
                             Ok(ServerMessage::TerminalOpen(cmd)) => {
