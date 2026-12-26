@@ -154,8 +154,8 @@ export function ContainerLogsConsole({
         <Alert variant="destructive">
           <AlertTriangleIcon />
           <AlertTitle>Unable to load runtime logs</AlertTitle>
-          <AlertDescription className="flex flex-col items-start gap-2 font-mono text-xs break-all">
-            <span>
+          <AlertDescription className="flex flex-col items-start gap-2 text-xs">
+            <span className="break-all">
               {error} {rawOutput && "Showing the last logs loaded successfully."}
             </span>
             <Button size="xs" variant="outline" className="w-fit" disabled={loading} onClick={() => void fetchLogs()}>Retry loading logs</Button>
@@ -178,7 +178,7 @@ export function ContainerLogsConsole({
               </span>
             )}
             {parsedLines.length > 0 && (
-              <span className="font-mono text-xs text-muted-foreground tabular-nums">
+              <span className="text-xs text-muted-foreground tabular-nums">
                 {parsedLines.length} lines
               </span>
             )}
@@ -242,9 +242,9 @@ export function ContainerLogsConsole({
         >
           <div className="flex flex-col gap-0.5 p-3.5 font-mono text-xs leading-relaxed">
             {disabled ? (
-              <span className="text-muted-foreground">{disabledMessage}</span>
+              <span className="font-sans text-muted-foreground">{disabledMessage}</span>
             ) : parsedLines.length === 0 ? error ? null : loaded && !loading ? (
-              <span className="text-muted-foreground">No log output yet.</span>
+              <span className="font-sans text-muted-foreground">No log output yet.</span>
             ) : (
               <LogLinesSkeleton rows={8} />
             ) : (

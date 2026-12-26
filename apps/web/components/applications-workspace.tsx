@@ -6,6 +6,7 @@ import {
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  LayoutTemplateIcon,
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react"
 
 import { AppDetailPanel } from "@/components/app-detail-panel"
+import { AppTemplatesDialog } from "@/components/app-templates-dialog"
 import { StatusSkeleton, TableCardSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -373,6 +375,7 @@ export function ApplicationsWorkspace({
   const [deleteOpen, setDeleteOpen] = React.useState(false)
   const [deleteError, setDeleteError] = React.useState<string | null>(null)
   const [deleting, setDeleting] = React.useState(false)
+  const [templatesOpen, setTemplatesOpen] = React.useState(false)
   const selectedApp = apps.find((a) => a.id === selectedAppId) ?? null
   const effectiveProjectId =
     selectedApp?.project_id ?? selectedProjectId ?? projects[0]?.id ?? null
@@ -480,10 +483,18 @@ export function ApplicationsWorkspace({
         </h1>
 
         {projects.length > 0 && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="outline" onClick={onOpenNewProject}>
               <FolderPlusIcon data-icon="inline-start" />
               New Project
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setTemplatesOpen(true)}
+            >
+              <LayoutTemplateIcon data-icon="inline-start" />
+              Templates
             </Button>
             <Button
               size="sm"
@@ -747,10 +758,10 @@ export function ApplicationsWorkspace({
                           <TableRow>
                             <TableHead>Application</TableHead>
                             <TableHead>Status</TableHead>
-                            <TableHead>Metrics</TableHead>
-                            <TableHead>Source</TableHead>
-                            <TableHead>Node</TableHead>
-                            <TableHead>Port</TableHead>
+                            <TableHead className="hidden lg:table-cell">Metrics</TableHead>
+                            <TableHead className="hidden md:table-cell">Source</TableHead>
+                            <TableHead className="hidden sm:table-cell">Node</TableHead>
+                            <TableHead className="hidden sm:table-cell">Port</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -767,7 +778,21 @@ export function ApplicationsWorkspace({
                                 onClick={() => onSelectApp(app)}
                               >
                                 <TableCell className="font-medium">
-                                  {app.name}
+                                  <div className="flex min-w-0 flex-col">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        onSelectApp(app)
+                                      }}
+                                      className="w-fit rounded-none text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                                    >
+                                      {app.name}
+                                    </button>
+                                    <span className="truncate font-mono text-xs font-normal text-muted-foreground sm:hidden">
+                                      :{app.container_port}
+                                    </span>
+                                  </div>
                                 </TableCell>
                                 <TableCell>
                                   {telemetry ? (
@@ -779,7 +804,7 @@ export function ApplicationsWorkspace({
                                     <StatusSkeleton label="Checking status…" />
                                   )}
                                 </TableCell>
-                                <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                                <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums lg:table-cell">
                                   {hasMetrics ? (
                                     <span className="inline-flex items-center gap-2 whitespace-nowrap">
                                       {telemetry.cpuPercent !== null && (
@@ -799,13 +824,13 @@ export function ApplicationsWorkspace({
                                     "—"
                                   )}
                                 </TableCell>
-                                <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
+                                <TableCell className="hidden max-w-xs truncate font-mono text-xs text-muted-foreground md:table-cell">
                                   {app.image ??
                                     app.github_repo_full_name ??
                                     app.git_repository ??
                                     "—"}
                                 </TableCell>
-                                <TableCell className="text-muted-foreground">
+                                <TableCell className="hidden text-muted-foreground sm:table-cell">
                                   <span className="inline-flex items-center gap-1.5">
                                     <ServerIcon className="size-3.5 shrink-0" />
                                     {app.node_id
@@ -814,7 +839,7 @@ export function ApplicationsWorkspace({
                                       : "Unassigned"}
                                   </span>
                                 </TableCell>
-                                <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                                <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums sm:table-cell">
                                   :{app.container_port}
                                 </TableCell>
                               </TableRow>
@@ -922,6 +947,18 @@ export function ApplicationsWorkspace({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <AppTemplatesDialog
+        open={templatesOpen}
+        onOpenChange={setTemplatesOpen}
+        projects={projects}
+        defaultProjectId={selectedProject?.id}
+        nodes={nodes}
+        onDeployed={(res) => {
+          onRefreshApps?.()
+          onSelectApp(res.application)
+        }}
+      />
     </div>
   )
 }

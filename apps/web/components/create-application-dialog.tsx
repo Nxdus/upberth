@@ -806,7 +806,7 @@ export function CreateApplicationDialog({
                                 {repo.full_name}
                               </span>
                             </div>
-                            <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
                               <span className="font-mono">
                                 {repo.default_branch}
                               </span>
@@ -833,7 +833,7 @@ export function CreateApplicationDialog({
                   )}
                 </ScrollArea>
 
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span>
                     Connected as{" "}
                     <span className="font-mono text-foreground">
@@ -865,7 +865,7 @@ export function CreateApplicationDialog({
                       </span>
                     </div>
                     {detectedHint && (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                         <SparklesIcon className="size-3" />
                         {detectedHint}
                       </span>

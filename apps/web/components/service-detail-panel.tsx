@@ -26,6 +26,7 @@ import {
 } from "lucide-react"
 
 import { ContainerLogsConsole } from "@/components/container-logs-console"
+import { formatServiceEngineLabel } from "@/components/services-panel"
 import { StatusIndicator } from "@/components/status-indicator"
 import {
   AlertDialog,
@@ -119,12 +120,6 @@ const SERVICE_NAV_ITEMS: Array<{
   { id: "credentials", label: "Credentials", icon: KeyRoundIcon },
   { id: "backups", label: "Backups", icon: HardDriveIcon },
 ]
-
-const ENGINE_LABELS: Record<ManagedServiceKind, string> = {
-  postgres: "PostgreSQL 17",
-  redis: "Redis 7",
-  seaweedfs: "SeaweedFS S3",
-}
 
 function EngineIcon({
   kind,
@@ -535,10 +530,10 @@ export function ServiceDetailPanel({
 
       {/* Inner Sidebar + Content */}
       <div className="flex flex-col gap-6 md:flex-row md:items-start">
-        <aside className="w-full shrink-0 md:w-52 md:border-r md:pr-4">
+        <aside className="relative w-full shrink-0 md:w-52 md:border-r md:pr-4">
           <nav
             aria-label="Service sections"
-            className="flex gap-1 overflow-x-auto pb-1 md:flex-col md:overflow-visible md:pb-0"
+            className="flex gap-1 overflow-x-auto pb-1 pr-6 md:flex-col md:overflow-visible md:pr-0 md:pb-0"
           >
             {SERVICE_NAV_ITEMS.map((item) => {
               const Icon = item.icon
@@ -562,6 +557,10 @@ export function ServiceDetailPanel({
               )
             })}
           </nav>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-background to-transparent md:hidden"
+          />
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col gap-5">
@@ -576,7 +575,7 @@ export function ServiceDetailPanel({
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <span className="font-heading text-base font-semibold">
-                      {ENGINE_LABELS[service.kind]}
+                      {formatServiceEngineLabel(service.kind, service.image)}
                     </span>
                     <span className="truncate font-mono text-xs text-muted-foreground">
                       {service.image}
@@ -920,7 +919,7 @@ export function ServiceDetailPanel({
                           <TableCell className="font-mono text-xs text-muted-foreground">
                             s3://{p.s3_bucket}/{p.s3_prefix}
                           </TableCell>
-                          <TableCell className="font-mono text-xs tabular-nums">
+                          <TableCell className="text-xs tabular-nums">
                             {p.retention_count} copies
                           </TableCell>
                           <TableCell className="text-right">

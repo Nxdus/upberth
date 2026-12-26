@@ -7,7 +7,7 @@ use tokio::sync::RwLock;
 use upberth_protocol::{HostMetrics, ManagedServiceKind, TemperatureSensor};
 use uuid::Uuid;
 
-use crate::models::EncryptedSecret;
+use crate::models::{ApplicationServiceLinkRecord, EncryptedSecret};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManagedServiceRecord {
@@ -180,9 +180,20 @@ enum OpsBackend {
     Memory(Arc<RwLock<MemoryOps>>),
 }
 
+#[derive(Clone)]
+struct MemoryServiceLink {
+    id: Uuid,
+    workspace_id: Uuid,
+    application_id: Uuid,
+    service_id: Uuid,
+    env_var_key: String,
+    created_at: DateTime<Utc>,
+}
+
 #[derive(Default)]
 struct MemoryOps {
     services: HashMap<Uuid, ManagedServiceWithSecrets>,
+    service_links: Vec<MemoryServiceLink>,
     policies: HashMap<Uuid, BackupPolicyRecord>,
     policy_creds: HashMap<Uuid, EncryptedSecret>,
     runs: HashMap<Uuid, BackupRunRecord>,
@@ -443,6 +454,7 @@ impl OpsStore {
                     .unwrap_or(false);
                 if belongs {
                     guard.services.remove(&service_id);
+                    guard.service_links.retain(|l| l.service_id != service_id);
                     return Ok(true);
                 }
                 Ok(false)
@@ -1644,5 +1656,219 @@ fn row_to_alert_rule(r: sqlx::postgres::PgRow) -> AlertRuleRecord {
         threshold: r.get("threshold"),
         enabled: r.get("enabled"),
         created_at: r.get("created_at"),
+    }
+}
+
+impl OpsStore {
+    pub async fn list_service_links(
+        &self,
+        workspace_id: Uuid,
+        application_id: Uuid,
+    ) -> Result<Vec<ApplicationServiceLinkRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT l.id, l.workspace_id, l.application_id, l.service_id, l.env_var_key, l.created_at,
+                            s.name AS service_name, s.slug AS service_slug, s.kind AS service_kind,
+                            s.status AS service_status, s.project_id AS service_project_id,
+                            s.node_id AS service_node_id, s.container_name, s.host_port
+                     FROM application_service_links l
+                     JOIN managed_services s ON s.id = l.service_id
+                     WHERE l.workspace_id = $1 AND l.application_id = $2
+                     ORDER BY l.created_at ASC",
+                )
+                .bind(workspace_id)
+                .bind(application_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows
+                    .into_iter()
+                    .map(|r| {
+                        let kind_str: String = r.get("service_kind");
+                        ApplicationServiceLinkRecord {
+                            id: r.get("id"),
+                            workspace_id: r.get("workspace_id"),
+                            application_id: r.get("application_id"),
+                            service_id: r.get("service_id"),
+                            env_var_key: r.get("env_var_key"),
+                            service_name: r.get("service_name"),
+                            service_slug: r.get("service_slug"),
+                            service_kind: ManagedServiceKind::parse(&kind_str)
+                                .unwrap_or(ManagedServiceKind::Postgres),
+                            service_status: r.get("service_status"),
+                            service_project_id: r.get("service_project_id"),
+                            service_node_id: r.get("service_node_id"),
+                            container_name: r.get("container_name"),
+                            host_port: r.get::<i32, _>("host_port").clamp(1, 65535) as u16,
+                            created_at: r.get("created_at"),
+                        }
+                    })
+                    .collect())
+            }
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut out = Vec::new();
+                for link in &guard.service_links {
+                    if link.workspace_id != workspace_id || link.application_id != application_id {
+                        continue;
+                    }
+                    if let Some(svc) = guard.services.get(&link.service_id) {
+                        out.push(ApplicationServiceLinkRecord {
+                            id: link.id,
+                            workspace_id: link.workspace_id,
+                            application_id: link.application_id,
+                            service_id: link.service_id,
+                            env_var_key: link.env_var_key.clone(),
+                            service_name: svc.record.name.clone(),
+                            service_slug: svc.record.slug.clone(),
+                            service_kind: svc.record.kind,
+                            service_status: svc.record.status.clone(),
+                            service_project_id: svc.record.project_id,
+                            service_node_id: svc.record.node_id,
+                            container_name: svc.record.container_name.clone(),
+                            host_port: svc.record.host_port,
+                            created_at: link.created_at,
+                        });
+                    }
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    pub async fn upsert_service_link(
+        &self,
+        workspace_id: Uuid,
+        application_id: Uuid,
+        service_id: Uuid,
+        env_var_key: String,
+    ) -> Result<Option<ApplicationServiceLinkRecord>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let exists = sqlx::query(
+                    "SELECT id FROM managed_services WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(service_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                if exists.is_none() {
+                    return Ok(None);
+                }
+
+                sqlx::query(
+                    "INSERT INTO application_service_links
+                        (workspace_id, application_id, service_id, env_var_key)
+                     VALUES ($1, $2, $3, $4)
+                     ON CONFLICT (application_id, service_id)
+                     DO UPDATE SET env_var_key = EXCLUDED.env_var_key",
+                )
+                .bind(workspace_id)
+                .bind(application_id)
+                .bind(service_id)
+                .bind(&env_var_key)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                let list = self.list_service_links(workspace_id, application_id).await?;
+                Ok(list.into_iter().find(|l| l.service_id == service_id))
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let Some(svc) = guard
+                    .services
+                    .get(&service_id)
+                    .filter(|s| s.record.workspace_id == workspace_id)
+                    .map(|s| s.record.clone())
+                else {
+                    return Ok(None);
+                };
+                if let Some(existing) = guard.service_links.iter_mut().find(|l| {
+                    l.workspace_id == workspace_id
+                        && l.application_id == application_id
+                        && l.service_id == service_id
+                }) {
+                    existing.env_var_key = env_var_key.clone();
+                    return Ok(Some(ApplicationServiceLinkRecord {
+                        id: existing.id,
+                        workspace_id,
+                        application_id,
+                        service_id,
+                        env_var_key,
+                        service_name: svc.name,
+                        service_slug: svc.slug,
+                        service_kind: svc.kind,
+                        service_status: svc.status,
+                        service_project_id: svc.project_id,
+                        service_node_id: svc.node_id,
+                        container_name: svc.container_name,
+                        host_port: svc.host_port,
+                        created_at: existing.created_at,
+                    }));
+                }
+                let id = Uuid::new_v4();
+                let created_at = Utc::now();
+                guard.service_links.push(MemoryServiceLink {
+                    id,
+                    workspace_id,
+                    application_id,
+                    service_id,
+                    env_var_key: env_var_key.clone(),
+                    created_at,
+                });
+                Ok(Some(ApplicationServiceLinkRecord {
+                    id,
+                    workspace_id,
+                    application_id,
+                    service_id,
+                    env_var_key,
+                    service_name: svc.name,
+                    service_slug: svc.slug,
+                    service_kind: svc.kind,
+                    service_status: svc.status,
+                    service_project_id: svc.project_id,
+                    service_node_id: svc.node_id,
+                    container_name: svc.container_name,
+                    host_port: svc.host_port,
+                    created_at,
+                }))
+            }
+        }
+    }
+
+    pub async fn delete_service_link(
+        &self,
+        workspace_id: Uuid,
+        application_id: Uuid,
+        service_id: Uuid,
+    ) -> Result<bool, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let res = sqlx::query(
+                    "DELETE FROM application_service_links
+                     WHERE workspace_id = $1 AND application_id = $2 AND service_id = $3",
+                )
+                .bind(workspace_id)
+                .bind(application_id)
+                .bind(service_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected() > 0)
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let before = guard.service_links.len();
+                guard.service_links.retain(|l| {
+                    !(l.workspace_id == workspace_id
+                        && l.application_id == application_id
+                        && l.service_id == service_id)
+                });
+                Ok(guard.service_links.len() < before)
+            }
+        }
     }
 }

@@ -47,6 +47,7 @@ import {
   type SettingsSection,
 } from "@/components/settings-panel"
 import { StatusIndicator } from "@/components/status-indicator"
+import { UpberthLogo } from "@/components/upberth-logo"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -526,21 +527,44 @@ export function DashboardShell({
 
   if (!overview.reachable) {
     return (
-      <div className="mx-auto flex min-h-svh w-full max-w-2xl flex-col justify-center gap-4 px-6">
-        <Alert variant="destructive">
-          <ActivityIcon />
-          <AlertTitle>Control Plane unreachable</AlertTitle>
-          <AlertDescription>
-            Start <code className="font-mono">cargo run -p upberth-server</code>{" "}
-            so the dashboard can connect to{" "}
-            <code className="font-mono">{overview.apiUrl}</code>.
+      <main className="mx-auto flex min-h-svh w-full max-w-lg flex-col justify-center gap-5 px-6 py-12">
+        <div className="flex items-center gap-2.5">
+          <div className="flex size-8 shrink-0 items-center justify-center bg-primary text-primary-foreground">
+            <UpberthLogo className="size-4" />
+          </div>
+          <span className="font-heading text-sm font-semibold tracking-tight">
+            Upberth
+          </span>
+        </div>
+
+        <Alert variant="destructive" className="gap-2 p-4">
+          <ActivityIcon aria-hidden="true" />
+          <AlertTitle className="text-sm font-semibold">
+            Control Plane unreachable
+          </AlertTitle>
+          <AlertDescription className="flex flex-col gap-3 text-muted-foreground!">
+            <p>
+              The dashboard cannot connect to the API server at{" "}
+              <code className="font-mono whitespace-nowrap text-foreground">
+                {overview.apiUrl}
+              </code>
+              . Make sure the control plane is running and try again.
+            </p>
+            <div className="bg-muted px-3 py-2 font-mono text-xs text-foreground">
+              cargo run -p upberth-server
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              className="w-fit text-foreground"
+              onClick={() => window.location.reload()}
+            >
+              <RefreshCwIcon data-icon="inline-start" aria-hidden="true" />
+              Retry connection
+            </Button>
           </AlertDescription>
         </Alert>
-        <Button variant="outline" onClick={() => window.location.reload()}>
-          <RefreshCwIcon data-icon="inline-start" />
-          Retry connection
-        </Button>
-      </div>
+      </main>
     )
   }
 
@@ -864,7 +888,7 @@ export function DashboardShell({
                     tabIndex={0}
                     role="status"
                     aria-label={databaseStatus.title}
-                    className="hidden cursor-default items-center px-1 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring/50 sm:inline-flex"
+                    className="hidden cursor-default items-center px-1 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring sm:inline-flex"
                   >
                     <StatusIndicator
                       status={databaseStatus.indicator}
@@ -1030,7 +1054,7 @@ export function DashboardShell({
                         label="Loading nodes…"
                       />
                     ) : nodes.length === 0 ? (
-                      <Empty className="border">
+                      <Empty>
                         <EmptyHeader>
                           <EmptyMedia variant="icon">
                             <TerminalIcon />
@@ -1052,11 +1076,11 @@ export function DashboardShell({
                           <TableRow>
                             <TableHead>Node</TableHead>
                             <TableHead>Status</TableHead>
-                            <TableHead>Network</TableHead>
-                            <TableHead>Platform</TableHead>
+                            <TableHead className="hidden md:table-cell">Network</TableHead>
+                            <TableHead className="hidden lg:table-cell">Platform</TableHead>
                             <TableHead>CPU</TableHead>
-                            <TableHead>Memory</TableHead>
-                            <TableHead>Uptime</TableHead>
+                            <TableHead className="hidden sm:table-cell">Memory</TableHead>
+                            <TableHead className="hidden xl:table-cell">Uptime</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -1070,9 +1094,13 @@ export function DashboardShell({
                             >
                               <TableCell>
                                 <div className="flex flex-col">
-                                  <span className="font-medium">
+                                  <Link
+                                    href={`/nodes/${node.node_id}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="w-fit rounded-none font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                                  >
                                     {node.node_name}
-                                  </span>
+                                  </Link>
                                   <span className="font-mono text-xs text-muted-foreground">
                                     {node.hostname}
                                   </span>
@@ -1081,7 +1109,7 @@ export function DashboardShell({
                               <TableCell>
                                 <StatusIndicator status={node.status} />
                               </TableCell>
-                              <TableCell>
+                              <TableCell className="hidden md:table-cell">
                                 {(() => {
                                   const lanIps = node.metrics?.lan_ips ?? []
                                   const extraLanCount =
@@ -1106,7 +1134,7 @@ export function DashboardShell({
                                             {extraLanCount > 0 && (
                                               <Badge
                                                 variant="outline"
-                                                className="h-4 px-1 font-mono text-[10px] text-muted-foreground"
+                                                className="h-5 px-1.5 font-mono text-xs text-muted-foreground"
                                                 title={lanIps
                                                   .slice(1)
                                                   .join(", ")}
@@ -1116,8 +1144,8 @@ export function DashboardShell({
                                             )}
                                           </>
                                         ) : (
-                                          <span className="text-muted-foreground">
-                                            —
+                                          <span className="text-xs text-muted-foreground">
+                                            N/A
                                           </span>
                                         )}
                                       </div>
@@ -1143,7 +1171,7 @@ export function DashboardShell({
                                   )
                                 })()}
                               </TableCell>
-                              <TableCell className="font-mono text-xs">
+                              <TableCell className="hidden font-mono text-xs lg:table-cell">
                                 {node.os}/{node.arch}
                               </TableCell>
                               <TableCell className="font-mono text-xs tabular-nums">
@@ -1156,7 +1184,7 @@ export function DashboardShell({
                                   "—"
                                 )}
                               </TableCell>
-                              <TableCell className="font-mono text-xs tabular-nums">
+                              <TableCell className="hidden font-mono text-xs tabular-nums sm:table-cell">
                                 {node.metrics ? (
                                   <span className="inline-flex items-center gap-1">
                                     <MemoryStickIcon className="size-3 text-muted-foreground" />
@@ -1166,7 +1194,7 @@ export function DashboardShell({
                                   "—"
                                 )}
                               </TableCell>
-                              <TableCell className="font-mono text-xs tabular-nums">
+                              <TableCell className="hidden font-mono text-xs tabular-nums xl:table-cell">
                                 {node.metrics ? (
                                   <span className="inline-flex items-center gap-1">
                                     <ClockIcon className="size-3 text-muted-foreground" />

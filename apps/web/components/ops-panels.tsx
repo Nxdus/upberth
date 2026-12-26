@@ -181,11 +181,11 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
         return
       }
       const [p, r] = await Promise.all([
-        polRes.json() as Promise<{ policies: BackupPolicyRecord[] }>,
-        runRes.json() as Promise<{ runs: BackupRunRecord[] }>,
+        polRes.json() as Promise<{ policies?: BackupPolicyRecord[] }>,
+        runRes.json() as Promise<{ runs?: BackupRunRecord[] }>,
       ])
-      setPolicies(p.policies)
-      setRuns(r.runs)
+      setPolicies(Array.isArray(p?.policies) ? p.policies : [])
+      setRuns(Array.isArray(r?.runs) ? r.runs : [])
       setDataStatus("ready")
     } catch {
       setDataStatus((prev) => (prev === "ready" ? prev : "error"))
@@ -333,14 +333,16 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
         <h1 className="font-heading text-lg font-semibold tracking-tight">
           Backups
         </h1>
-        <Button
-          size="sm"
-          disabled={servicesStatus !== "ready" || services.length === 0}
-          onClick={openCreateModal}
-        >
-          <PlusIcon data-icon="inline-start" />
-          New Policy
-        </Button>
+        {policies.length > 0 && (
+          <Button
+            size="sm"
+            disabled={servicesStatus !== "ready" || services.length === 0}
+            onClick={openCreateModal}
+          >
+            <PlusIcon data-icon="inline-start" />
+            New Policy
+          </Button>
+        )}
       </div>
 
       {servicesStatus === "error" ? (
@@ -384,7 +386,7 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
             <span className="font-heading text-xl font-semibold tabular-nums">
               {runs.length}
             </span>
-            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            <span className="text-xs text-muted-foreground tabular-nums">
               {succeededRuns} succeeded
             </span>
           </div>
@@ -400,8 +402,8 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
               status={latestRun?.status ?? "idle"}
               label={latestRun?.status ?? "Never run"}
             />
-            <span className="font-mono text-xs text-muted-foreground tabular-nums">
-              {formatShortTime(latestRun?.started_at ?? null)}
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {latestRun ? formatShortTime(latestRun.started_at ?? null) : "No backups scheduled"}
             </span>
           </div>
         </div>
@@ -469,7 +471,6 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
                 ) : (
                   <Button
                     size="sm"
-                    variant="outline"
                     onClick={openCreateModal}
                   >
                     <PlusIcon data-icon="inline-start" />
@@ -517,7 +518,7 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
                         <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
                           s3://{p.s3_bucket}/{p.s3_prefix}
                         </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                        <TableCell className="text-xs text-muted-foreground tabular-nums">
                           {p.retention_count} copies
                         </TableCell>
                         <TableCell className="text-right">
@@ -983,23 +984,20 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
       try {
         if (!ruleRes?.ok || !evRes?.ok) throw new Error("Unable to load alerts")
         const [ruleData, eventData] = await Promise.all([
-          ruleRes.json() as Promise<{ rules: AlertRuleRecord[] }>,
-          evRes.json() as Promise<{ events: AlertEventRecord[] }>,
+          ruleRes.json() as Promise<{ rules?: AlertRuleRecord[] }>,
+          evRes.json() as Promise<{ events?: AlertEventRecord[] }>,
         ])
-        setRules(ruleData.rules)
-        setEvents(eventData.events)
+        setRules(Array.isArray(ruleData?.rules) ? ruleData.rules : [])
+        setEvents(Array.isArray(eventData?.events) ? eventData.events : [])
         setAlertStatus("ready")
       } catch {
         setAlertStatus((prev) => (prev === "ready" ? prev : "error"))
       }
       if (chRes?.ok) {
-        setChannels(
-          (
-            (await chRes.json()) as {
-              channels: NotificationChannelPublic[]
-            }
-          ).channels
-        )
+        const chData = (await chRes.json()) as {
+          channels?: NotificationChannelPublic[]
+        }
+        setChannels(Array.isArray(chData?.channels) ? chData.channels : [])
         setChannelsStatus("ready")
       } else {
         setChannelsStatus((prev) => (prev === "ready" ? prev : "error"))
@@ -1007,9 +1005,10 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
       if (!effectiveNodeId) {
         setMetricsStatus("ready")
       } else if (metRes?.ok) {
-        setSamples(
-          ((await metRes.json()) as { samples: MetricSampleRecord[] }).samples
-        )
+        const metData = (await metRes.json()) as {
+          samples?: MetricSampleRecord[]
+        }
+        setSamples(Array.isArray(metData?.samples) ? metData.samples : [])
         loadedNodeRef.current = effectiveNodeId
         setMetricsStatus("ready")
       } else {

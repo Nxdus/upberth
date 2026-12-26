@@ -516,7 +516,7 @@ export function SystemUpdatesSection({
                 <CopyIcon data-icon="inline-start" />
                 Copy
               </Button>
-              <pre className="overflow-x-auto pr-16 font-mono text-[11px] leading-relaxed">
+              <pre className="overflow-x-auto pr-16 font-mono text-xs leading-relaxed">
                 {SIDECAR_COMPOSE_SNIPPET}
               </pre>
             </div>
@@ -530,7 +530,7 @@ export function SystemUpdatesSection({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h3 className="font-heading text-xs font-medium">
-                Release Notes — v{data.latest_version}
+                Release Notes (v{data.latest_version})
               </h3>
               {data.latest_published_at && (
                 <span className="text-xs text-muted-foreground">
@@ -621,7 +621,7 @@ export function SystemUpdatesSection({
                           >
                             {a.node_name}
                           </Link>
-                          <div className="font-mono text-[11px] text-muted-foreground">
+                          <div className="font-mono text-xs text-muted-foreground">
                             {a.os}/{a.arch}
                           </div>
                         </TableCell>
@@ -629,7 +629,7 @@ export function SystemUpdatesSection({
                           v{a.agent_version}
                         </TableCell>
                         <TableCell>
-                          <Badge variant="secondary" className="font-mono text-[11px]">
+                          <Badge variant="secondary" className="font-mono text-xs">
                             {a.runtime_mode}
                           </Badge>
                         </TableCell>
@@ -697,7 +697,7 @@ export function SystemUpdatesSection({
               <label className="flex items-center justify-between gap-3 border p-3">
                 <div className="flex flex-col gap-0.5">
                   <span className="text-xs font-medium">Auto-check releases</span>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     Periodically poll GitHub Releases with ETag caching.
                   </span>
                 </div>
@@ -712,7 +712,7 @@ export function SystemUpdatesSection({
               <label className="flex items-center justify-between gap-3 border p-3">
                 <div className="flex flex-col gap-0.5">
                   <span className="text-xs font-medium">Allow major upgrades</span>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     Disabled by default (patch &amp; minor only).
                   </span>
                 </div>
@@ -727,7 +727,7 @@ export function SystemUpdatesSection({
               <label className="flex items-center justify-between gap-3 border p-3">
                 <div className="flex flex-col gap-0.5">
                   <span className="text-xs font-medium">Auto-update Head</span>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     Runs pg_dump backup, updates server + web, rolls back on failure.
                   </span>
                 </div>
@@ -742,7 +742,7 @@ export function SystemUpdatesSection({
               <label className="flex items-center justify-between gap-3 border p-3">
                 <div className="flex flex-col gap-0.5">
                   <span className="text-xs font-medium">Auto-update Agents</span>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     Rolling update one node at a time to match Head version.
                   </span>
                 </div>
@@ -910,7 +910,7 @@ export function SystemUpdatesSection({
                     <TableRow key={run.id}>
                       <TableCell className="font-medium">
                         {run.node_name ?? run.target_type}
-                        <div className="font-mono text-[11px] text-muted-foreground">
+                        <div className="font-mono text-xs text-muted-foreground">
                           {run.target_type}
                         </div>
                       </TableCell>
@@ -936,7 +936,7 @@ export function SystemUpdatesSection({
                           <span>{run.message ?? "—"}</span>
                         )}
                         {run.backup_path && (
-                          <div className="mt-0.5 truncate font-mono text-[10px]">
+                          <div className="mt-0.5 truncate font-mono text-xs">
                             backup: {run.backup_path}
                           </div>
                         )}

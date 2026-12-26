@@ -513,7 +513,7 @@ export function OnboardingWizard({
               >
                 <span
                   className={cn(
-                    "flex size-4 shrink-0 items-center justify-center border font-mono text-[10px]",
+                    "flex size-4 shrink-0 items-center justify-center border font-mono text-xs",
                     done
                       ? "border-[var(--status-success)] bg-[var(--status-success)] text-background"
                       : active
@@ -556,7 +556,7 @@ export function OnboardingWizard({
                           <div className="truncate font-mono text-xs font-medium">
                             {n.node_name}
                           </div>
-                          <div className="truncate font-mono text-[11px] text-muted-foreground">
+                          <div className="truncate font-mono text-xs text-muted-foreground">
                             {n.hostname} · {n.os}/{n.arch}
                           </div>
                         </div>
@@ -670,11 +670,11 @@ export function OnboardingWizard({
                             Copy
                           </Button>
                         </div>
-                        <pre className="overflow-x-auto border bg-muted p-3 font-mono text-[11px] leading-relaxed break-all whitespace-pre-wrap">
+                        <pre className="overflow-x-auto border bg-muted p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
                           {selectedCommand}
                         </pre>
                         <div className="flex items-center justify-between pt-1">
-                          <span className="font-mono text-[11px] text-muted-foreground">
+                          <span className="text-xs text-muted-foreground">
                             Waiting for agent heartbeat…
                           </span>
                           <Button
@@ -773,7 +773,7 @@ export function OnboardingWizard({
                               alt={conn.account_login}
                             />
                           )}
-                          <AvatarFallback className="text-[10px]">
+                          <AvatarFallback className="text-xs">
                             {(conn.account_login || conn.name)
                               .slice(0, 2)
                               .toUpperCase()}
@@ -784,13 +784,13 @@ export function OnboardingWizard({
                             <span className="truncate font-mono text-xs font-medium">
                               {conn.account_login || conn.name}
                             </span>
-                            <Badge variant="outline" className="text-[10px]">
+                            <Badge variant="outline" className="text-xs">
                               {conn.kind === "github_app"
                                 ? "GitHub App"
                                 : "Token"}
                             </Badge>
                           </div>
-                          <div className="truncate text-[11px] text-muted-foreground">
+                          <div className="truncate text-xs text-muted-foreground">
                             {conn.name}
                           </div>
                         </div>
@@ -993,7 +993,7 @@ export function OnboardingWizard({
                     <div className="text-xs font-medium">
                       Reverse Proxy (Caddy)
                     </div>
-                    <div className="font-mono text-[11px] text-muted-foreground">
+                    <div className="font-mono text-xs text-muted-foreground">
                       {primaryNode
                         ? `Target node: ${primaryNode.node_name}`
                         : "Requires an online server node"}
@@ -1009,7 +1009,7 @@ export function OnboardingWizard({
                         label={proxyStatus.running ? "Running" : "Stopped"}
                       />
                     ) : (
-                      <span className="font-mono text-[11px] text-muted-foreground">
+                      <span className="font-mono text-xs text-muted-foreground">
                         {proxyBusy === "status" ? "Checking…" : "Unknown"}
                       </span>
                     )}
@@ -1059,7 +1059,7 @@ export function OnboardingWizard({
                     <div className="text-xs font-medium">
                       Managed Database (Optional)
                     </div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-xs text-muted-foreground">
                       Provision a PostgreSQL, Redis, or S3 container for your
                       apps.
                     </div>
@@ -1078,10 +1078,10 @@ export function OnboardingWizard({
                         <span className="font-mono font-medium">
                           {svc.name}
                         </span>
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           {ENGINE_LABELS[svc.kind]}
                         </Badge>
-                        <span className="font-mono text-[11px] text-muted-foreground">
+                        <span className="font-mono text-xs text-muted-foreground">
                           :{svc.host_port}
                         </span>
                       </div>
@@ -1115,7 +1115,7 @@ export function OnboardingWizard({
                         <span className="text-xs font-medium">
                           {engine.label}
                         </span>
-                        <span className="text-[11px] text-muted-foreground">
+                        <span className="text-xs text-muted-foreground">
                           {engine.tagline}
                         </span>
                       </button>

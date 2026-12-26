@@ -17,11 +17,11 @@ use tokio::{
 };
 use upberth_protocol::{
     AgentMessage, BuildStrategy, CaddyRouteSpec, DeployCommand, DeployLogChunk, DeployStatusUpdate,
-    DeploymentPhase, LogStream,
+    DeploymentPhase, LogStream, VolumeMountKind,
 };
 use uuid::Uuid;
 
-use crate::caddy::reconcile_routes_with_tls;
+use crate::{caddy::reconcile_routes_with_tls, ops::ensure_docker_network};
 
 pub fn spawn_deployment(
     cmd: DeployCommand,
@@ -75,6 +75,34 @@ pub fn spawn_deployment(
     });
 }
 
+fn resolve_build_dir(repo_dir: &Path, base_dir: Option<&str>) -> Result<PathBuf, String> {
+    let Some(raw) = base_dir.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(repo_dir.to_path_buf());
+    };
+    let rel = Path::new(raw);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err(format!(
+            "Invalid base_dir '{raw}': must be a relative path inside the repository without '..'"
+        ));
+    }
+    let candidate = repo_dir.join(rel);
+    if !candidate.is_dir() {
+        return Err(format!(
+            "Monorepo base_dir '{raw}' does not exist in cloned repository"
+        ));
+    }
+    Ok(candidate)
+}
+
 async fn run_pipeline(
     cmd: &DeployCommand,
     data_dir: &Path,
@@ -101,6 +129,16 @@ async fn run_pipeline(
     let result = match cmd.strategy {
         BuildStrategy::Dockerfile => {
             let repo_dir = clone_git_repo(cmd, &build_root, out_tx, seq).await?;
+            let build_dir = resolve_build_dir(&repo_dir, cmd.base_dir.as_deref())?;
+            if let Some(bd) = cmd.base_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+                emit_log(
+                    out_tx,
+                    cmd.deployment_id,
+                    seq,
+                    LogStream::System,
+                    format!("Using monorepo base directory: {bd}"),
+                );
+            }
             let tag = format!("upberth/{}:{short_id}", cmd.app_slug);
             let dockerfile = cmd.dockerfile_path.as_deref().unwrap_or("Dockerfile");
 
@@ -120,7 +158,7 @@ async fn run_pipeline(
             }
             args.push(".".into());
 
-            run_streaming("docker", &args, Some(&repo_dir), cmd.deployment_id, out_tx, seq).await?;
+            run_streaming("docker", &args, Some(&build_dir), cmd.deployment_id, out_tx, seq).await?;
 
             let container_name = format!("{}{preview_suffix}-{short_id}", cmd.app_slug);
             start_and_cutover_container(
@@ -128,6 +166,7 @@ async fn run_pipeline(
                 &tag,
                 &container_name,
                 &env_file,
+                data_dir,
                 caddy_admin_url,
                 out_tx,
                 seq,
@@ -158,6 +197,7 @@ async fn run_pipeline(
                 image,
                 &container_name,
                 &env_file,
+                data_dir,
                 caddy_admin_url,
                 out_tx,
                 seq,
@@ -167,6 +207,16 @@ async fn run_pipeline(
         }
         BuildStrategy::Compose => {
             let repo_dir = clone_git_repo(cmd, &build_root, out_tx, seq).await?;
+            let build_dir = resolve_build_dir(&repo_dir, cmd.base_dir.as_deref())?;
+            if let Some(bd) = cmd.base_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+                emit_log(
+                    out_tx,
+                    cmd.deployment_id,
+                    seq,
+                    LogStream::System,
+                    format!("Using monorepo base directory: {bd}"),
+                );
+            }
             let compose_file = cmd
                 .compose_path
                 .as_deref()
@@ -190,7 +240,7 @@ async fn run_pipeline(
                 run_streaming(
                     "docker",
                     &build_args,
-                    Some(&repo_dir),
+                    Some(&build_dir),
                     cmd.deployment_id,
                     out_tx,
                     seq,
@@ -208,7 +258,7 @@ async fn run_pipeline(
                 },
                 "--remove-orphans".to_string(),
             ]);
-            run_streaming("docker", &up_args, Some(&repo_dir), cmd.deployment_id, out_tx, seq).await?;
+            run_streaming("docker", &up_args, Some(&build_dir), cmd.deployment_id, out_tx, seq).await?;
 
             if !cmd.routes.is_empty() {
                 emit_status(
@@ -295,19 +345,114 @@ async fn clone_git_repo(
     Ok(repo_dir)
 }
 
-async fn start_and_cutover_container(
+fn sanitize_volume_segment(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches(|c| c == '_' || c == '-');
+    if trimmed.is_empty() {
+        "data".into()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn resolve_volume_specs(
+    cmd: &DeployCommand,
+    data_dir: &Path,
+) -> Result<Vec<(String, String)>, String> {
+    if cmd.volumes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let abs_data_dir = std::path::absolute(data_dir)
+        .map_err(|e| format!("Failed to resolve agent data directory: {e}"))?;
+    let config_dir = abs_data_dir
+        .join("configs")
+        .join(sanitize_volume_segment(&cmd.app_slug));
+
+    let mut mounts = Vec::with_capacity(cmd.volumes.len());
+    for vol in &cmd.volumes {
+        if !vol.mount_path.starts_with('/') || vol.mount_path.contains("..") {
+            return Err(format!(
+                "Invalid mount_path '{}': must be an absolute container path without '..'",
+                vol.mount_path
+            ));
+        }
+        let suffix = if vol.read_only { ":ro" } else { "" };
+        let spec = match vol.kind {
+            VolumeMountKind::Volume => {
+                let app_seg = sanitize_volume_segment(&cmd.app_slug);
+                let name_seg = sanitize_volume_segment(&vol.name);
+                let volume_name = format!("upberth_app_{app_seg}_{name_seg}");
+                (
+                    format!("{volume_name}:{}{suffix}", vol.mount_path),
+                    format!("volume {volume_name} -> {}{suffix}", vol.mount_path),
+                )
+            }
+            VolumeMountKind::Bind => {
+                let host_path = vol
+                    .host_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .ok_or_else(|| {
+                        format!("Bind mount '{}' requires a host_path", vol.mount_path)
+                    })?;
+                if !host_path.starts_with('/') && !host_path.contains(':') {
+                    return Err(format!(
+                        "Invalid host_path '{host_path}': must be an absolute path"
+                    ));
+                }
+                (
+                    format!("{host_path}:{}{suffix}", vol.mount_path),
+                    format!("bind {host_path} -> {}{suffix}", vol.mount_path),
+                )
+            }
+            VolumeMountKind::File => {
+                std::fs::create_dir_all(&config_dir)
+                    .map_err(|e| format!("Failed to create config mount dir: {e}"))?;
+                let file_path = config_dir.join(format!("{}.conf", vol.id));
+                let content = vol.file_content.as_deref().unwrap_or("");
+                std::fs::write(&file_path, content).map_err(|e| {
+                    format!("Failed writing config file for '{}': {e}", vol.mount_path)
+                })?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(
+                        &file_path,
+                        std::fs::Permissions::from_mode(0o644),
+                    );
+                }
+                let host_str = file_path.to_string_lossy().to_string();
+                let ro_suffix = if vol.read_only { ":ro" } else { "" };
+                (
+                    format!("{host_str}:{}{ro_suffix}", vol.mount_path),
+                    format!("file {} -> {}{ro_suffix}", vol.name, vol.mount_path),
+                )
+            }
+        };
+        mounts.push(spec);
+    }
+    Ok(mounts)
+}
+
+fn build_container_run_args(
     cmd: &DeployCommand,
     image: &str,
     container_name: &str,
     env_file: &Path,
-    caddy_admin_url: &str,
-    out_tx: &mpsc::UnboundedSender<AgentMessage>,
-    seq: &Arc<AtomicU64>,
-) -> Result<(), String> {
+    volume_args: &[String],
+) -> Vec<String> {
     let label_app = format!("upberth.app={}", cmd.application_id);
     let port_spec = format!("127.0.0.1:0:{}", cmd.container_port);
 
-    let run_args = vec![
+    let mut run_args = vec![
         "run".to_string(),
         "-d".to_string(),
         "--restart".to_string(),
@@ -320,9 +465,128 @@ async fn start_and_cutover_container(
         env_file.to_string_lossy().to_string(),
         "-p".to_string(),
         port_spec,
-        image.to_string(),
     ];
+
+    if let Some(network) = cmd.docker_network.as_deref().filter(|n| !n.trim().is_empty()) {
+        run_args.push("--network".to_string());
+        run_args.push(network.trim().to_string());
+    }
+
+    if let Some(limits) = &cmd.resource_limits {
+        if let Some(mem_mb) = limits.memory_limit_mb.filter(|v| *v > 0) {
+            run_args.push("--memory".to_string());
+            run_args.push(format!("{mem_mb}m"));
+        }
+        if let Some(cpus) = limits.cpu_limit.filter(|v| *v > 0.0 && v.is_finite()) {
+            run_args.push("--cpus".to_string());
+            run_args.push(format!("{cpus}"));
+        }
+        if let Some(pids) = limits.pids_limit.filter(|v| *v > 0) {
+            run_args.push("--pids-limit".to_string());
+            run_args.push(pids.to_string());
+        }
+    }
+
+    for vol_arg in volume_args {
+        run_args.push("-v".to_string());
+        run_args.push(vol_arg.clone());
+    }
+
+    run_args.push(image.to_string());
+    run_args
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn start_and_cutover_container(
+    cmd: &DeployCommand,
+    image: &str,
+    container_name: &str,
+    env_file: &Path,
+    data_dir: &Path,
+    caddy_admin_url: &str,
+    out_tx: &mpsc::UnboundedSender<AgentMessage>,
+    seq: &Arc<AtomicU64>,
+) -> Result<(), String> {
+    if let Some(network) = cmd.docker_network.as_deref().filter(|n| !n.trim().is_empty()) {
+        ensure_docker_network(network).await?;
+        emit_log(
+            out_tx,
+            cmd.deployment_id,
+            seq,
+            LogStream::System,
+            format!("Attached container to Docker network {network}"),
+        );
+    }
+    for extra in &cmd.extra_networks {
+        if !extra.trim().is_empty() {
+            ensure_docker_network(extra).await?;
+        }
+    }
+
+    let resolved_volumes = resolve_volume_specs(cmd, data_dir)?;
+    let mut volume_args = Vec::with_capacity(resolved_volumes.len());
+    for (arg, desc) in resolved_volumes {
+        emit_log(
+            out_tx,
+            cmd.deployment_id,
+            seq,
+            LogStream::System,
+            format!("Mounting {desc}"),
+        );
+        volume_args.push(arg);
+    }
+
+    if let Some(limits) = &cmd.resource_limits {
+        if !limits.is_empty() {
+            emit_log(
+                out_tx,
+                cmd.deployment_id,
+                seq,
+                LogStream::System,
+                format!(
+                    "Applying resource limits (memory={}MB, cpus={:?}, pids={:?})",
+                    limits
+                        .memory_limit_mb
+                        .map(|m| m.to_string())
+                        .unwrap_or_else(|| "unlimited".into()),
+                    limits.cpu_limit,
+                    limits.pids_limit
+                ),
+            );
+        }
+    }
+
+    let run_args = build_container_run_args(cmd, image, container_name, env_file, &volume_args);
     run_streaming("docker", &run_args, None, cmd.deployment_id, out_tx, seq).await?;
+
+    for extra in &cmd.extra_networks {
+        let net = extra.trim();
+        if net.is_empty() || cmd.docker_network.as_deref() == Some(net) {
+            continue;
+        }
+        let connect = Command::new("docker")
+            .args(["network", "connect", net, container_name])
+            .output()
+            .await
+            .map_err(|e| format!("Failed connecting to network {net}: {e}"))?;
+        if connect.status.success() {
+            emit_log(
+                out_tx,
+                cmd.deployment_id,
+                seq,
+                LogStream::System,
+                format!("Connected container to linked service network {net}"),
+            );
+        } else {
+            let err = String::from_utf8_lossy(&connect.stderr);
+            if !err.contains("already exists") {
+                return Err(format!(
+                    "docker network connect {net} failed: {}",
+                    err.trim()
+                ));
+            }
+        }
+    }
 
     let host_port = resolve_container_port(container_name, cmd.container_port).await?;
     emit_log(
@@ -618,4 +882,119 @@ fn emit_status(
         container_name,
         updated_at: Utc::now(),
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use upberth_protocol::{ResourceLimits, VolumeMountSpec};
+
+    #[test]
+    fn builds_docker_run_args_with_network_limits_and_volumes() {
+        let cmd = DeployCommand {
+            deployment_id: Uuid::new_v4(),
+            application_id: Uuid::new_v4(),
+            app_slug: "my-app".into(),
+            strategy: BuildStrategy::PrebuiltImage,
+            git_url: None,
+            git_ref: None,
+            git_token: None,
+            image: Some("nginx:alpine".into()),
+            dockerfile_path: None,
+            compose_path: None,
+            base_dir: None,
+            healthcheck_path: None,
+            container_port: 80,
+            build_env: Default::default(),
+            runtime_env: Default::default(),
+            routes: vec![],
+            tls_certs: vec![],
+            previous_container_name: None,
+            compose_project: None,
+            preview_pr_number: None,
+            no_cache: false,
+            volumes: vec![VolumeMountSpec {
+                id: Uuid::new_v4(),
+                kind: VolumeMountKind::Volume,
+                name: "uploads".into(),
+                host_path: None,
+                mount_path: "/var/data".into(),
+                file_content: None,
+                read_only: false,
+            }],
+            resource_limits: Some(ResourceLimits {
+                memory_limit_mb: Some(512),
+                cpu_limit: Some(1.5),
+                pids_limit: Some(256),
+            }),
+            docker_network: Some("upberth-proj-0123456789ab".into()),
+            extra_networks: vec![],
+        };
+
+        let args = build_container_run_args(
+            &cmd,
+            "nginx:alpine",
+            "my-app-12345678",
+            Path::new("/tmp/.env"),
+            &["upberth_app_my-app_uploads:/var/data".into()],
+        );
+        assert!(args.windows(2).any(|w| w == ["--network", "upberth-proj-0123456789ab"]));
+        assert!(args.windows(2).any(|w| w == ["--memory", "512m"]));
+        assert!(args.windows(2).any(|w| w == ["--cpus", "1.5"]));
+        assert!(args.windows(2).any(|w| w == ["--pids-limit", "256"]));
+        assert!(args.windows(2).any(|w| w == ["-v", "upberth_app_my-app_uploads:/var/data"]));
+        assert_eq!(args.last().map(String::as_str), Some("nginx:alpine"));
+    }
+
+    #[test]
+    fn resolves_named_volume_and_rejects_traversal() {
+        let mut cmd = DeployCommand {
+            deployment_id: Uuid::new_v4(),
+            application_id: Uuid::new_v4(),
+            app_slug: "Blog App".into(),
+            strategy: BuildStrategy::PrebuiltImage,
+            git_url: None,
+            git_ref: None,
+            git_token: None,
+            image: Some("nginx:alpine".into()),
+            dockerfile_path: None,
+            compose_path: None,
+            base_dir: None,
+            healthcheck_path: None,
+            container_port: 80,
+            build_env: Default::default(),
+            runtime_env: Default::default(),
+            routes: vec![],
+            tls_certs: vec![],
+            previous_container_name: None,
+            compose_project: None,
+            preview_pr_number: None,
+            no_cache: false,
+            volumes: vec![VolumeMountSpec {
+                id: Uuid::new_v4(),
+                kind: VolumeMountKind::Volume,
+                name: "Data Dir".into(),
+                host_path: None,
+                mount_path: "/data".into(),
+                file_content: None,
+                read_only: true,
+            }],
+            resource_limits: None,
+            docker_network: None,
+            extra_networks: vec![],
+        };
+        let resolved = resolve_volume_specs(&cmd, Path::new(".")).unwrap();
+        assert_eq!(resolved[0].0, "upberth_app_blog_app_data_dir:/data:ro");
+
+        cmd.volumes[0].mount_path = "/../etc/passwd".into();
+        assert!(resolve_volume_specs(&cmd, Path::new(".")).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_monorepo_base_dir() {
+        assert!(resolve_build_dir(Path::new("."), Some("../escape")).is_err());
+        assert!(resolve_build_dir(Path::new("."), Some("/etc")).is_err());
+        assert!(resolve_build_dir(Path::new("."), Some("")).is_ok());
+        assert!(resolve_build_dir(Path::new("."), None).is_ok());
+    }
 }

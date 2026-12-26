@@ -461,7 +461,7 @@ export function GitSourcesSection({
                             alt={conn.account_login}
                           />
                         )}
-                        <AvatarFallback className="text-[10px] font-medium">
+                        <AvatarFallback className="text-xs font-medium">
                           {conn.account_login.slice(0, 2).toUpperCase()}
                         </AvatarFallback>
                       </Avatar>

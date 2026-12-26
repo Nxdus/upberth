@@ -2614,9 +2614,14 @@ dependencies = [
 name = "upberth-cli"
 version = "0.1.4"
 dependencies = [
+ "futures-util",
+ "hex",
  "reqwest",
  "serde_json",
+ "sha2",
+ "subtle",
  "tokio",
+ "tokio-tungstenite 0.26.2",
 ]
 
 [[package]]
@@ -2665,6 +2670,22 @@ dependencies = [
  "upberth-protocol",
  "uuid",
  "webpki-roots 0.26.11",
+]
+
+[[package]]
+name = "upberth-updater"
+version = "0.1.4"
+dependencies = [
+ "axum",
+ "chrono",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

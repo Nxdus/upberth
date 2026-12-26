@@ -90,6 +90,25 @@ const ENGINE_BY_KIND = Object.fromEntries(
   SERVICE_ENGINES.map((e) => [e.kind, e])
 ) as Record<ManagedServiceKind, (typeof SERVICE_ENGINES)[number]>
 
+export function formatServiceEngineLabel(
+  kind: ManagedServiceKind,
+  image?: string | null
+): string {
+  const baseName =
+    kind === "postgres"
+      ? "PostgreSQL"
+      : kind === "redis"
+        ? "Redis"
+        : "SeaweedFS S3"
+  if (!image) return ENGINE_BY_KIND[kind].label
+  const tag = image.split(":")[1]
+  const major = tag?.match(/^(\d+)/)?.[1]
+  if (major && (kind === "postgres" || kind === "redis")) {
+    return `${baseName} ${major}`
+  }
+  return baseName
+}
+
 export function ServicesPanel({
   nodes,
   services,
@@ -253,10 +272,10 @@ export function ServicesPanel({
             <TableHeader>
               <TableRow>
                 <TableHead>Service</TableHead>
-                <TableHead>Engine</TableHead>
-                <TableHead>Node</TableHead>
+                <TableHead className="hidden sm:table-cell">Engine</TableHead>
+                <TableHead className="hidden sm:table-cell">Node</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Port</TableHead>
+                <TableHead className="hidden md:table-cell">Port</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -273,19 +292,38 @@ export function ServicesPanel({
                       <div className="flex items-center gap-2.5">
                         <Icon className="size-4 shrink-0 text-muted-foreground" />
                         <div className="flex min-w-0 flex-col">
-                          <span className="truncate font-medium">
-                            {svc.name}
-                          </span>
+                          {onSelectService ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onSelectService(svc.id)
+                              }}
+                              className="truncate rounded-none text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                            >
+                              {svc.name}
+                            </button>
+                          ) : (
+                            <span className="truncate font-medium">
+                              {svc.name}
+                            </span>
+                          )}
                           <span className="truncate font-mono text-xs text-muted-foreground">
                             {svc.container_name}
+                            <span className="md:hidden"> (:{svc.host_port})</span>
+                          </span>
+                          <span className="text-xs text-muted-foreground sm:hidden">
+                            {formatServiceEngineLabel(svc.kind, svc.image)}
                           </span>
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{engine.label}</Badge>
+                    <TableCell className="hidden sm:table-cell">
+                      <Badge variant="outline">
+                        {formatServiceEngineLabel(svc.kind, svc.image)}
+                      </Badge>
                     </TableCell>
-                    <TableCell className="text-muted-foreground">
+                    <TableCell className="hidden text-muted-foreground sm:table-cell">
                       <span className="inline-flex items-center gap-1.5 font-mono text-xs">
                         <ServerIcon className="size-3.5 shrink-0" />
                         {svc.node_id
@@ -296,7 +334,7 @@ export function ServicesPanel({
                     <TableCell>
                       <StatusIndicator status={svc.status} />
                     </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                    <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums md:table-cell">
                       :{svc.host_port}
                     </TableCell>
                   </TableRow>

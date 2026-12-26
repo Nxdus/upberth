@@ -1580,6 +1580,18 @@ struct GitHubAppWebhookPayload {
     installation: Option<GitHubAppWebhookInstallation>,
     #[serde(default)]
     deleted: bool,
+    #[serde(default)]
+    commits: Vec<GitHubAppWebhookCommitFiles>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubAppWebhookCommitFiles {
+    #[serde(default)]
+    added: Vec<String>,
+    #[serde(default)]
+    modified: Vec<String>,
+    #[serde(default)]
+    removed: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1672,6 +1684,18 @@ pub async fn github_app_webhook(
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
+    let changed_files: Vec<String> = payload
+        .commits
+        .iter()
+        .flat_map(|c| {
+            c.added
+                .iter()
+                .chain(c.modified.iter())
+                .chain(c.removed.iter())
+                .cloned()
+        })
+        .collect();
+
     let mut triggered = Vec::new();
     for app in apps {
         if app.github_connection_id != Some(conn.id) {
@@ -1694,6 +1718,9 @@ pub async fn github_app_webhook(
         let tracked_branch = app.git_branch.as_deref().unwrap_or("main");
         let expected_ref = format!("refs/heads/{tracked_branch}");
         if payload.git_ref.as_deref() != Some(expected_ref.as_str()) {
+            continue;
+        }
+        if !crate::routes::matches_watch_paths(&app.watch_paths, &changed_files) {
             continue;
         }
 

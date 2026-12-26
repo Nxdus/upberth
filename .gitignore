@@ -22,3 +22,4 @@ apps/web/.turbo/
 Thumbs.db
 .vscode/
 .idea/
+.hallmark/

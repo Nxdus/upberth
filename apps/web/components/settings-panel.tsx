@@ -230,24 +230,29 @@ export function SettingsPanel({
       ])
 
       if (memRes.ok) {
-        setMembers(
-          ((await memRes.json()) as { members: WorkspaceMemberRecord[] }).members
-        )
+        const memData = (await memRes.json()) as {
+          members?: WorkspaceMemberRecord[]
+        }
+        setMembers(Array.isArray(memData?.members) ? memData.members : [])
       }
       if (invRes.ok) {
+        const invData = (await invRes.json()) as {
+          invitations?: InvitationRecord[]
+        }
         setInvitations(
-          ((await invRes.json()) as { invitations: InvitationRecord[] })
-            .invitations
+          Array.isArray(invData?.invitations) ? invData.invitations : []
         )
       }
       if (keyRes.ok) {
-        setApiKeys(
-          ((await keyRes.json()) as { api_keys: ApiKeyPublic[] }).api_keys
-        )
+        const keyData = (await keyRes.json()) as { api_keys?: ApiKeyPublic[] }
+        setApiKeys(Array.isArray(keyData?.api_keys) ? keyData.api_keys : [])
       }
       if (audRes.ok) {
+        const audData = (await audRes.json()) as {
+          audit_logs?: AuditLogRecord[]
+        }
         setAuditLogs(
-          ((await audRes.json()) as { audit_logs: AuditLogRecord[] }).audit_logs
+          Array.isArray(audData?.audit_logs) ? audData.audit_logs : []
         )
       }
       if (verRes.ok) {
@@ -423,10 +428,10 @@ export function SettingsPanel({
       <Separator />
 
       <div className="flex flex-col gap-6 md:flex-row md:items-start">
-        <aside className="w-full shrink-0 md:w-52 md:border-r md:pr-4">
+        <aside className="relative w-full shrink-0 md:w-52 md:border-r md:pr-4">
           <nav
             aria-label="Settings menu"
-            className="flex flex-row gap-1 overflow-x-auto pb-1 md:flex-col md:overflow-visible md:pb-0"
+            className="flex flex-row gap-1 overflow-x-auto pb-1 pr-6 md:flex-col md:overflow-visible md:pr-0 md:pb-0"
           >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon
@@ -450,6 +455,10 @@ export function SettingsPanel({
               )
             })}
           </nav>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-background to-transparent md:hidden"
+          />
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col gap-5">
@@ -471,6 +480,16 @@ export function SettingsPanel({
                 </Button>
               </div>
 
+              {!loading && members.length === 0 ? (
+                <div className="border bg-card px-4 py-10 text-center">
+                  <p className="text-sm font-medium text-foreground">
+                    No members yet
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Invite teammates to collaborate in this workspace.
+                  </p>
+                </div>
+              ) : (
               <div className="overflow-x-auto border bg-card">
                 <Table>
                   <TableHeader>
@@ -493,7 +512,7 @@ export function SettingsPanel({
                         <TableCell>
                           <div className="flex items-center gap-2.5">
                             <Avatar className="size-7">
-                              <AvatarFallback className="text-[10px] font-medium">
+                              <AvatarFallback className="text-xs font-medium">
                                 {initialsFrom(m.display_name, m.email)}
                               </AvatarFallback>
                             </Avatar>
@@ -555,6 +574,7 @@ export function SettingsPanel({
                   </TableBody>
                 </Table>
               </div>
+              )}
 
               {invitations.length > 0 && (
                 <section className="flex flex-col gap-3">
@@ -1017,7 +1037,7 @@ export function SettingsPanel({
           <DialogHeader>
             <DialogTitle>API Key Secret</DialogTitle>
             <DialogDescription>
-              Store this secret securely now — you will not be able to view it
+              Store this secret securely now. You will not be able to view it
               again after closing this dialog.
             </DialogDescription>
           </DialogHeader>

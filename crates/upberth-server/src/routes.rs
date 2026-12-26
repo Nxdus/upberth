@@ -17,11 +17,12 @@ use futures_util::{stream, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::BroadcastStream;
 use upberth_protocol::{
-    BuildStrategy, CaddyRouteSpec, ContainerActionCommand, ContainerActionKind, DeployCommand,
-    DeployLogChunk, DeploymentPhase, FanControlAction, FanControlCommand, FanControlResponse,
-    LogStream, NodeCapabilities, ProxyAction, ProxyControlCommand, ProxyControlResponse,
-    ReconcileRoutesCommand, RouteExposureMode, ServerMessage, TailscaleControlAction,
-    TailscaleControlCommand, TailscaleControlResponse, TailscaleProtocol, PROTOCOL_VERSION,
+    docker_network_name, BuildStrategy, CaddyRouteSpec, ContainerActionCommand,
+    ContainerActionKind, DeployCommand, DeployLogChunk, DeploymentPhase, FanControlAction,
+    FanControlCommand, FanControlResponse, LogStream, NodeCapabilities, ProxyAction,
+    ProxyControlCommand, ProxyControlResponse, ReconcileRoutesCommand, ResourceLimits,
+    RouteExposureMode, ServerMessage, TailscaleControlAction, TailscaleControlCommand,
+    TailscaleControlResponse, TailscaleProtocol, VolumeMountSpec, PROTOCOL_VERSION,
 };
 use uuid::Uuid;
 
@@ -801,6 +802,96 @@ pub async fn upsert_env_var(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct BulkUpsertEnvRequest {
+    pub items: Vec<UpsertEnvRequest>,
+}
+
+pub async fn upsert_env_vars_bulk(
+    AuthUser(sess): AuthUser,
+    Path(app_id): Path<Uuid>,
+    State(state): State<AppState>,
+    Json(body): Json<BulkUpsertEnvRequest>,
+) -> Result<Json<EnvVarsResponse>, ApiErr> {
+    const MAX_BULK_ITEMS: usize = 200;
+
+    if body.items.is_empty() {
+        return Ok(Json(EnvVarsResponse { env_vars: vec![] }));
+    }
+    if body.items.len() > MAX_BULK_ITEMS {
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            format!("Cannot save more than {MAX_BULK_ITEMS} environment variables at once"),
+        ));
+    }
+
+    let _app = state
+        .repo
+        .get_application(sess.workspace.id, app_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
+
+    let mut seen = std::collections::HashSet::with_capacity(body.items.len());
+    let mut encrypted = Vec::with_capacity(body.items.len());
+    let mut plain_values = std::collections::HashMap::with_capacity(body.items.len());
+
+    for item in body.items {
+        let key = item.key.trim().to_owned();
+        if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid env key '{key}': must contain only ASCII letters, digits, or underscores"),
+            ));
+        }
+        if !seen.insert(key.clone()) {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                format!("Duplicate env key '{key}' in bulk request"),
+            ));
+        }
+        let aad = format!("{}:{}:{}", sess.workspace.id, app_id, key);
+        let (ciphertext, nonce) = state
+            .secrets
+            .encrypt(&item.value, &aad)
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        plain_values.insert(key.clone(), item.value);
+        encrypted.push((
+            key,
+            EncryptedSecret { ciphertext, nonce },
+            item.is_build_time,
+            item.is_secret,
+        ));
+    }
+
+    let rows = state
+        .repo
+        .upsert_env_vars_bulk(sess.workspace.id, app_id, encrypted)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let env_vars = rows
+        .into_iter()
+        .map(|row| {
+            let value = if row.is_secret {
+                None
+            } else {
+                plain_values.remove(&row.key)
+            };
+            EnvVarPublic {
+                id: row.id,
+                key: row.key,
+                value,
+                is_build_time: row.is_build_time,
+                is_secret: row.is_secret,
+                updated_at: row.updated_at,
+            }
+        })
+        .collect();
+
+    Ok(Json(EnvVarsResponse { env_vars }))
+}
+
 pub async fn delete_env_var(
     AuthUser(sess): AuthUser,
     Path((app_id, key)): Path<(Uuid, String)>,
@@ -1551,6 +1642,59 @@ struct GithubPushPayload {
     git_ref: Option<String>,
     after: Option<String>,
     head_commit: Option<GithubCommit>,
+    #[serde(default)]
+    commits: Vec<GithubPushCommitFiles>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GithubPushCommitFiles {
+    #[serde(default)]
+    added: Vec<String>,
+    #[serde(default)]
+    modified: Vec<String>,
+    #[serde(default)]
+    removed: Vec<String>,
+}
+
+/// Returns `true` when at least one changed file matches any configured monorepo watch path.
+/// Fails open (returns `true`) when `watch_paths` is empty or the webhook omitted commit file lists.
+pub(crate) fn matches_watch_paths(watch_paths: &[String], changed_files: &[String]) -> bool {
+    if watch_paths.is_empty() || changed_files.is_empty() {
+        return true;
+    }
+    for file in changed_files {
+        let norm_file = file.trim().trim_start_matches("./").trim_start_matches('/');
+        for raw_pat in watch_paths {
+            let pat = raw_pat
+                .trim()
+                .trim_start_matches("./")
+                .trim_start_matches('/');
+            if pat.is_empty() {
+                continue;
+            }
+            if let Some(prefix) = pat.strip_suffix("/**") {
+                if norm_file == prefix || norm_file.starts_with(&format!("{prefix}/")) {
+                    return true;
+                }
+            } else if let Some(prefix) = pat.strip_suffix("/*") {
+                if norm_file
+                    .strip_prefix(&format!("{prefix}/"))
+                    .is_some_and(|rest| !rest.contains('/'))
+                {
+                    return true;
+                }
+            } else if let Some(suffix) = pat.strip_prefix('*') {
+                if norm_file.ends_with(suffix) {
+                    return true;
+                }
+            } else if norm_file == pat
+                || norm_file.starts_with(&format!("{}/", pat.trim_end_matches('/')))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[derive(Debug, Deserialize)]
@@ -1679,6 +1823,22 @@ pub async fn github_webhook(
                 "ignored": true,
                 "reason": "branch_mismatch",
                 "expected": expected_ref
+            })),
+        ));
+    }
+
+    let changed_files: Vec<String> = payload
+        .commits
+        .into_iter()
+        .flat_map(|c| c.added.into_iter().chain(c.modified).chain(c.removed))
+        .collect();
+    if !matches_watch_paths(&app.watch_paths, &changed_files) {
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(serde_json::json!({
+                "ignored": true,
+                "reason": "watch_paths_not_matched",
+                "watch_paths": app.watch_paths,
             })),
         ));
     }
@@ -1877,6 +2037,75 @@ pub async fn dispatch_application_deploy(
         runtime_env.insert(row.key, value);
     }
 
+    let primary_network = docker_network_name(app.workspace_id, Some(app.project_id));
+    let mut extra_networks: Vec<String> = Vec::new();
+    let service_links = state
+        .ops
+        .list_service_links(app.workspace_id, app.id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    for link in service_links {
+        let svc_net = docker_network_name(app.workspace_id, link.service_project_id);
+        if svc_net != primary_network && !extra_networks.contains(&svc_net) {
+            extra_networks.push(svc_net);
+        }
+        if runtime_env.contains_key(&link.env_var_key) {
+            continue;
+        }
+        if let Ok(Some(svc)) = state
+            .ops
+            .get_service_with_secrets(app.workspace_id, link.service_id)
+            .await
+        {
+            let cred_aad = format!("{}:{}:svc_cred", app.workspace_id, svc.record.id);
+            if let Ok(password) = state.secrets.decrypt(
+                &svc.credentials.ciphertext,
+                &svc.credentials.nonce,
+                &cred_aad,
+            ) {
+                let (_, internal_uri) = crate::phase3::build_service_uris(
+                    svc.record.kind,
+                    &svc.record.username,
+                    &password,
+                    svc.record.host_port,
+                    &svc.record.database_name,
+                    &svc.record.container_name,
+                );
+                runtime_env.insert(link.env_var_key, internal_uri);
+            }
+        }
+    }
+
+    let volumes: Vec<VolumeMountSpec> = state
+        .repo
+        .list_application_volumes(app.workspace_id, app.id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .into_iter()
+        .map(|v| VolumeMountSpec {
+            id: v.id,
+            kind: v.kind,
+            name: v.name,
+            host_path: v.host_path,
+            mount_path: v.mount_path,
+            file_content: v.file_content,
+            read_only: v.read_only,
+        })
+        .collect();
+
+    let resource_limits = {
+        let limits = ResourceLimits {
+            memory_limit_mb: app.memory_limit_mb.and_then(|v| u64::try_from(v).ok()),
+            cpu_limit: app.cpu_limit,
+            pids_limit: app.pids_limit.and_then(|v| u32::try_from(v).ok()),
+        };
+        if limits.is_empty() {
+            None
+        } else {
+            Some(limits)
+        }
+    };
+
     let compose_project = if app.build_strategy == BuildStrategy::Compose {
         let mut project = if opts.preview_pr_number.is_none() {
             crate::compose::active_project(state, app).await
@@ -1992,6 +2221,7 @@ pub async fn dispatch_application_deploy(
         image: app.image.clone(),
         dockerfile_path: app.dockerfile_path.clone(),
         compose_path: app.compose_path.clone(),
+        base_dir: app.base_dir.clone(),
         compose_project,
         healthcheck_path: app.healthcheck_path.clone(),
         container_port: app.container_port,
@@ -2002,6 +2232,10 @@ pub async fn dispatch_application_deploy(
         previous_container_name,
         preview_pr_number: opts.preview_pr_number.and_then(|n| u32::try_from(n).ok()),
         no_cache: opts.no_cache,
+        volumes,
+        resource_limits,
+        docker_network: Some(primary_network),
+        extra_networks,
     }));
 
     state
@@ -2750,6 +2984,76 @@ mod tests {
             .unwrap();
         let revealed: serde_json::Value = serde_json::from_slice(&reveal_bytes).unwrap();
         assert_eq!(revealed["env_vars"][0]["value"], "postgres://secret");
+
+        // 4b. Bulk upsert saves atomically, masks secrets, rejects duplicates & invalid keys
+        let bulk_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri(format!("/api/v1/applications/{app_id}/env/bulk"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"items":[
+                            {"key":"NODE_ENV","value":"production","is_build_time":false,"is_secret":false},
+                            {"key":"JWT_SECRET","value":"super-random-token","is_build_time":false,"is_secret":true}
+                        ]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bulk_res.status(), StatusCode::OK);
+        let bulk_bytes = axum::body::to_bytes(bulk_res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let bulk_json: serde_json::Value = serde_json::from_slice(&bulk_bytes).unwrap();
+        let bulk_vars = bulk_json["env_vars"].as_array().unwrap();
+        assert_eq!(bulk_vars.len(), 2);
+        let node_env = bulk_vars.iter().find(|v| v["key"] == "NODE_ENV").unwrap();
+        let jwt_secret = bulk_vars.iter().find(|v| v["key"] == "JWT_SECRET").unwrap();
+        assert_eq!(node_env["value"], "production");
+        assert!(jwt_secret["value"].is_null());
+
+        let dup_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri(format!("/api/v1/applications/{app_id}/env/bulk"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"items":[
+                            {"key":"DUP_KEY","value":"a","is_build_time":false,"is_secret":false},
+                            {"key":"DUP_KEY","value":"b","is_build_time":false,"is_secret":false}
+                        ]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(dup_res.status(), StatusCode::BAD_REQUEST);
+
+        let bad_key_res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri(format!("/api/v1/applications/{app_id}/env/bulk"))
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"items":[
+                            {"key":"BAD-KEY","value":"a","is_build_time":false,"is_secret":false}
+                        ]}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_key_res.status(), StatusCode::BAD_REQUEST);
 
         // 5. Rotate webhook secret and trigger signed GitHub push webhook
         let wh_res = app

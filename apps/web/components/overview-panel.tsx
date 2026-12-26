@@ -227,7 +227,11 @@ export function OverviewPanel({
             Enroll Node
           </Button>
           {hasProjects && (
-            <Button size="sm" onClick={onOpenNewApp}>
+            <Button
+              size="sm"
+              className="order-first sm:order-none"
+              onClick={onOpenNewApp}
+            >
               <PlusIcon data-icon="inline-start" />
               New Application
             </Button>
@@ -255,7 +259,7 @@ export function OverviewPanel({
                 / {nodes.length} online
               </span>
             </div>
-            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            <span className="text-xs text-muted-foreground tabular-nums">
               {totalContainers} running container
               {totalContainers === 1 ? "" : "s"}
             </span>
@@ -274,7 +278,7 @@ export function OverviewPanel({
             <div className="font-heading text-2xl font-semibold tabular-nums">
               {apps.length}
             </div>
-            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+            <span className="text-xs text-muted-foreground tabular-nums">
               {projects.length} project{projects.length === 1 ? "" : "s"}
             </span>
           </div>
@@ -304,7 +308,7 @@ export function OverviewPanel({
                     </span>
                   )}
                 </div>
-                <span className="font-mono text-xs text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   {servicesStatus === "error"
                     ? "services unavailable"
                     : services.length === 0
@@ -331,7 +335,7 @@ export function OverviewPanel({
                   <span className="font-heading text-2xl font-semibold tabular-nums">
                     {avgCpu.toFixed(1)}%
                   </span>
-                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  <span className="text-xs text-muted-foreground tabular-nums">
                     RAM {memPercent.toFixed(0)}%
                   </span>
                 </div>
@@ -344,9 +348,9 @@ export function OverviewPanel({
             ) : (
               <>
                 <div className="font-heading text-2xl font-semibold text-muted-foreground">
-                  —
+                  N/A
                 </div>
-                <span className="font-mono text-xs text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   awaiting telemetry
                 </span>
               </>
@@ -373,7 +377,7 @@ export function OverviewPanel({
                   label="Loading recent deployments…"
                 />
               ) : recentDeployments.length === 0 ? (
-                <Empty className="border py-8">
+                <Empty className="py-8">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
                       <RocketIcon />
@@ -406,8 +410,8 @@ export function OverviewPanel({
                     <TableRow>
                       <TableHead>Application</TableHead>
                       <TableHead>Status</TableHead>
-                      <TableHead>Release</TableHead>
-                      <TableHead>Time</TableHead>
+                      <TableHead className="hidden md:table-cell">Release</TableHead>
+                      <TableHead className="hidden sm:table-cell">Time</TableHead>
                       <TableHead className="w-10" />
                     </TableRow>
                   </TableHeader>
@@ -442,6 +446,12 @@ export function OverviewPanel({
                                       {project.name}
                                     </span>
                                   )}
+                                  <span className="truncate text-xs text-muted-foreground sm:hidden">
+                                    {formatRelativeTime(
+                                      dep.created_at,
+                                      referenceMs
+                                    )}
+                                  </span>
                                 </Link>
                               ) : (
                                 <span className="truncate font-medium">
@@ -458,17 +468,17 @@ export function OverviewPanel({
                           <TableCell>
                             <StatusIndicator status={dep.status} />
                           </TableCell>
-                          <TableCell className="max-w-52 truncate font-mono text-xs text-muted-foreground">
+                          <TableCell className="hidden max-w-52 truncate font-mono text-xs text-muted-foreground md:table-cell">
                             {sourceLabel}
                           </TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                          <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums sm:table-cell">
                             <Tooltip>
                               <TooltipTrigger className="cursor-default">
                                 {formatRelativeTime(
                                   dep.created_at,
                                   referenceMs
                                 )}
-                                {duration ? ` · ${duration}` : ""}
+                                {duration ? ` (${duration})` : ""}
                               </TooltipTrigger>
                               <TooltipContent>
                                 {new Date(dep.created_at).toLocaleString()}
@@ -513,7 +523,6 @@ export function OverviewPanel({
                   render={<Link href="/nodes" />}
                 >
                   Manage
-                  <ArrowRightIcon data-icon="inline-end" />
                 </Button>
               </CardAction>
             </CardHeader>
@@ -531,7 +540,7 @@ export function OverviewPanel({
                   <Skeleton className="h-2 w-full" />
                 </div>
               ) : nodes.length === 0 ? (
-                <Empty className="border py-6">
+                <Empty className="py-6">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
                       <ServerIcon />
@@ -644,7 +653,6 @@ export function OverviewPanel({
                   render={<Link href="/services" />}
                 >
                   Manage
-                  <ArrowRightIcon data-icon="inline-end" />
                 </Button>
               </CardAction>
             </CardHeader>
@@ -721,7 +729,6 @@ export function OverviewPanel({
                     render={<Link href="/observability" />}
                   >
                     Observability
-                    <ArrowRightIcon data-icon="inline-end" />
                   </Button>
                 </CardAction>
               </CardHeader>
