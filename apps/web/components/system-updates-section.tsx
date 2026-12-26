@@ -20,6 +20,7 @@ import {
 } from "lucide-react"
 
 import { TableCardSkeleton } from "@/components/loading-states"
+import { ReleaseNotesMarkdown } from "@/components/release-notes-markdown"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -582,9 +583,9 @@ export function SystemUpdatesSection({
             )}
           </CardHeader>
           <CardContent>
-            <pre className="max-h-56 overflow-y-auto rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
-              {data.latest_release_notes}
-            </pre>
+            <div className="max-h-72 overflow-y-auto">
+              <ReleaseNotesMarkdown content={data.latest_release_notes} />
+            </div>
           </CardContent>
         </Card>
       )}

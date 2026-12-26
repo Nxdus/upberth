@@ -38,7 +38,12 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import {
   Table,
@@ -422,8 +427,8 @@ export function AppEnvPanel({
                         </div>
                       </th>
                       <TableCell className="max-sm:col-span-2">
-                        <div className="flex items-center gap-1">
-                          <Input
+                        <InputGroup>
+                          <InputGroupInput
                             aria-label={`Value for ${suggestion.key}`}
                             placeholder={suggestion.hint ?? "Enter value…"}
                             className="font-mono text-xs"
@@ -447,27 +452,29 @@ export function AppEnvPanel({
                             }}
                           />
                           {draft.value && draft.isSecret && (
-                            <Button
-                              type="button"
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label={
-                                showValue
-                                  ? `Hide draft value for ${suggestion.key}`
-                                  : `Reveal draft value for ${suggestion.key}`
-                              }
-                              title={showValue ? "Hide value" : "Reveal value"}
-                              onClick={() =>
-                                setRevealedDraftKeys((current) => ({
-                                  ...current,
-                                  [suggestion.key]: !current[suggestion.key],
-                                }))
-                              }
-                            >
-                              {showValue ? <EyeOffIcon /> : <EyeIcon />}
-                            </Button>
+                            <InputGroupAddon align="inline-end">
+                              <InputGroupButton
+                                size="icon-xs"
+                                aria-label={
+                                  showValue
+                                    ? `Hide draft value for ${suggestion.key}`
+                                    : `Reveal draft value for ${suggestion.key}`
+                                }
+                                title={
+                                  showValue ? "Hide value" : "Reveal value"
+                                }
+                                onClick={() =>
+                                  setRevealedDraftKeys((current) => ({
+                                    ...current,
+                                    [suggestion.key]: !current[suggestion.key],
+                                  }))
+                                }
+                              >
+                                {showValue ? <EyeOffIcon /> : <EyeIcon />}
+                              </InputGroupButton>
+                            </InputGroupAddon>
                           )}
-                        </div>
+                        </InputGroup>
                       </TableCell>
                       <TableCell className="max-sm:col-span-2">
                         <div className="flex flex-wrap items-center gap-1">

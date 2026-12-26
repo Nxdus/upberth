@@ -91,8 +91,8 @@ const STRATEGY_LABELS: Record<BuildStrategy, string> = {
   dockerfile: "Dockerfile",
   compose: "Docker Compose",
   prebuilt_image: "Prebuilt Image",
-  nixpacks: "Nixpacks (Zero-Config)",
-  railpack: "Railpack (Zero-Config)",
+  nixpacks: "Nixpacks",
+  railpack: "Railpack",
 }
 
 function formatRelativeTime(iso: string | null): string {
@@ -1312,10 +1312,10 @@ export function CreateApplicationDialog({
                                 Docker Compose
                               </SelectItem>
                               <SelectItem value="nixpacks">
-                                Nixpacks (Zero-Config)
+                                Nixpacks
                               </SelectItem>
                               <SelectItem value="railpack">
-                                Railpack (Zero-Config)
+                                Railpack
                               </SelectItem>
                             </SelectGroup>
                           </SelectContent>
@@ -1508,10 +1508,10 @@ export function CreateApplicationDialog({
                               Docker Compose
                             </SelectItem>
                             <SelectItem value="nixpacks">
-                              Nixpacks (Zero-Config)
+                              Nixpacks
                             </SelectItem>
                             <SelectItem value="railpack">
-                              Railpack (Zero-Config)
+                              Railpack
                             </SelectItem>
                           </SelectGroup>
                         </SelectContent>
