@@ -765,7 +765,9 @@ function WorkspaceDashboard({
   }
 
   const selectedApp = routeAppId
-    ? (apps.find((a) => a.id === routeAppId) ?? null)
+    ? (apps.find(
+        (a) => a.id === routeAppId && a.project_id === routeProjectId
+      ) ?? null)
     : null
   const selectedProjectId =
     selectedApp?.project_id ??
@@ -1031,6 +1033,7 @@ function WorkspaceDashboard({
               services={services}
               servicesStatus={servicesStatus}
               workspaceLoading={workspaceStatus === "loading"}
+              workspaceLoadError={workspaceLoadError}
               onRetryServices={() => void loadWorkspaceData()}
               alertEvents={alertEvents}
               fetchedAt={overview.fetchedAt}
@@ -1053,6 +1056,8 @@ function WorkspaceDashboard({
               projects={projects}
               apps={apps}
               nodes={nodes}
+              services={services}
+              servicesStatus={servicesStatus}
               workspaceLoading={workspaceStatus === "loading"}
               selectedProjectId={selectedProjectId}
               selectedAppId={selectedApp?.id ?? null}

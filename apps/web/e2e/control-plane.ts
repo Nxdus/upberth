@@ -183,7 +183,16 @@ Bun.serve({
       onboarding_completed: true,
     }
     const releaseList =
-      empty || isLab ? [] : scenario === "healthy" ? [active] : deployments
+      empty || isLab
+        ? []
+        : scenario === "healthy"
+          ? [active]
+          : scenario === "older-failure"
+            ? [
+                { ...active, created_at: "2026-01-01T12:10:00Z" },
+                deployments[0],
+              ]
+            : deployments
     if (route === "/health")
       return Response.json({
         status: "ok",

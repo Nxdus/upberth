@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { useSearchParams } from "next/navigation"
 import { Accordion } from "@base-ui/react/accordion"
 import hljs from "highlight.js/lib/core"
 import bash from "highlight.js/lib/languages/bash"
@@ -18,10 +19,8 @@ import {
   GitBranchIcon,
   GitPullRequestIcon,
   GlobeIcon,
-  HardDriveIcon,
   HistoryIcon,
   InfoIcon,
-  KeyRoundIcon,
   LockKeyholeIcon,
   MoreHorizontalIcon,
   NetworkIcon,
@@ -42,7 +41,10 @@ import {
 } from "lucide-react"
 
 import { ApplicationMetrics } from "@/components/application-metrics"
-import { AppEnvPanel, type EnvSuggestionsState } from "@/components/app-env-panel"
+import {
+  AppEnvPanel,
+  type EnvSuggestionsState,
+} from "@/components/app-env-panel"
 import { AppOpsPanel } from "@/components/app-ops-panel"
 import { AppRuntimePanel } from "@/components/app-runtime-panel"
 import { AppTailscaleSidecarCard } from "@/components/app-tailscale-sidecar-card"
@@ -74,7 +76,11 @@ import {
 } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import {
   Dialog,
   DialogContent,
@@ -99,7 +105,12 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -162,7 +173,8 @@ const DNS_STATUS = {
 }
 
 function DomainDnsStatus({ host }: { host: string }) {
-  const [status, setStatus] = React.useState<keyof typeof DNS_STATUS>("checking")
+  const [status, setStatus] =
+    React.useState<keyof typeof DNS_STATUS>("checking")
   const [attempt, setAttempt] = React.useState(0)
 
   React.useEffect(() => {
@@ -177,7 +189,9 @@ function DomainDnsStatus({ host }: { host: string }) {
         const { status } = (await response.json()) as { status: unknown }
         if (!controller.signal.aborted) {
           setStatus(
-            status === "resolved" || status === "missing" ? status : "unavailable"
+            status === "resolved" || status === "missing"
+              ? status
+              : "unavailable"
           )
         }
       })
@@ -281,14 +295,17 @@ function DockerPreview({
   language: "dockerfile" | "yaml"
 }) {
   const [result, setResult] = React.useState<
-    { path: string; git_ref: string; content: string } | { error: string } | null
+    | { path: string; git_ref: string; content: string }
+    | { error: string }
+    | null
   >(null)
   const [attempt, retry] = React.useReducer((count: number) => count + 1, 0)
   const file = result && "content" in result ? result : null
   const error = result && "error" in result ? result.error : null
   const content = file?.content
   const highlighted = React.useMemo(
-    () => content === undefined ? "" : hljs.highlight(content, { language }).value,
+    () =>
+      content === undefined ? "" : hljs.highlight(content, { language }).value,
     [content, language]
   )
 
@@ -297,10 +314,13 @@ function DockerPreview({
 
     async function load() {
       try {
-        const response = await fetch(`/api/upberth/applications/${appId}/build-file`, {
-          cache: "no-store",
-          signal: controller.signal,
-        })
+        const response = await fetch(
+          `/api/upberth/applications/${appId}/build-file`,
+          {
+            cache: "no-store",
+            signal: controller.signal,
+          }
+        )
         const data = await response.json()
         if (!response.ok) {
           throw new Error(data.error ?? "Could not load the build file.")
@@ -309,7 +329,10 @@ function DockerPreview({
       } catch (error) {
         if (!controller.signal.aborted) {
           setResult({
-            error: error instanceof Error ? error.message : "Could not load the build file.",
+            error:
+              error instanceof Error
+                ? error.message
+                : "Could not load the build file.",
           })
         }
       }
@@ -324,7 +347,10 @@ function DockerPreview({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <h2 className="inline-flex shrink-0 items-center gap-1.5 font-heading text-xs font-medium whitespace-nowrap">
-            <FileCodeIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+            <FileCodeIcon
+              aria-hidden="true"
+              className="size-3.5 text-muted-foreground"
+            />
             Docker Preview
           </h2>
           {file && (
@@ -505,9 +531,13 @@ function ComposeMetrics({
 
 const FUNNEL_PORTS = [443, 8443, 10000] as const
 const TAILNET_QUICK_PORTS = [443, 8443] as const
-const LAN_PORT_SUGGESTIONS = [8081, 8082, 3001, 9000, 8083, 8084, 3002, 9001] as const
+const LAN_PORT_SUGGESTIONS = [
+  8081, 8082, 3001, 9000, 8083, 8084, 3002, 9001,
+] as const
 
-function getRouteMode(route: Pick<RouteRecord, "exposure_mode">): RouteExposureMode {
+function getRouteMode(
+  route: Pick<RouteRecord, "exposure_mode">
+): RouteExposureMode {
   return route.exposure_mode ?? "domain"
 }
 
@@ -572,7 +602,8 @@ function getRouteUrl(
   node?: NodeSnapshot | null
 ): { href: string | null; display: string } {
   const mode = getRouteMode(route)
-  const path = route.path_prefix && route.path_prefix !== "/" ? route.path_prefix : ""
+  const path =
+    route.path_prefix && route.path_prefix !== "/" ? route.path_prefix : ""
 
   if (mode === "local_port") {
     const ip = node?.metrics?.lan_ips?.[0] ?? node?.hostname ?? null
@@ -599,7 +630,9 @@ function getRouteUrl(
       return { href: null, display: `Tailscale TCP :${port}` }
     }
     const portSuffix =
-      route.listen_port && route.listen_port !== 443 ? `:${route.listen_port}` : ""
+      route.listen_port && route.listen_port !== 443
+        ? `:${route.listen_port}`
+        : ""
     if (dns) {
       const url = `https://${dns}${portSuffix}${path}`
       return { href: url, display: url }
@@ -705,7 +738,9 @@ function DomainBindingForm({
         })
       }
     }
-    return source.sort((a, b) => a.port - b.port || a.path.localeCompare(b.path))
+    return source.sort(
+      (a, b) => a.port - b.port || a.path.localeCompare(b.path)
+    )
   }, [nodeRoutes, existingRoutes, app.slug])
 
   const usedLanPorts = React.useMemo(() => {
@@ -720,7 +755,10 @@ function DomainBindingForm({
 
   const suggestedLanPorts = React.useMemo(
     () =>
-      LAN_PORT_SUGGESTIONS.filter((port) => !usedLanPorts.has(port)).slice(0, 4),
+      LAN_PORT_SUGGESTIONS.filter((port) => !usedLanPorts.has(port)).slice(
+        0,
+        4
+      ),
     [usedLanPorts]
   )
 
@@ -871,13 +909,14 @@ function DomainBindingForm({
         : exposureMode === "local_domain"
           ? hostname
           : exposureMode === "tailscale"
-            ? tailscaleDns ?? ""
+            ? (tailscaleDns ?? "")
             : ""
 
     const payload: Record<string, unknown> = {
       exposure_mode: exposureMode,
       host: fullHost,
-      path_prefix: exposureMode === "local_port" ? "/" : routePath.trim() || "/",
+      path_prefix:
+        exposureMode === "local_port" ? "/" : routePath.trim() || "/",
       auto_https:
         exposureMode === "domain"
           ? routeAutoHttps
@@ -1067,210 +1106,559 @@ function DomainBindingForm({
         })}
       </div>
 
-          {/* Per-mode fields */}
-          {exposureMode === "domain" && (
-            <>
-              {wildcardBase && (
-                <div className="flex items-center">
-                  <div
-                    role="group"
-                    aria-label="Domain type"
-                    className="inline-flex border bg-muted/40 p-0.5"
-                  >
-                    <button
-                      type="button"
-                      disabled={savingRoute}
-                      aria-pressed={subdomainMode}
-                      onClick={() => {
-                        if (subdomainMode) return
-                        setUseCustomDomain(false)
-                        setRouteHost("")
-                      }}
-                      className={cn(
-                        "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
-                        subdomainMode
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      Subdomain
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingRoute}
-                      aria-pressed={!subdomainMode}
-                      onClick={() => {
-                        if (!subdomainMode) return
-                        setUseCustomDomain(true)
-                        setRouteHost("")
-                      }}
-                      className={cn(
-                        "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
-                        !subdomainMode
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      Custom domain
-                    </button>
-                  </div>
-                </div>
-              )}
-              <div className="grid grid-cols-1 items-start gap-3 @md:grid-cols-[minmax(0,1fr)_10rem]">
-              <Field className="min-w-0">
-                <FieldLabel htmlFor={hostId}>
-                  {subdomainMode ? "Subdomain" : "Domain"}
-                </FieldLabel>
-                <div className="flex items-center">
-                  <Select
-                    value={routeAutoHttps ? "https" : "http"}
-                    items={{ https: "HTTPS", http: "HTTP" }}
-                    onValueChange={(value) =>
-                      setRouteAutoHttps(value === "https")
-                    }
-                    disabled={savingRoute}
-                  >
-                    <SelectTrigger
-                      aria-label="Protocol"
-                      className="w-20 shrink-0 border-r-0 focus-visible:z-10"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent align="start" alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        <SelectItem value="https">HTTPS</SelectItem>
-                        <SelectItem value="http">HTTP</SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <div className="flex min-w-0 flex-1 items-center">
-                    <Input
-                      id={hostId}
-                      required
-                      disabled={savingRoute}
-                      placeholder={subdomainMode ? app.slug : "app.example.com"}
-                      className="font-mono"
-                      value={routeHost}
-                      onChange={(e) => setRouteHost(e.target.value)}
-                    />
-                    {subdomainMode && (
-                      <span
-                        className="flex h-8 max-w-[48%] min-w-0 shrink-0 items-center border border-l-0 bg-muted px-2 font-mono text-xs text-muted-foreground"
-                        title={wildcardBase ?? undefined}
-                      >
-                        <span className="truncate">.{wildcardBase}</span>
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </Field>
-              <Field className="min-w-0">
-                <FieldLabel htmlFor={pathId}>Path prefix</FieldLabel>
-                <Input
-                  id={pathId}
-                  placeholder="/"
-                  disabled={savingRoute}
-                  className="font-mono"
-                  value={routePath}
-                  onChange={(e) => setRoutePath(e.target.value)}
-                />
-              </Field>
-            </div>
-            </>
-          )}
-
-          {exposureMode === "local_port" && (
-            <div className="flex flex-col gap-3">
+      {/* Per-mode fields */}
+      {exposureMode === "domain" && (
+        <>
+          {wildcardBase && (
+            <div className="flex items-center">
               <div
-                className={
-                  services
-                    ? "grid grid-cols-1 items-start gap-3 @md:grid-cols-[10rem_minmax(0,1fr)_8rem]"
-                    : "grid grid-cols-1 items-start gap-3 @md:grid-cols-2"
-                }
+                role="group"
+                aria-label="Domain type"
+                className="inline-flex border bg-muted/40 p-0.5"
               >
-                <Field className="min-w-0">
-                  <FieldLabel htmlFor={listenPortId}>
-                    Host listen port
-                  </FieldLabel>
-                  <Input
-                    id={listenPortId}
-                    type="number"
-                    min={1024}
-                    max={65535}
-                    step={1}
-                    required
-                    disabled={savingRoute}
-                    placeholder={String(suggestedLanPorts[0] ?? 8081)}
-                    className="font-mono"
-                    value={listenPort}
-                    onChange={(e) => setListenPort(e.target.value)}
-                  />
-                </Field>
-                {services ? (
-                  composeServiceFields
-                ) : (
-                  <Field className="min-w-0">
-                    <FieldLabel htmlFor={targetPortId}>
-                      Target container port
-                    </FieldLabel>
-                    <Input
-                      id={targetPortId}
-                      type="number"
-                      min={1}
-                      max={65535}
-                      step={1}
-                      required
-                      disabled={savingRoute}
-                      placeholder={String(app.container_port)}
-                      className="font-mono"
-                      value={targetPort}
-                      onChange={(e) => setTargetPort(e.target.value)}
-                    />
-                  </Field>
-                )}
+                <button
+                  type="button"
+                  disabled={savingRoute}
+                  aria-pressed={subdomainMode}
+                  onClick={() => {
+                    if (subdomainMode) return
+                    setUseCustomDomain(false)
+                    setRouteHost("")
+                  }}
+                  className={cn(
+                    "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
+                    subdomainMode
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  Subdomain
+                </button>
+                <button
+                  type="button"
+                  disabled={savingRoute}
+                  aria-pressed={!subdomainMode}
+                  onClick={() => {
+                    if (!subdomainMode) return
+                    setUseCustomDomain(true)
+                    setRouteHost("")
+                  }}
+                  className={cn(
+                    "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
+                    !subdomainMode
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  Custom domain
+                </button>
               </div>
-
-              {suggestedLanPorts.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="text-muted-foreground">
-                    Available ports:
-                  </span>
-                  {suggestedLanPorts.map((port) => {
-                    const active = listenPort === String(port)
-                    return (
-                      <Button
-                        key={port}
-                        type="button"
-                        size="xs"
-                        variant={active ? "default" : "outline"}
-                        disabled={savingRoute}
-                        className="font-mono"
-                        onClick={() => setListenPort(String(port))}
-                      >
-                        :{port}
-                      </Button>
-                    )
-                  })}
-                </div>
-              )}
             </div>
           )}
-
-          {exposureMode === "local_domain" && (
-            <div className="flex flex-col gap-3">
-              <div className="grid grid-cols-1 items-start gap-3 @md:grid-cols-[minmax(0,1fr)_10rem]">
-                <Field className="min-w-0">
-                  <FieldLabel htmlFor={hostId}>Local hostname</FieldLabel>
+          <div className="grid grid-cols-1 items-start gap-3 @md:grid-cols-[minmax(0,1fr)_10rem]">
+            <Field className="min-w-0">
+              <FieldLabel htmlFor={hostId}>
+                {subdomainMode ? "Subdomain" : "Domain"}
+              </FieldLabel>
+              <div className="flex items-center">
+                <Select
+                  value={routeAutoHttps ? "https" : "http"}
+                  items={{ https: "HTTPS", http: "HTTP" }}
+                  onValueChange={(value) =>
+                    setRouteAutoHttps(value === "https")
+                  }
+                  disabled={savingRoute}
+                >
+                  <SelectTrigger
+                    aria-label="Protocol"
+                    className="w-20 shrink-0 border-r-0 focus-visible:z-10"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="start" alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      <SelectItem value="https">HTTPS</SelectItem>
+                      <SelectItem value="http">HTTP</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <div className="flex min-w-0 flex-1 items-center">
                   <Input
                     id={hostId}
                     required
                     disabled={savingRoute}
-                    placeholder={nipIoSuggestion ?? localSuggestion}
+                    placeholder={subdomainMode ? app.slug : "app.example.com"}
                     className="font-mono"
                     value={routeHost}
                     onChange={(e) => setRouteHost(e.target.value)}
                   />
-                </Field>
+                  {subdomainMode && (
+                    <span
+                      className="flex h-8 max-w-[48%] min-w-0 shrink-0 items-center border border-l-0 bg-muted px-2 font-mono text-xs text-muted-foreground"
+                      title={wildcardBase ?? undefined}
+                    >
+                      <span className="truncate">.{wildcardBase}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+            </Field>
+            <Field className="min-w-0">
+              <FieldLabel htmlFor={pathId}>Path prefix</FieldLabel>
+              <Input
+                id={pathId}
+                placeholder="/"
+                disabled={savingRoute}
+                className="font-mono"
+                value={routePath}
+                onChange={(e) => setRoutePath(e.target.value)}
+              />
+            </Field>
+          </div>
+        </>
+      )}
+
+      {exposureMode === "local_port" && (
+        <div className="flex flex-col gap-3">
+          <div
+            className={
+              services
+                ? "grid grid-cols-1 items-start gap-3 @md:grid-cols-[10rem_minmax(0,1fr)_8rem]"
+                : "grid grid-cols-1 items-start gap-3 @md:grid-cols-2"
+            }
+          >
+            <Field className="min-w-0">
+              <FieldLabel htmlFor={listenPortId}>Host listen port</FieldLabel>
+              <Input
+                id={listenPortId}
+                type="number"
+                min={1024}
+                max={65535}
+                step={1}
+                required
+                disabled={savingRoute}
+                placeholder={String(suggestedLanPorts[0] ?? 8081)}
+                className="font-mono"
+                value={listenPort}
+                onChange={(e) => setListenPort(e.target.value)}
+              />
+            </Field>
+            {services ? (
+              composeServiceFields
+            ) : (
+              <Field className="min-w-0">
+                <FieldLabel htmlFor={targetPortId}>
+                  Target container port
+                </FieldLabel>
+                <Input
+                  id={targetPortId}
+                  type="number"
+                  min={1}
+                  max={65535}
+                  step={1}
+                  required
+                  disabled={savingRoute}
+                  placeholder={String(app.container_port)}
+                  className="font-mono"
+                  value={targetPort}
+                  onChange={(e) => setTargetPort(e.target.value)}
+                />
+              </Field>
+            )}
+          </div>
+
+          {suggestedLanPorts.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-muted-foreground">Available ports:</span>
+              {suggestedLanPorts.map((port) => {
+                const active = listenPort === String(port)
+                return (
+                  <Button
+                    key={port}
+                    type="button"
+                    size="xs"
+                    variant={active ? "default" : "outline"}
+                    disabled={savingRoute}
+                    className="font-mono"
+                    onClick={() => setListenPort(String(port))}
+                  >
+                    :{port}
+                  </Button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {exposureMode === "local_domain" && (
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 items-start gap-3 @md:grid-cols-[minmax(0,1fr)_10rem]">
+            <Field className="min-w-0">
+              <FieldLabel htmlFor={hostId}>Local hostname</FieldLabel>
+              <Input
+                id={hostId}
+                required
+                disabled={savingRoute}
+                placeholder={nipIoSuggestion ?? localSuggestion}
+                className="font-mono"
+                value={routeHost}
+                onChange={(e) => setRouteHost(e.target.value)}
+              />
+            </Field>
+            <Field className="min-w-0">
+              <FieldLabel htmlFor={pathId}>Path prefix</FieldLabel>
+              <Input
+                id={pathId}
+                placeholder="/"
+                disabled={savingRoute}
+                className="font-mono"
+                value={routePath}
+                onChange={(e) => setRoutePath(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-muted-foreground">Quick-fill:</span>
+            {nipIoSuggestion && (
+              <Button
+                type="button"
+                size="xs"
+                variant={
+                  routeHost.trim().toLowerCase() === nipIoSuggestion
+                    ? "default"
+                    : "outline"
+                }
+                disabled={savingRoute}
+                onClick={() => setRouteHost(nipIoSuggestion)}
+              >
+                <span>nip.io (LAN)</span>
+                <span className="font-mono opacity-75">{nipIoSuggestion}</span>
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="xs"
+              variant={
+                routeHost.trim().toLowerCase() === localSuggestion
+                  ? "default"
+                  : "outline"
+              }
+              disabled={savingRoute}
+              onClick={() => setRouteHost(localSuggestion)}
+            >
+              <span>mDNS (.local)</span>
+              <span className="font-mono opacity-75">{localSuggestion}</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {exposureMode === "tailscale" && (
+        <div className="flex flex-col gap-3">
+          {tailscale?.connected ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border bg-muted/30 px-3 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <StatusIndicator status="online" label="Tailscale connected" />
+                {tailscaleDns && (
+                  <span className="font-mono text-foreground">
+                    {tailscaleDns}
+                  </span>
+                )}
+              </div>
+              {tailscale.tailscale_ip && (
+                <span className="font-mono text-muted-foreground">
+                  {tailscale.tailscale_ip}
+                </span>
+              )}
+            </div>
+          ) : tailscale?.installed ? (
+            <Alert>
+              <InfoIcon />
+              <AlertTitle>
+                Tailscale is disconnected
+                {tailscale.backend_state ? ` (${tailscale.backend_state})` : ""}
+              </AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center gap-2">
+                <span>
+                  Connect this node from <strong>Node → General</strong> or run{" "}
+                  <code className="font-mono text-foreground">
+                    tailscale up
+                  </code>{" "}
+                  on the host.
+                </span>
+                {tailscale.auth_url && (
+                  <a
+                    href={tailscale.auth_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium underline"
+                  >
+                    Open login URL
+                    <ExternalLinkIcon className="size-3" />
+                  </a>
+                )}
+              </AlertDescription>
+            </Alert>
+          ) : !node || node.status !== "online" || !node.metrics ? (
+            <Alert>
+              <InfoIcon />
+              <AlertTitle>
+                {!node || node.status !== "online"
+                  ? "Target node is offline"
+                  : "Waiting for node telemetry"}
+              </AlertTitle>
+              <AlertDescription>
+                Reconnect the assigned node (or reassign this application to an
+                active node) to check Tailscale status and bind{" "}
+                <code className="font-mono">*.ts.net</code> routes.
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <Alert>
+              <InfoIcon />
+              <AlertTitle>Tailscale is not installed on this node</AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center gap-2">
+                <span>
+                  Install Tailscale on the host and sign in to enable{" "}
+                  <code className="font-mono">*.ts.net</code> routes.
+                </span>
+                <a
+                  href="https://tailscale.com/download"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium underline"
+                >
+                  Download Tailscale
+                  <ExternalLinkIcon className="size-3" />
+                </a>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {tailscale?.connected &&
+            tailscaleProtocol === "tcp" &&
+            Boolean(services) && (
+              <Alert>
+                <InfoIcon />
+                <AlertTitle>Compose TCP note</AlertTitle>
+                <AlertDescription>
+                  On Windows and macOS Docker Desktop, host-mode{" "}
+                  <code className="font-mono">tailscale serve --tcp</code>{" "}
+                  cannot reach internal Compose IPs directly. Use{" "}
+                  <strong>Dedicated Hostname (Sidecar)</strong> below for
+                  reliable Compose TCP access.
+                </AlertDescription>
+              </Alert>
+            )}
+
+          {tailscale?.connected &&
+            tailscaleProtocol === "https" &&
+            tailscale.https_enabled === false && (
+              <Alert>
+                <AlertTriangleIcon />
+                <AlertTitle>HTTPS certificates not enabled</AlertTitle>
+                <AlertDescription>
+                  Enable MagicDNS and HTTPS Certificates in your Tailscale Admin
+                  Console (DNS tab) before serving HTTPS routes.
+                </AlertDescription>
+              </Alert>
+            )}
+
+          {tailscale?.connected &&
+            tailscaleFunnel &&
+            tailscale.funnel_capable === false && (
+              <Alert>
+                <AlertTriangleIcon />
+                <AlertTitle>Funnel is not enabled in tailnet ACL</AlertTitle>
+                <AlertDescription className="flex flex-col gap-2">
+                  <span>
+                    Add this <code className="font-mono">nodeAttrs</code> block
+                    to your Tailscale ACL policy to allow public Funnel:
+                  </span>
+                  <div className="flex items-start gap-2 border bg-muted/40 p-2">
+                    <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-xs">
+                      {FUNNEL_ACL_SNIPPET}
+                    </pre>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(FUNNEL_ACL_SNIPPET)
+                        toast.add({
+                          type: "success",
+                          title: "ACL snippet copied",
+                        })
+                      }}
+                    >
+                      <CopyIcon data-icon="inline-start" />
+                      Copy
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            )}
+
+          {/* Access Scope (primary choice) */}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium">Access scope</span>
+            <div
+              role="radiogroup"
+              aria-label="Tailscale access scope"
+              className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!tailscaleFunnel}
+                disabled={savingRoute}
+                onClick={() => selectTailscaleScope(false)}
+                className={cn(
+                  "flex min-w-0 flex-col gap-0.5 border px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
+                  !tailscaleFunnel
+                    ? "border-foreground bg-muted/50 text-foreground"
+                    : "border-border bg-card text-muted-foreground hover:border-foreground/40 hover:text-foreground"
+                )}
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap">
+                  <LockKeyholeIcon className="size-3.5 shrink-0" />
+                  Tailnet Private
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  Devices in your tailnet only
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={tailscaleFunnel}
+                disabled={savingRoute}
+                onClick={() => selectTailscaleScope(true)}
+                className={cn(
+                  "flex min-w-0 flex-col gap-0.5 border px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
+                  tailscaleFunnel
+                    ? "border-foreground bg-muted/50 text-foreground"
+                    : "border-border bg-card text-muted-foreground hover:border-foreground/40 hover:text-foreground"
+                )}
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap">
+                  <GlobeIcon className="size-3.5 shrink-0" />
+                  Public Funnel
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  Exposed to public internet
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {tailscaleFunnel ? (
+            <Field className="min-w-0">
+              <FieldLabel>
+                Funnel {tailscaleProtocol === "tcp" ? "TCP" : "HTTPS"} port
+              </FieldLabel>
+              <div
+                role="group"
+                aria-label="Tailscale Funnel port"
+                className="flex items-center gap-1.5"
+              >
+                {FUNNEL_PORTS.map((port) => {
+                  const selected = effectiveTailscalePort === port
+                  return (
+                    <Button
+                      key={port}
+                      type="button"
+                      size="default"
+                      variant={selected ? "default" : "outline"}
+                      disabled={savingRoute}
+                      aria-pressed={selected}
+                      className="flex-1 font-mono"
+                      onClick={() => setListenPort(String(port))}
+                    >
+                      :{port}
+                    </Button>
+                  )
+                })}
+              </div>
+            </Field>
+          ) : (
+            <Field className="min-w-0">
+              <FieldLabel htmlFor={listenPortId}>
+                {tailscaleProtocol === "tcp" ? "TCP port" : "HTTPS port"}
+              </FieldLabel>
+              <Input
+                id={listenPortId}
+                type="number"
+                min={1}
+                max={65535}
+                step={1}
+                disabled={savingRoute}
+                placeholder="443"
+                className="font-mono"
+                value={listenPort}
+                onChange={(e) => setListenPort(e.target.value)}
+              />
+            </Field>
+          )}
+
+          {tailscaleConflict && (
+            <Alert variant="destructive">
+              <AlertTriangleIcon />
+              <AlertTitle>Port conflict</AlertTitle>
+              <AlertDescription>{tailscaleConflict}</AlertDescription>
+            </Alert>
+          )}
+
+          {/* Progressive disclosure for less-common Tailscale options */}
+          <details className="border bg-muted/20 px-3 py-2 text-xs">
+            <summary className="cursor-pointer font-medium text-muted-foreground select-none hover:text-foreground">
+              Advanced options (protocol, path, ports)
+            </summary>
+            <div className="mt-3 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-muted-foreground">Protocol</span>
+                <div
+                  role="group"
+                  aria-label="Tailscale protocol"
+                  className="inline-flex border bg-muted/40 p-0.5"
+                >
+                  <button
+                    type="button"
+                    disabled={savingRoute}
+                    aria-pressed={tailscaleProtocol === "https"}
+                    onClick={() => setTailscaleProtocol("https")}
+                    className={cn(
+                      "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
+                      tailscaleProtocol === "https"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    HTTPS
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingRoute}
+                    aria-pressed={tailscaleProtocol === "tcp"}
+                    onClick={() => {
+                      setTailscaleProtocol("tcp")
+                      setRoutePath("/")
+                    }}
+                    className={cn(
+                      "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
+                      tailscaleProtocol === "tcp"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    TCP
+                  </button>
+                </div>
+              </div>
+
+              {tailscaleProtocol === "https" && (
                 <Field className="min-w-0">
                   <FieldLabel htmlFor={pathId}>Path prefix</FieldLabel>
                   <Input
@@ -1282,424 +1670,56 @@ function DomainBindingForm({
                     onChange={(e) => setRoutePath(e.target.value)}
                   />
                 </Field>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-muted-foreground">Quick-fill:</span>
-                {nipIoSuggestion && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant={
-                      routeHost.trim().toLowerCase() === nipIoSuggestion
-                        ? "default"
-                        : "outline"
-                    }
-                    disabled={savingRoute}
-                    onClick={() => setRouteHost(nipIoSuggestion)}
-                  >
-                    <span>nip.io (LAN)</span>
-                    <span className="font-mono opacity-75">
-                      {nipIoSuggestion}
-                    </span>
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={
-                    routeHost.trim().toLowerCase() === localSuggestion
-                      ? "default"
-                      : "outline"
-                  }
-                  disabled={savingRoute}
-                  onClick={() => setRouteHost(localSuggestion)}
-                >
-                  <span>mDNS (.local)</span>
-                  <span className="font-mono opacity-75">
-                    {localSuggestion}
-                  </span>
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {exposureMode === "tailscale" && (
-            <div className="flex flex-col gap-3">
-              {tailscale?.connected ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 border bg-muted/30 px-3 py-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <StatusIndicator
-                      status="online"
-                      label="Tailscale connected"
-                    />
-                    {tailscaleDns && (
-                      <span className="font-mono text-foreground">
-                        {tailscaleDns}
-                      </span>
-                    )}
-                  </div>
-                  {tailscale.tailscale_ip && (
-                    <span className="font-mono text-muted-foreground">
-                      {tailscale.tailscale_ip}
-                    </span>
-                  )}
-                </div>
-              ) : tailscale?.installed ? (
-                <Alert>
-                  <InfoIcon />
-                  <AlertTitle>
-                    Tailscale is disconnected
-                    {tailscale.backend_state
-                      ? ` (${tailscale.backend_state})`
-                      : ""}
-                  </AlertTitle>
-                  <AlertDescription className="flex flex-wrap items-center gap-2">
-                    <span>
-                      Connect this node from <strong>Node → General</strong> or
-                      run{" "}
-                      <code className="font-mono text-foreground">
-                        tailscale up
-                      </code>{" "}
-                      on the host.
-                    </span>
-                    {tailscale.auth_url && (
-                      <a
-                        href={tailscale.auth_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-medium underline"
-                      >
-                        Open login URL
-                        <ExternalLinkIcon className="size-3" />
-                      </a>
-                    )}
-                  </AlertDescription>
-                </Alert>
-              ) : !node || node.status !== "online" || !node.metrics ? (
-                <Alert>
-                  <InfoIcon />
-                  <AlertTitle>
-                    {!node || node.status !== "online"
-                      ? "Target node is offline"
-                      : "Waiting for node telemetry"}
-                  </AlertTitle>
-                  <AlertDescription>
-                    Reconnect the assigned node (or reassign this application to
-                    an active node) to check Tailscale status and bind{" "}
-                    <code className="font-mono">*.ts.net</code> routes.
-                  </AlertDescription>
-                </Alert>
-              ) : (
-                <Alert>
-                  <InfoIcon />
-                  <AlertTitle>Tailscale is not installed on this node</AlertTitle>
-                  <AlertDescription className="flex flex-wrap items-center gap-2">
-                    <span>
-                      Install Tailscale on the host and sign in to enable{" "}
-                      <code className="font-mono">*.ts.net</code> routes.
-                    </span>
-                    <a
-                      href="https://tailscale.com/download"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-medium underline"
-                    >
-                      Download Tailscale
-                      <ExternalLinkIcon className="size-3" />
-                    </a>
-                  </AlertDescription>
-                </Alert>
               )}
 
-              {tailscale?.connected &&
-                tailscaleProtocol === "tcp" &&
-                Boolean(services) && (
-                  <Alert>
-                    <InfoIcon />
-                    <AlertTitle>Compose TCP note</AlertTitle>
-                    <AlertDescription>
-                      On Windows and macOS Docker Desktop, host-mode{" "}
-                      <code className="font-mono">tailscale serve --tcp</code>{" "}
-                      cannot reach internal Compose IPs directly. Use{" "}
-                      <strong>Dedicated Hostname (Sidecar)</strong> below for
-                      reliable Compose TCP access.
-                    </AlertDescription>
-                  </Alert>
-                )}
-
-              {tailscale?.connected &&
-                tailscaleProtocol === "https" &&
-                tailscale.https_enabled === false && (
-                  <Alert>
-                    <AlertTriangleIcon />
-                    <AlertTitle>HTTPS certificates not enabled</AlertTitle>
-                    <AlertDescription>
-                      Enable MagicDNS and HTTPS Certificates in your Tailscale
-                      Admin Console (DNS tab) before serving HTTPS routes.
-                    </AlertDescription>
-                  </Alert>
-                )}
-
-              {tailscale?.connected &&
-                tailscaleFunnel &&
-                tailscale.funnel_capable === false && (
-                  <Alert>
-                    <AlertTriangleIcon />
-                    <AlertTitle>Funnel is not enabled in tailnet ACL</AlertTitle>
-                    <AlertDescription className="flex flex-col gap-2">
-                      <span>
-                        Add this <code className="font-mono">nodeAttrs</code>{" "}
-                        block to your Tailscale ACL policy to allow public
-                        Funnel:
-                      </span>
-                      <div className="flex items-start gap-2 border bg-muted/40 p-2">
-                        <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-xs">
-                          {FUNNEL_ACL_SNIPPET}
-                        </pre>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          onClick={() => {
-                            void navigator.clipboard.writeText(
-                              FUNNEL_ACL_SNIPPET
-                            )
-                            toast.add({
-                              type: "success",
-                              title: "ACL snippet copied",
-                            })
-                          }}
-                        >
-                          <CopyIcon data-icon="inline-start" />
-                          Copy
-                        </Button>
-                      </div>
-                    </AlertDescription>
-                  </Alert>
-                )}
-
-              {/* Access Scope (primary choice) */}
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium">Access scope</span>
-                <div
-                  role="radiogroup"
-                  aria-label="Tailscale access scope"
-                  className="grid grid-cols-1 gap-2 sm:grid-cols-2"
-                >
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={!tailscaleFunnel}
-                    disabled={savingRoute}
-                    onClick={() => selectTailscaleScope(false)}
-                    className={cn(
-                      "flex min-w-0 flex-col gap-0.5 border px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
-                      !tailscaleFunnel
-                        ? "border-foreground bg-muted/50 text-foreground"
-                        : "border-border bg-card text-muted-foreground hover:border-foreground/40 hover:text-foreground"
-                    )}
-                  >
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap">
-                      <LockKeyholeIcon className="size-3.5 shrink-0" />
-                      Tailnet Private
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      Devices in your tailnet only
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={tailscaleFunnel}
-                    disabled={savingRoute}
-                    onClick={() => selectTailscaleScope(true)}
-                    className={cn(
-                      "flex min-w-0 flex-col gap-0.5 border px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
-                      tailscaleFunnel
-                        ? "border-foreground bg-muted/50 text-foreground"
-                        : "border-border bg-card text-muted-foreground hover:border-foreground/40 hover:text-foreground"
-                    )}
-                  >
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap">
-                      <GlobeIcon className="size-3.5 shrink-0" />
-                      Public Funnel
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      Exposed to public internet
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {tailscaleFunnel ? (
-                <Field className="min-w-0">
-                  <FieldLabel>
-                    Funnel {tailscaleProtocol === "tcp" ? "TCP" : "HTTPS"} port
-                  </FieldLabel>
-                  <div
-                    role="group"
-                    aria-label="Tailscale Funnel port"
-                    className="flex items-center gap-1.5"
-                  >
-                    {FUNNEL_PORTS.map((port) => {
-                      const selected = effectiveTailscalePort === port
-                      return (
-                        <Button
-                          key={port}
-                          type="button"
-                          size="default"
-                          variant={selected ? "default" : "outline"}
-                          disabled={savingRoute}
-                          aria-pressed={selected}
-                          className="flex-1 font-mono"
-                          onClick={() => setListenPort(String(port))}
-                        >
-                          :{port}
-                        </Button>
-                      )
-                    })}
-                  </div>
-                </Field>
-              ) : (
-                <Field className="min-w-0">
-                  <FieldLabel htmlFor={listenPortId}>
-                    {tailscaleProtocol === "tcp" ? "TCP port" : "HTTPS port"}
-                  </FieldLabel>
-                  <Input
-                    id={listenPortId}
-                    type="number"
-                    min={1}
-                    max={65535}
-                    step={1}
-                    disabled={savingRoute}
-                    placeholder="443"
-                    className="font-mono"
-                    value={listenPort}
-                    onChange={(e) => setListenPort(e.target.value)}
-                  />
-                </Field>
-              )}
-
-              {tailscaleConflict && (
-                <Alert variant="destructive">
-                  <AlertTriangleIcon />
-                  <AlertTitle>Port conflict</AlertTitle>
-                  <AlertDescription>{tailscaleConflict}</AlertDescription>
-                </Alert>
-              )}
-
-              {/* Progressive disclosure for less-common Tailscale options */}
-              <details className="border bg-muted/20 px-3 py-2 text-xs">
-                <summary className="cursor-pointer select-none font-medium text-muted-foreground hover:text-foreground">
-                  Advanced options (protocol, path, ports)
-                </summary>
-                <div className="mt-3 flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-muted-foreground">Protocol</span>
-                    <div
-                      role="group"
-                      aria-label="Tailscale protocol"
-                      className="inline-flex border bg-muted/40 p-0.5"
-                    >
-                      <button
+              {!tailscaleFunnel && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-muted-foreground">Common ports:</span>
+                  {TAILNET_QUICK_PORTS.map((port) => {
+                    const selected = effectiveTailscalePort === port
+                    return (
+                      <Button
+                        key={port}
                         type="button"
-                        disabled={savingRoute}
-                        aria-pressed={tailscaleProtocol === "https"}
-                        onClick={() => setTailscaleProtocol("https")}
-                        className={cn(
-                          "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
-                          tailscaleProtocol === "https"
-                            ? "bg-background text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        HTTPS
-                      </button>
-                      <button
-                        type="button"
-                        disabled={savingRoute}
-                        aria-pressed={tailscaleProtocol === "tcp"}
-                        onClick={() => {
-                          setTailscaleProtocol("tcp")
-                          setRoutePath("/")
-                        }}
-                        className={cn(
-                          "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
-                          tailscaleProtocol === "tcp"
-                            ? "bg-background text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        TCP
-                      </button>
-                    </div>
-                  </div>
-
-                  {tailscaleProtocol === "https" && (
-                    <Field className="min-w-0">
-                      <FieldLabel htmlFor={pathId}>Path prefix</FieldLabel>
-                      <Input
-                        id={pathId}
-                        placeholder="/"
+                        size="xs"
+                        variant={selected ? "default" : "outline"}
                         disabled={savingRoute}
                         className="font-mono"
-                        value={routePath}
-                        onChange={(e) => setRoutePath(e.target.value)}
-                      />
-                    </Field>
-                  )}
-
-                  {!tailscaleFunnel && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-muted-foreground">
-                        Common ports:
-                      </span>
-                      {TAILNET_QUICK_PORTS.map((port) => {
-                        const selected = effectiveTailscalePort === port
-                        return (
-                          <Button
-                            key={port}
-                            type="button"
-                            size="xs"
-                            variant={selected ? "default" : "outline"}
-                            disabled={savingRoute}
-                            className="font-mono"
-                            onClick={() => setListenPort(String(port))}
-                          >
-                            :{port}
-                          </Button>
-                        )
-                      })}
-                    </div>
-                  )}
-
-                  {usedTailscaleRoutes.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                      <span>Used on node:</span>
-                      {usedTailscaleRoutes.map((item) => (
-                        <Badge
-                          key={item.id}
-                          variant="outline"
-                          className="font-mono text-xs"
-                        >
-                          :{item.port}
-                          {item.protocol === "tcp" ? " TCP" : item.path} ·{" "}
-                          {item.funnel ? "Funnel" : "Private"}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
+                        onClick={() => setListenPort(String(port))}
+                      >
+                        :{port}
+                      </Button>
+                    )
+                  })}
                 </div>
-              </details>
-            </div>
-          )}
+              )}
 
-          {services && exposureMode !== "local_port" && (
-            <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
-              {composeServiceFields}
+              {usedTailscaleRoutes.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                  <span>Used on node:</span>
+                  {usedTailscaleRoutes.map((item) => (
+                    <Badge
+                      key={item.id}
+                      variant="outline"
+                      className="font-mono text-xs"
+                    >
+                      :{item.port}
+                      {item.protocol === "tcp" ? " TCP" : item.path} ·{" "}
+                      {item.funnel ? "Funnel" : "Private"}
+                    </Badge>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
+          </details>
+        </div>
+      )}
+
+      {services && exposureMode !== "local_port" && (
+        <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
+          {composeServiceFields}
+        </div>
+      )}
 
       <div className="flex items-center justify-end gap-2 border-t pt-3">
         {onCancel && (
@@ -1726,22 +1746,29 @@ function DomainBindingForm({
   )
 }
 
-const VALID_APP_TABS = new Set([
-  "docker-preview",
-  "deployments",
-  "logs",
-  "metrics",
-  "env",
-  "domains",
-  "terminal",
-  "previews",
-])
+const VIEWS = {
+  overview: "Overview",
+  deployments: "Deployments",
+  logs: "Logs",
+  metrics: "Metrics",
+  settings: "Settings",
+}
+const SETTINGS = {
+  general: "General",
+  "docker-preview": "Source & build",
+  env: "Environment variables",
+  domains: "Domains and networking",
+  runtime: "Runtime and storage",
+  ops: "Operations",
+  previews: "PR previews",
+}
 
 export function AppDetailPanel({
   app,
   node,
   nodes = [],
   nodeName,
+  environmentName,
   onAppDeleted,
   onRefreshApps,
 }: {
@@ -1749,12 +1776,26 @@ export function AppDetailPanel({
   node?: NodeSnapshot | null
   nodes?: NodeSnapshot[]
   nodeName?: string | null
+  environmentName?: string
   onAppDeleted: (appId: string) => void
   onRefreshApps?: () => void
 }) {
   const [deployments, setDeployments] = React.useState<DeploymentRecord[]>([])
   const [appDataLoaded, setAppDataLoaded] = React.useState(false)
-  const [selectedDepId, setSelectedDepId] = React.useState<string | null>(null)
+  const [deploymentError, setDeploymentError] = React.useState(false)
+  const search = useSearchParams()
+  const wanted = search.get("deployment")
+  const selectedDep = wanted
+    ? deployments.find((dep) => dep.id === wanted)
+    : deployments[0]
+  const selectedDepId = selectedDep?.id
+  function selectDeployment(id: string) {
+    const url = new URL(window.location.href)
+    url.searchParams.set("tab", "deployments")
+    url.searchParams.delete("section")
+    url.searchParams.set("deployment", id)
+    window.history.pushState(null, "", url)
+  }
   const [logsByDep, setLogsByDep] = React.useState<
     Record<string, DeploymentLogRecord[]>
   >({})
@@ -1789,9 +1830,9 @@ export function AppDetailPanel({
   const linkedConnectionId = app.github_repo_full_name
     ? app.github_connection_id
     : null
-  const [automaticWebhook, setAutomaticWebhook] = React.useState<boolean | null>(
-    linkedConnectionId ? null : false
-  )
+  const [automaticWebhook, setAutomaticWebhook] = React.useState<
+    boolean | null
+  >(linkedConnectionId ? null : false)
 
   React.useEffect(() => {
     if (!linkedConnectionId) return
@@ -1856,40 +1897,43 @@ export function AppDetailPanel({
   const [envEditor, setEnvEditor] = React.useState<"add" | "edit" | null>(null)
   const envEditorValueRef = React.useRef<HTMLInputElement>(null)
   const duplicateEnvKey =
-    envEditor === "add" && envVars.some((variable) => variable.key === envKey.trim())
+    envEditor === "add" &&
+    envVars.some((variable) => variable.key === envKey.trim())
   const [envToDelete, setEnvToDelete] = React.useState<string | null>(null)
   const [envRetry, setEnvRetry] = React.useState(0)
 
   const isCompose = app.build_strategy === "compose"
-  const [activeTab, setActiveTabState] = React.useState(() => {
-    if (typeof window !== "undefined") {
-      const tab = new URLSearchParams(window.location.search).get("tab")
-      if (
-        tab &&
-        VALID_APP_TABS.has(tab) &&
-        !(tab === "docker-preview" && app.build_strategy === "prebuilt_image")
-      ) {
-        return tab
-      }
+  const requested = search.get("tab") ?? (wanted ? "deployments" : "overview")
+  const section =
+    requested === "settings" ? (search.get("section") ?? "general") : requested
+  const setting =
+    Object.hasOwn(SETTINGS, section) &&
+    (section !== "docker-preview" || app.build_strategy !== "prebuilt_image")
+      ? section
+      : "general"
+  const topTab = Object.hasOwn(VIEWS, requested)
+    ? requested
+    : Object.hasOwn(SETTINGS, requested)
+      ? "settings"
+      : "overview"
+  const activeTab =
+    requested === "terminal"
+      ? "terminal"
+      : topTab === "settings"
+        ? setting
+        : topTab
+  function setActiveTab(value: string) {
+    const url = new URL(window.location.href)
+    if (Object.hasOwn(SETTINGS, value)) {
+      url.searchParams.set("tab", "settings")
+      url.searchParams.set("section", value)
+    } else {
+      url.searchParams.set("tab", value)
+      url.searchParams.delete("section")
     }
-    return "deployments"
-  })
-  const [visitedMetrics, setVisitedMetrics] = React.useState(
-    () => activeTab === "metrics"
-  )
-  const setActiveTab = React.useCallback((next: string) => {
-    setActiveTabState(next)
-    if (next === "metrics") setVisitedMetrics(true)
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href)
-      if (next === "deployments") {
-        url.searchParams.delete("tab")
-      } else {
-        url.searchParams.set("tab", next)
-      }
-      window.history.replaceState({}, "", url.pathname + url.search + url.hash)
-    }
-  }, [])
+    if (value !== "deployments") url.searchParams.delete("deployment")
+    window.history.pushState(null, "", url)
+  }
   const effectiveActiveDeploymentId =
     app.active_deployment_id ??
     deployments.find((d) => d.status.toLowerCase() === "running")?.id ??
@@ -1911,7 +1955,9 @@ export function AppDetailPanel({
         )
         if (!response.ok) {
           const data = await response.json()
-          throw new Error(data.error || "Could not detect environment variables")
+          throw new Error(
+            data.error || "Could not detect environment variables"
+          )
         }
         const data = (await response.json()) as EnvSuggestionsResponse
         if (!controller.signal.aborted) {
@@ -2088,8 +2134,8 @@ export function AppDetailPanel({
         const d = (await depRes.json()) as { deployments?: DeploymentRecord[] }
         const list = Array.isArray(d?.deployments) ? d.deployments : []
         setDeployments(list)
-        setSelectedDepId((prev) => prev ?? list[0]?.id ?? null)
       }
+      setDeploymentError(!depRes.ok)
       if (envRes.ok) {
         const e = (await envRes.json()) as { env_vars?: EnvVarPublic[] }
         setEnvVars(Array.isArray(e?.env_vars) ? e.env_vars : [])
@@ -2111,6 +2157,8 @@ export function AppDetailPanel({
         }
         setPreviews(Array.isArray(p?.previews) ? p.previews : [])
       }
+    } catch {
+      setDeploymentError(true)
     } finally {
       setAppDataLoaded(true)
     }
@@ -2187,7 +2235,6 @@ export function AppDetailPanel({
         if (!controller.signal.aborted) {
           const list = Array.isArray(d?.deployments) ? d.deployments : []
           setDeployments(list)
-          setSelectedDepId((prev) => prev ?? list[0]?.id ?? null)
         }
       } catch {
         // Ignore transient network/abort errors during background polling
@@ -2218,18 +2265,17 @@ export function AppDetailPanel({
   }, [app.id, hasInProgressDeployment])
 
   React.useEffect(() => {
+    if (activeTab !== "terminal") return
     return () => {
       termWsRef.current?.close()
     }
-  }, [])
+  }, [activeTab])
 
   // Subscribe to SSE live logs for the selected deployment
   React.useEffect(() => {
-    if (!selectedDepId) return
+    if (activeTab !== "deployments" || !selectedDepId) return
     const depId = selectedDepId
-    const es = new EventSource(
-      `/api/upberth/deployments/${depId}/logs/stream`
-    )
+    const es = new EventSource(`/api/upberth/deployments/${depId}/logs/stream`)
     es.addEventListener("log", (event) => {
       try {
         const entry = JSON.parse(
@@ -2248,7 +2294,7 @@ export function AppDetailPanel({
       }
     })
     return () => es.close()
-  }, [selectedDepId])
+  }, [activeTab, selectedDepId])
 
   async function triggerDeploy(options?: { noCache?: boolean }) {
     const noCache = Boolean(options?.noCache)
@@ -2270,7 +2316,7 @@ export function AppDetailPanel({
       }
       const created = data as DeploymentRecord
       setDeployments((prev) => [created, ...prev])
-      setSelectedDepId(created.id)
+      selectDeployment(created.id)
       onRefreshApps?.()
       toast.add({
         type: "success",
@@ -2301,7 +2347,7 @@ export function AppDetailPanel({
       }
       const created = data as DeploymentRecord
       setDeployments((prev) => [created, ...prev])
-      setSelectedDepId(created.id)
+      selectDeployment(created.id)
       setRollbackTargetDep(null)
       onRefreshApps?.()
       toast.add({
@@ -2733,11 +2779,14 @@ export function AppDetailPanel({
     }
   }
 
-  const latestDep = deployments[0] ?? null
-  const selectedDep =
-    deployments.find((d) => d.id === selectedDepId) ?? latestDep
+  const latestDep = deployments.find((dep) => !dep.preview_pr_number)
+  const activeRelease = deployments.find(
+    (dep) => dep.id === app.active_deployment_id
+  )
   const headerStatus = React.useMemo(() => {
-    const depStatus = latestDep?.status ?? "idle"
+    const depStatus = activeRelease?.status ?? "unknown"
+    if (node?.status === "offline")
+      return { status: "offline", label: "Node offline" }
     if (
       depStatus.toLowerCase() === "running" &&
       isCompose &&
@@ -2752,10 +2801,12 @@ export function AppDetailPanel({
           label: `Degraded (${runningServices.length}/${composeServices.length})`,
         }
       }
+      return { status: "running", label: "All services running" }
     }
-    return { status: depStatus, label: depStatus }
+    return { status: "unknown", label: "Runtime status unknown" }
   }, [
-    latestDep?.status,
+    activeRelease?.status,
+    node?.status,
     isCompose,
     currentServices?.services,
     runningServices.length,
@@ -2768,9 +2819,12 @@ export function AppDetailPanel({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="truncate font-heading text-base font-semibold tracking-tight">
+            <h1 className="min-w-0 font-heading text-xl font-semibold tracking-tight break-words sm:text-2xl">
               {app.name}
-            </h2>
+            </h1>
+            {environmentName && (
+              <Badge variant="outline">{environmentName}</Badge>
+            )}
             <StatusIndicator
               status={headerStatus.status}
               label={headerStatus.label}
@@ -2783,7 +2837,8 @@ export function AppDetailPanel({
                 <>
                   <GitBranchIcon className="size-3.5 shrink-0" />
                   <span className="truncate">
-                    {app.github_repo_full_name ?? app.git_repository} ({app.git_branch ?? "main"})
+                    {app.github_repo_full_name ?? app.git_repository} (
+                    {app.git_branch ?? "main"})
                   </span>
                 </>
               ) : (
@@ -2796,16 +2851,22 @@ export function AppDetailPanel({
               )}
             </span>
             <span className="inline-flex items-center gap-2 whitespace-nowrap">
-              <span aria-hidden="true" className="text-border">·</span>
+              <span aria-hidden="true" className="text-border">
+                ·
+              </span>
               <span>{app.build_strategy}</span>
             </span>
             <span className="inline-flex items-center gap-2 whitespace-nowrap">
-              <span aria-hidden="true" className="text-border">·</span>
+              <span aria-hidden="true" className="text-border">
+                ·
+              </span>
               <span className="tabular-nums">:{app.container_port}</span>
             </span>
             {nodeName && (
               <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                <span aria-hidden="true" className="text-border">·</span>
+                <span aria-hidden="true" className="text-border">
+                  ·
+                </span>
                 <span className="inline-flex items-center gap-1">
                   <ServerIcon className="size-3 shrink-0" />
                   {nodeName}
@@ -2815,11 +2876,21 @@ export function AppDetailPanel({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setActiveTab("terminal")}
+          >
+            <TerminalIcon data-icon="inline-start" /> Terminal
+          </Button>
           {(() => {
             const normalizedStatus = headerStatus.status.toLowerCase()
             const isRunning =
-              normalizedStatus === "running" || normalizedStatus === "degraded"
+              normalizedStatus === "running" ||
+              normalizedStatus === "degraded" ||
+              (node?.status !== "offline" &&
+                activeRelease?.status === "running")
             const hasDeployed = deployments.length > 0
 
             return (
@@ -2929,91 +3000,102 @@ export function AppDetailPanel({
         </div>
       </div>
 
-      {/* Underline tabs */}
       <Tabs
-        value={activeTab}
+        value={topTab}
         onValueChange={(value) => {
           if (typeof value === "string") setActiveTab(value)
         }}
-        className="gap-4 md:min-h-0 md:flex-1 md:[&>[data-slot=tabs-content]]:min-h-0 md:[&>[data-slot=tabs-content]]:overflow-y-auto"
+        className="min-w-0 gap-4 md:min-h-0 md:flex-1 md:[&>[data-slot=tabs-content]]:min-h-0 md:[&>[data-slot=tabs-content]]:overflow-y-auto"
       >
-        <div className="shrink-0 overflow-x-auto border-b [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <TabsList
-            variant="line"
-            className="w-max min-w-full flex-nowrap justify-start gap-x-1 p-0 group-data-horizontal/tabs:h-9 [&>[role=tab]]:h-9 [&>[role=tab]]:flex-none [&>[role=tab]]:shrink-0 [&>[role=tab]]:after:bottom-0"
-          >
-            {app.build_strategy !== "prebuilt_image" && (
-              <TabsTrigger value="docker-preview" className="px-2">
-                <FileCodeIcon data-icon="inline-start" />
-                Docker Preview
-              </TabsTrigger>
-            )}
-            <TabsTrigger value="deployments" className="px-2">
-              <RocketIcon data-icon="inline-start" />
-              Deployments
+        <TabsList
+          aria-label="Application"
+          variant="line"
+          className="h-auto min-h-9 w-full flex-wrap justify-start border-b px-0"
+        >
+          {Object.entries(VIEWS).map(([value, label]) => (
+            <TabsTrigger
+              key={value}
+              value={value}
+              className="min-h-9 flex-none px-2 after:bottom-0"
+            >
+              {label}
             </TabsTrigger>
-            <TabsTrigger value="logs" className="px-2">
-              <ScrollTextIcon data-icon="inline-start" />
-              Runtime Logs
-            </TabsTrigger>
-            <TabsTrigger value="metrics" className="px-2">
-              <ActivityIcon data-icon="inline-start" />
-              Metrics
-            </TabsTrigger>
-            <TabsTrigger value="env" className="px-2">
-              <KeyRoundIcon data-icon="inline-start" />
-              Environment
-              {envVars.length > 0 && (
-                <span className="font-mono text-muted-foreground tabular-nums">
-                  {envVars.length}
-                </span>
+          ))}
+        </TabsList>
+        <TabsContent value="overview">
+          <div className="grid grid-cols-1 gap-px border bg-border sm:grid-cols-2">
+            <section className="flex min-w-0 flex-col items-start gap-2 bg-background p-4">
+              <h3 className="text-sm font-semibold">Active release</h3>
+              <p className="font-mono text-sm break-all">
+                {activeRelease?.commit_sha?.slice(0, 7) ??
+                  app.active_deployment_id ??
+                  "No active release"}
+              </p>
+              <StatusIndicator
+                status={headerStatus.status}
+                label={headerStatus.label}
+              />
+              {app.active_deployment_id && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setActiveTab("logs")}
+                >
+                  Runtime logs
+                </Button>
               )}
-            </TabsTrigger>
-            <TabsTrigger value="runtime" className="px-2">
-              <HardDriveIcon data-icon="inline-start" />
-              Runtime
-            </TabsTrigger>
-            <TabsTrigger value="ops" className="px-2">
-              <ActivityIcon data-icon="inline-start" />
-              Ops
-            </TabsTrigger>
-            <TabsTrigger value="domains" className="px-2">
-              <GlobeIcon data-icon="inline-start" />
-              Domains
-              {routes.length > 0 && (
-                <span className="font-mono text-muted-foreground tabular-nums">
-                  {routes.length}
-                </span>
+            </section>
+            <section className="flex min-w-0 flex-col items-start gap-2 bg-background p-4">
+              <h3 className="text-sm font-semibold">Latest deployment</h3>
+              <p className="font-mono text-sm break-all">
+                {latestDep?.commit_sha?.slice(0, 7) ??
+                  latestDep?.image_tag ??
+                  (deploymentError
+                    ? "Deployment history unavailable"
+                    : appDataLoaded
+                      ? "No deployments"
+                      : "Loading")}
+              </p>
+              {latestDep && <StatusIndicator status={latestDep.status} />}
+              {latestDep && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => selectDeployment(latestDep.id)}
+                >
+                  View build logs
+                </Button>
               )}
-            </TabsTrigger>
-            <TabsTrigger value="terminal" className="px-2">
-              <TerminalIcon data-icon="inline-start" />
-              Terminal
-            </TabsTrigger>
-            <TabsTrigger value="previews" className="px-2">
-              <GitPullRequestIcon data-icon="inline-start" />
-              PR Previews
-              {previews.length > 0 && (
-                <span className="font-mono text-muted-foreground tabular-nums">
-                  {previews.length}
-                </span>
-              )}
-            </TabsTrigger>
-          </TabsList>
-        </div>
-
-        {app.build_strategy !== "prebuilt_image" && (
-          <TabsContent value="docker-preview" className="flex min-w-0 flex-col">
-            <DockerPreview
-              key={app.id}
-              appId={app.id}
-              language={app.build_strategy === "compose" ? "yaml" : "dockerfile"}
-            />
-          </TabsContent>
-        )}
-
+            </section>
+          </div>
+        </TabsContent>
         {/* DEPLOYMENTS TAB */}
         <TabsContent value="deployments" className="flex flex-col gap-4">
+          {deploymentError && (
+            <Alert>
+              <AlertTitle>Unable to load deployment history</AlertTitle>
+              <AlertDescription>
+                Try loading the release list again.
+              </AlertDescription>
+              <AlertAction>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadAppData()}
+                >
+                  Retry
+                </Button>
+              </AlertAction>
+            </Alert>
+          )}
+          {appDataLoaded && wanted && !selectedDep && (
+            <Alert>
+              <AlertTitle>Deployment is unavailable</AlertTitle>
+              <AlertDescription>
+                Choose a release from the loaded history to view its logs.
+              </AlertDescription>
+            </Alert>
+          )}
           {diff && diff.has_changes && (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-l-2 border-status-warning bg-muted/40 px-3 py-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
@@ -3059,7 +3141,10 @@ export function AppDetailPanel({
                 </div>
                 <div className="flex flex-col divide-y">
                   {Array.from({ length: 3 }).map((_, idx) => (
-                    <div key={idx} className="flex flex-col gap-1.5 px-3.5 py-3">
+                    <div
+                      key={idx}
+                      className="flex flex-col gap-1.5 px-3.5 py-3"
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <Skeleton className="h-3.5 w-20" />
                         <Skeleton className="h-3 w-12" />
@@ -3073,7 +3158,7 @@ export function AppDetailPanel({
                 <LogLinesSkeleton rows={10} />
               </div>
             </div>
-          ) : deployments.length === 0 ? (
+          ) : deployments.length === 0 && !deploymentError ? (
             <Empty className="border bg-card py-10">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -3131,7 +3216,7 @@ export function AppDetailPanel({
                         >
                           <button
                             type="button"
-                            onClick={() => setSelectedDepId(dep.id)}
+                            onClick={() => selectDeployment(dep.id)}
                             aria-current={isSelected ? "true" : undefined}
                             className="flex min-w-0 flex-1 flex-col gap-1.5 px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                           >
@@ -3222,7 +3307,9 @@ export function AppDetailPanel({
                 <ScrollArea className="h-96 overflow-hidden bg-background/40 p-3.5 text-xs leading-relaxed lg:h-auto lg:min-h-0 lg:flex-1">
                   {logs.length === 0 ? (
                     <div className="text-muted-foreground">
-                      Waiting for log events…
+                      {selectedDep
+                        ? "Waiting for log events"
+                        : "Select a listed release to view its logs."}
                     </div>
                   ) : (
                     <div className="flex flex-col gap-0.5 font-mono">
@@ -3258,7 +3345,8 @@ export function AppDetailPanel({
         {/* RUNTIME LOGS TAB */}
         <TabsContent value="logs" className="flex flex-col gap-3">
           {isCompose && effectiveActiveDeploymentId ? (
-            serviceError || (composeServices.length ? (
+            serviceError ||
+            (composeServices.length ? (
               <ComposeRuntimeLogs
                 fetchUrl={`/api/upberth/applications/${app.id}/container/logs`}
                 services={composeServices}
@@ -3266,8 +3354,12 @@ export function AppDetailPanel({
             ) : currentServices ? (
               <Empty className="border bg-card py-12">
                 <EmptyHeader>
-                  <EmptyMedia variant="icon"><ScrollTextIcon /></EmptyMedia>
-                  <EmptyTitle role="status">No Compose services found</EmptyTitle>
+                  <EmptyMedia variant="icon">
+                    <ScrollTextIcon />
+                  </EmptyMedia>
+                  <EmptyTitle role="status">
+                    No Compose services found
+                  </EmptyTitle>
                 </EmptyHeader>
               </Empty>
             ) : (
@@ -3279,25 +3371,37 @@ export function AppDetailPanel({
             <ContainerLogsConsole
               fillHeight
               fetchUrl={`/api/upberth/applications/${app.id}/container/logs`}
-              containerLabel={latestDep?.container_name ?? app.slug}
-              disabled={isCompose || (!effectiveActiveDeploymentId && !latestDep?.container_name)}
+              containerLabel={activeRelease?.container_name ?? app.slug}
+              disabled={
+                isCompose ||
+                (!effectiveActiveDeploymentId && !activeRelease?.container_name)
+              }
               disabledMessage="Deploy this application first to inspect runtime container logs."
             />
           )}
         </TabsContent>
 
-        {visitedMetrics && (
-          <TabsContent value="metrics" keepMounted className="flex flex-col gap-3">
+        {activeTab === "metrics" && (
+          <TabsContent
+            value="metrics"
+            keepMounted
+            className="flex flex-col gap-3"
+          >
             {!effectiveActiveDeploymentId ? (
               <Empty className="border bg-card py-12">
                 <EmptyHeader>
-                  <EmptyMedia variant="icon"><ActivityIcon /></EmptyMedia>
+                  <EmptyMedia variant="icon">
+                    <ActivityIcon />
+                  </EmptyMedia>
                   <EmptyTitle>No telemetry samples yet</EmptyTitle>
-                  <EmptyDescription>Deploy this application to collect container metrics.</EmptyDescription>
+                  <EmptyDescription>
+                    Deploy this application to collect container metrics.
+                  </EmptyDescription>
                 </EmptyHeader>
               </Empty>
             ) : isCompose ? (
-              serviceError || (composeServices.length ? (
+              serviceError ||
+              (composeServices.length ? (
                 <ComposeMetrics
                   key={effectiveActiveDeploymentId}
                   url={metricsUrl}
@@ -3307,8 +3411,12 @@ export function AppDetailPanel({
               ) : currentServices ? (
                 <Empty className="border bg-card py-12">
                   <EmptyHeader>
-                    <EmptyMedia variant="icon"><ActivityIcon /></EmptyMedia>
-                    <EmptyTitle role="status">No Compose services found</EmptyTitle>
+                    <EmptyMedia variant="icon">
+                      <ActivityIcon />
+                    </EmptyMedia>
+                    <EmptyTitle role="status">
+                      No Compose services found
+                    </EmptyTitle>
                   </EmptyHeader>
                 </Empty>
               ) : (
@@ -3324,91 +3432,108 @@ export function AppDetailPanel({
           </TabsContent>
         )}
 
-        {/* ENVIRONMENT TAB */}
-        <TabsContent value="env" className="flex flex-col gap-4">
-          <AppEnvPanel
-            key={app.id}
-            appId={app.id}
-            appDataLoaded={appDataLoaded}
-            canDetectEnv={canDetectEnv}
-            envVars={envVars}
-            envSuggestions={envSuggestions}
-            onRetrySuggestions={() => {
-              setEnvSuggestions(null)
-              setEnvRetry((value) => value + 1)
+        <TabsContent value="settings">
+          <Tabs
+            value={setting}
+            onValueChange={(value) => {
+              if (typeof value === "string") setActiveTab(value)
             }}
-            revealSecrets={revealSecrets}
-            onToggleRevealSecrets={() => setRevealSecrets((value) => !value)}
-            savingEnv={savingEnv}
-            savingEnvKey={savingEnvKey}
-            onPersistEnv={persistEnv}
-            onBulkSaved={async (saved) => {
-              const savedKeySet = new Set(saved.map((variable) => variable.key))
-              setEnvVars((vars) =>
-                [
-                  ...vars.filter((variable) => !savedKeySet.has(variable.key)),
-                  ...saved,
-                ].sort((a, b) => a.key.localeCompare(b.key))
-              )
-              await loadAppData()
-            }}
-            onOpenEnvEditor={(variable) => openEnvEditor(variable)}
-            onRequestDeleteEnv={(key) => setEnvToDelete(key)}
-          />
-        </TabsContent>
-
-        {/* DOMAINS TAB */}
-        <TabsContent value="domains" className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-medium">Domains &amp; Routes</h3>
-              {appDataLoaded && routes.length > 0 && (
-                <Badge variant="secondary" className="font-mono text-xs">
-                  {routes.length}
-                </Badge>
-              )}
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                setAddRouteMode("domain")
-                setAddRouteOpen(true)
-              }}
+          >
+            <TabsList
+              aria-label="Application settings"
+              className="h-auto w-full flex-wrap justify-start"
             >
-              <PlusIcon data-icon="inline-start" />
-              Add Route
-            </Button>
-          </div>
-          {isCompose && serviceError}
+              {Object.entries(SETTINGS)
+                .filter(
+                  ([value]) =>
+                    value !== "docker-preview" ||
+                    app.build_strategy !== "prebuilt_image"
+                )
+                .map(([value, label]) => (
+                  <TabsTrigger
+                    className="min-h-9 flex-none px-2"
+                    key={value}
+                    value={value}
+                  >
+                    {label}
+                  </TabsTrigger>
+                ))}
+            </TabsList>
+            <TabsContent value="general">
+              <dl className="grid grid-cols-[max-content_1fr] gap-3 border p-4 text-sm">
+                <dt>Application</dt>
+                <dd className="min-w-0 font-medium break-words">{app.name}</dd>
+                <dt>Environment</dt>
+                <dd>{environmentName ?? "Unknown"}</dd>
+                <dt>Node</dt>
+                <dd>{nodeName ?? "Unassigned"}</dd>
+              </dl>
+            </TabsContent>
+            {app.build_strategy !== "prebuilt_image" && (
+              <TabsContent
+                value="docker-preview"
+                className="flex min-w-0 flex-col"
+              >
+                <DockerPreview
+                  key={app.id}
+                  appId={app.id}
+                  language={
+                    app.build_strategy === "compose" ? "yaml" : "dockerfile"
+                  }
+                />
+              </TabsContent>
+            )}
 
-          {!appDataLoaded ? (
-            <TableCardSkeleton
-              headers={
-                isCompose
-                  ? ["Mode", "URL / Target", "Service", "TLS / Port", "Status", ""]
-                  : ["Mode", "URL / Target", "TLS / Port", "Status", ""]
-              }
-              columns={
-                isCompose
-                  ? ["badge", "mono", "text", "badge", "status", "action"]
-                  : ["badge", "mono", "badge", "status", "action"]
-              }
-              rows={2}
-              label="Loading routes…"
-            />
-          ) : routes.length === 0 ? (
-            <Empty className="border bg-card py-10">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <GlobeIcon />
-                </EmptyMedia>
-                <EmptyTitle>No routes yet</EmptyTitle>
-                <EmptyDescription>
-                  Expose this app via a public domain, LAN address, or Tailscale.
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent className="flex-row flex-wrap justify-center gap-2">
+            {/* ENVIRONMENT TAB */}
+            <TabsContent value="env" className="flex flex-col gap-4">
+              <AppEnvPanel
+                key={app.id}
+                appId={app.id}
+                appDataLoaded={appDataLoaded}
+                canDetectEnv={canDetectEnv}
+                envVars={envVars}
+                envSuggestions={envSuggestions}
+                onRetrySuggestions={() => {
+                  setEnvSuggestions(null)
+                  setEnvRetry((value) => value + 1)
+                }}
+                revealSecrets={revealSecrets}
+                onToggleRevealSecrets={() =>
+                  setRevealSecrets((value) => !value)
+                }
+                savingEnv={savingEnv}
+                savingEnvKey={savingEnvKey}
+                onPersistEnv={persistEnv}
+                onBulkSaved={async (saved) => {
+                  const savedKeySet = new Set(
+                    saved.map((variable) => variable.key)
+                  )
+                  setEnvVars((vars) =>
+                    [
+                      ...vars.filter(
+                        (variable) => !savedKeySet.has(variable.key)
+                      ),
+                      ...saved,
+                    ].sort((a, b) => a.key.localeCompare(b.key))
+                  )
+                  await loadAppData()
+                }}
+                onOpenEnvEditor={(variable) => openEnvEditor(variable)}
+                onRequestDeleteEnv={(key) => setEnvToDelete(key)}
+              />
+            </TabsContent>
+
+            {/* DOMAINS TAB */}
+            <TabsContent value="domains" className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm font-medium">Domains &amp; Routes</h3>
+                  {appDataLoaded && routes.length > 0 && (
+                    <Badge variant="secondary" className="font-mono text-xs">
+                      {routes.length}
+                    </Badge>
+                  )}
+                </div>
                 <Button
                   type="button"
                   size="sm"
@@ -3417,780 +3542,924 @@ export function AppDetailPanel({
                     setAddRouteOpen(true)
                   }}
                 >
-                  <GlobeIcon data-icon="inline-start" />
-                  Domain
+                  <PlusIcon data-icon="inline-start" />
+                  Add Route
                 </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setAddRouteMode("tailscale")
-                    setAddRouteOpen(true)
-                  }}
-                >
-                  <ShieldIcon data-icon="inline-start" />
-                  Tailscale
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setAddRouteMode("local_port")
-                    setAddRouteOpen(true)
-                  }}
-                >
-                  <NetworkIcon data-icon="inline-start" />
-                  LAN Port
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : (
-            <div className="@container border bg-card">
-              <Table className="block @2xl:table">
-                <TableHeader className="sr-only @2xl:not-sr-only @2xl:table-header-group">
-                  <TableRow>
-                    <TableHead className="w-24 whitespace-nowrap">Mode</TableHead>
-                    <TableHead>URL / Target</TableHead>
-                    {isCompose && <TableHead className="whitespace-nowrap">Service</TableHead>}
-                    <TableHead className="whitespace-nowrap">TLS / Port</TableHead>
-                    <TableHead className="whitespace-nowrap">Status</TableHead>
-                    <TableHead className="w-20 text-right">
-                      <span className="sr-only">Actions</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody className="block divide-y @2xl:table-row-group">
-                  {routes.map((r) => {
-                    const mode = getRouteMode(r)
-                    const badge = getRouteBadge(r)
-                    const url = getRouteUrl(r, node)
-                    const isTcp = r.tailscale_protocol === "tcp"
-                    const tailscaleOffline =
-                      mode === "tailscale" &&
-                      node?.metrics != null &&
-                      !node.metrics.tailscale?.connected
-                    const tailscaleHttpsMissing =
-                      mode === "tailscale" &&
-                      !isTcp &&
-                      node?.metrics?.tailscale?.connected &&
-                      node.metrics.tailscale.https_enabled === false
-                    const hasReconcileError = r.reconcile_status === "error"
-                    const copyValue = url.href ?? (isTcp && url.display.startsWith("tcp://") ? url.display : null)
-                    return (
-                      <TableRow
-                        key={r.id}
-                        className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3 @2xl:table-row @2xl:p-0"
-                      >
-                        <TableCell className="order-1 p-0 whitespace-nowrap @2xl:p-2">
-                          <Badge variant={badge.variant}>{badge.label}</Badge>
-                        </TableCell>
-                        <TableCell className="order-4 w-full min-w-0 p-0 font-mono text-xs font-medium @2xl:w-auto @2xl:max-w-xs @2xl:p-2">
-                          <div className="flex min-w-0 items-center gap-1">
-                            {url.href ? (
-                              <a
-                                href={url.href}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title={url.display}
-                                className="inline-flex min-w-0 items-center gap-1 hover:underline"
-                              >
-                                <span className="truncate">{url.display}</span>
-                                <ExternalLinkIcon className="size-3 shrink-0 text-muted-foreground" />
-                              </a>
-                            ) : (
-                              <span className="truncate" title={url.display}>
-                                {url.display}
-                              </span>
-                            )}
-                            {copyValue && (
-                              <CopyUrlButton value={copyValue} label="URL" />
-                            )}
-                            {url.href && (
-                              <RouteQrButton
-                                url={url.href}
-                                label={`${app.name} (${badge.label})`}
-                              />
-                            )}
-                          </div>
-                        </TableCell>
+              </div>
+              {isCompose && serviceError}
+
+              {!appDataLoaded ? (
+                <TableCardSkeleton
+                  headers={
+                    isCompose
+                      ? [
+                          "Mode",
+                          "URL / Target",
+                          "Service",
+                          "TLS / Port",
+                          "Status",
+                          "",
+                        ]
+                      : ["Mode", "URL / Target", "TLS / Port", "Status", ""]
+                  }
+                  columns={
+                    isCompose
+                      ? ["badge", "mono", "text", "badge", "status", "action"]
+                      : ["badge", "mono", "badge", "status", "action"]
+                  }
+                  rows={2}
+                  label="Loading routes…"
+                />
+              ) : routes.length === 0 ? (
+                <Empty className="border bg-card py-10">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <GlobeIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>No routes yet</EmptyTitle>
+                    <EmptyDescription>
+                      Expose this app via a public domain, LAN address, or
+                      Tailscale.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent className="flex-row flex-wrap justify-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => {
+                        setAddRouteMode("domain")
+                        setAddRouteOpen(true)
+                      }}
+                    >
+                      <GlobeIcon data-icon="inline-start" />
+                      Domain
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setAddRouteMode("tailscale")
+                        setAddRouteOpen(true)
+                      }}
+                    >
+                      <ShieldIcon data-icon="inline-start" />
+                      Tailscale
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setAddRouteMode("local_port")
+                        setAddRouteOpen(true)
+                      }}
+                    >
+                      <NetworkIcon data-icon="inline-start" />
+                      LAN Port
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              ) : (
+                <div className="@container border bg-card">
+                  <Table className="block @2xl:table">
+                    <TableHeader className="sr-only @2xl:not-sr-only @2xl:table-header-group">
+                      <TableRow>
+                        <TableHead className="w-24 whitespace-nowrap">
+                          Mode
+                        </TableHead>
+                        <TableHead>URL / Target</TableHead>
                         {isCompose && (
-                          <TableCell className="order-5 p-0 font-mono text-xs whitespace-nowrap text-muted-foreground @2xl:p-2">
-                            {r.compose_service
-                              ? `${r.compose_service}:${r.target_port}`
-                              : "—"}
-                          </TableCell>
+                          <TableHead className="whitespace-nowrap">
+                            Service
+                          </TableHead>
                         )}
-                        <TableCell className="order-6 p-0 font-mono text-xs whitespace-nowrap text-muted-foreground @2xl:p-2">
-                          {mode === "local_port" ? (
-                            <Badge variant="outline">
-                              :{r.listen_port} → :{r.target_port}
-                            </Badge>
-                          ) : mode === "tailscale" ? (
-                            <Badge variant="outline">
-                              {isTcp ? "TCP" : "HTTPS"} :{r.listen_port ?? 443}
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline">
-                              {r.auto_https ? "Auto-HTTPS" : "HTTP"}
-                            </Badge>
-                          )}
-                        </TableCell>
-                        <TableCell className="order-2 p-0 whitespace-nowrap @2xl:p-2">
-                          {mode === "domain" && r.host ? (
-                            <DomainDnsStatus key={r.host} host={r.host} />
-                          ) : hasReconcileError ? (
-                            <Tooltip>
-                              <TooltipTrigger
-                                render={
-                                  <span className="inline-flex cursor-help items-center gap-1.5">
-                                    <StatusIndicator
-                                      status="degraded"
-                                      label="Apply failed"
-                                    />
+                        <TableHead className="whitespace-nowrap">
+                          TLS / Port
+                        </TableHead>
+                        <TableHead className="whitespace-nowrap">
+                          Status
+                        </TableHead>
+                        <TableHead className="w-20 text-right">
+                          <span className="sr-only">Actions</span>
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody className="block divide-y @2xl:table-row-group">
+                      {routes.map((r) => {
+                        const mode = getRouteMode(r)
+                        const badge = getRouteBadge(r)
+                        const url = getRouteUrl(r, node)
+                        const isTcp = r.tailscale_protocol === "tcp"
+                        const tailscaleOffline =
+                          mode === "tailscale" &&
+                          node?.metrics != null &&
+                          !node.metrics.tailscale?.connected
+                        const tailscaleHttpsMissing =
+                          mode === "tailscale" &&
+                          !isTcp &&
+                          node?.metrics?.tailscale?.connected &&
+                          node.metrics.tailscale.https_enabled === false
+                        const hasReconcileError = r.reconcile_status === "error"
+                        const copyValue =
+                          url.href ??
+                          (isTcp && url.display.startsWith("tcp://")
+                            ? url.display
+                            : null)
+                        return (
+                          <TableRow
+                            key={r.id}
+                            className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3 @2xl:table-row @2xl:p-0"
+                          >
+                            <TableCell className="order-1 p-0 whitespace-nowrap @2xl:p-2">
+                              <Badge variant={badge.variant}>
+                                {badge.label}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="order-4 w-full min-w-0 p-0 font-mono text-xs font-medium @2xl:w-auto @2xl:max-w-xs @2xl:p-2">
+                              <div className="flex min-w-0 items-center gap-1">
+                                {url.href ? (
+                                  <a
+                                    href={url.href}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={url.display}
+                                    className="inline-flex min-w-0 items-center gap-1 hover:underline"
+                                  >
+                                    <span className="truncate">
+                                      {url.display}
+                                    </span>
+                                    <ExternalLinkIcon className="size-3 shrink-0 text-muted-foreground" />
+                                  </a>
+                                ) : (
+                                  <span
+                                    className="truncate"
+                                    title={url.display}
+                                  >
+                                    {url.display}
                                   </span>
-                                }
-                              />
-                              <TooltipContent className="max-w-xs break-words">
-                                {r.reconcile_error ||
-                                  "Failed to apply route on node"}
-                              </TooltipContent>
-                            </Tooltip>
-                          ) : mode === "tailscale" ? (
-                            tailscaleOffline ? (
-                              <StatusIndicator
-                                status="degraded"
-                                label="Tailscale offline"
-                              />
-                            ) : tailscaleHttpsMissing ? (
-                              <StatusIndicator
-                                status="degraded"
-                                label="HTTPS disabled"
-                              />
-                            ) : (
-                              <StatusIndicator
-                                status="active"
-                                label={
-                                  r.tailscale_funnel
-                                    ? isTcp
-                                      ? "Public TCP"
-                                      : "Public Funnel"
-                                    : isTcp
-                                      ? "Tailnet TCP"
-                                      : "Tailnet only"
-                                }
-                              />
-                            )
-                          ) : (
-                            <StatusIndicator status="active" label="Same LAN" />
-                          )}
-                        </TableCell>
-                        <TableCell className="order-3 ml-auto p-0 text-right @2xl:ml-0 @2xl:p-2">
-                          <div className="inline-flex items-center justify-end gap-0.5">
-                            {mode === "tailscale" && (
-                              <>
+                                )}
+                                {copyValue && (
+                                  <CopyUrlButton
+                                    value={copyValue}
+                                    label="URL"
+                                  />
+                                )}
+                                {url.href && (
+                                  <RouteQrButton
+                                    url={url.href}
+                                    label={`${app.name} (${badge.label})`}
+                                  />
+                                )}
+                              </div>
+                            </TableCell>
+                            {isCompose && (
+                              <TableCell className="order-5 p-0 font-mono text-xs whitespace-nowrap text-muted-foreground @2xl:p-2">
+                                {r.compose_service
+                                  ? `${r.compose_service}:${r.target_port}`
+                                  : "—"}
+                              </TableCell>
+                            )}
+                            <TableCell className="order-6 p-0 font-mono text-xs whitespace-nowrap text-muted-foreground @2xl:p-2">
+                              {mode === "local_port" ? (
+                                <Badge variant="outline">
+                                  :{r.listen_port} → :{r.target_port}
+                                </Badge>
+                              ) : mode === "tailscale" ? (
+                                <Badge variant="outline">
+                                  {isTcp ? "TCP" : "HTTPS"} :
+                                  {r.listen_port ?? 443}
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline">
+                                  {r.auto_https ? "Auto-HTTPS" : "HTTP"}
+                                </Badge>
+                              )}
+                            </TableCell>
+                            <TableCell className="order-2 p-0 whitespace-nowrap @2xl:p-2">
+                              {mode === "domain" && r.host ? (
+                                <DomainDnsStatus key={r.host} host={r.host} />
+                              ) : hasReconcileError ? (
                                 <Tooltip>
                                   <TooltipTrigger
                                     render={
-                                      <Button
-                                        size="icon-xs"
-                                        variant="ghost"
-                                        disabled={togglingRouteId === r.id}
-                                        onClick={() => toggleRouteFunnel(r)}
-                                        aria-label={
-                                          r.tailscale_funnel
-                                            ? "Switch to Tailnet Private"
-                                            : "Switch to Public Funnel"
-                                        }
-                                      >
-                                        {r.tailscale_funnel ? (
-                                          <LockKeyholeIcon />
-                                        ) : (
-                                          <GlobeIcon />
-                                        )}
-                                      </Button>
+                                      <span className="inline-flex cursor-help items-center gap-1.5">
+                                        <StatusIndicator
+                                          status="degraded"
+                                          label="Apply failed"
+                                        />
+                                      </span>
                                     }
                                   />
-                                  <TooltipContent>
-                                    {r.tailscale_funnel
-                                      ? "Switch to Tailnet Private"
-                                      : "Switch to Public Funnel"}
+                                  <TooltipContent className="max-w-xs break-words">
+                                    {r.reconcile_error ||
+                                      "Failed to apply route on node"}
                                   </TooltipContent>
                                 </Tooltip>
+                              ) : mode === "tailscale" ? (
+                                tailscaleOffline ? (
+                                  <StatusIndicator
+                                    status="degraded"
+                                    label="Tailscale offline"
+                                  />
+                                ) : tailscaleHttpsMissing ? (
+                                  <StatusIndicator
+                                    status="degraded"
+                                    label="HTTPS disabled"
+                                  />
+                                ) : (
+                                  <StatusIndicator
+                                    status="active"
+                                    label={
+                                      r.tailscale_funnel
+                                        ? isTcp
+                                          ? "Public TCP"
+                                          : "Public Funnel"
+                                        : isTcp
+                                          ? "Tailnet TCP"
+                                          : "Tailnet only"
+                                    }
+                                  />
+                                )
+                              ) : (
+                                <StatusIndicator
+                                  status="active"
+                                  label="Same LAN"
+                                />
+                              )}
+                            </TableCell>
+                            <TableCell className="order-3 ml-auto p-0 text-right @2xl:ml-0 @2xl:p-2">
+                              <div className="inline-flex items-center justify-end gap-0.5">
+                                {mode === "tailscale" && (
+                                  <>
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <Button
+                                            size="icon-xs"
+                                            variant="ghost"
+                                            disabled={togglingRouteId === r.id}
+                                            onClick={() => toggleRouteFunnel(r)}
+                                            aria-label={
+                                              r.tailscale_funnel
+                                                ? "Switch to Tailnet Private"
+                                                : "Switch to Public Funnel"
+                                            }
+                                          >
+                                            {r.tailscale_funnel ? (
+                                              <LockKeyholeIcon />
+                                            ) : (
+                                              <GlobeIcon />
+                                            )}
+                                          </Button>
+                                        }
+                                      />
+                                      <TooltipContent>
+                                        {r.tailscale_funnel
+                                          ? "Switch to Tailnet Private"
+                                          : "Switch to Public Funnel"}
+                                      </TooltipContent>
+                                    </Tooltip>
+                                    <Button
+                                      size="icon-xs"
+                                      variant="ghost"
+                                      onClick={() => openEditRoute(r)}
+                                      aria-label={`Edit ${url.display}`}
+                                    >
+                                      <PencilIcon />
+                                    </Button>
+                                  </>
+                                )}
                                 <Button
                                   size="icon-xs"
                                   variant="ghost"
-                                  onClick={() => openEditRoute(r)}
-                                  aria-label={`Edit ${url.display}`}
+                                  disabled={removingRouteId === r.id}
+                                  onClick={() =>
+                                    setRouteToDelete({
+                                      id: r.id,
+                                      label: url.display,
+                                    })
+                                  }
+                                  aria-label={`Remove ${url.display}`}
                                 >
-                                  <PencilIcon />
+                                  {removingRouteId === r.id ? (
+                                    <Spinner />
+                                  ) : (
+                                    <Trash2Icon />
+                                  )}
                                 </Button>
-                              </>
-                            )}
-                            <Button
-                              size="icon-xs"
-                              variant="ghost"
-                              disabled={removingRouteId === r.id}
-                              onClick={() =>
-                                setRouteToDelete({
-                                  id: r.id,
-                                  label: url.display,
-                                })
-                              }
-                              aria-label={`Remove ${url.display}`}
-                            >
-                              {removingRouteId === r.id ? (
-                                <Spinner />
-                              ) : (
-                                <Trash2Icon />
-                              )}
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          )}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
 
-          <AppTailscaleSidecarCard
-            app={app}
-            node={node}
-            services={isCompose ? composeServices : undefined}
-          />
-
-          <Dialog open={addRouteOpen} onOpenChange={setAddRouteOpen}>
-            <DialogContent className="sm:max-w-lg">
-              <DialogHeader>
-                <DialogTitle>Add Route</DialogTitle>
-                <DialogDescription>
-                  Choose how users reach this application.
-                </DialogDescription>
-              </DialogHeader>
-              <DomainBindingForm
-                key={`${addRouteMode}-${addRouteOpen}`}
+              <AppTailscaleSidecarCard
                 app={app}
                 node={node}
-                wildcardBase={wildcardBase}
-                existingRoutes={routes}
-                nodeRoutes={nodeRoutes}
                 services={isCompose ? composeServices : undefined}
-                servicePlaceholder={
-                  currentServices?.services?.length === 0
-                    ? "No services available"
-                    : servicePlaceholder
-                }
-                initialMode={addRouteMode}
-                onCancel={() => setAddRouteOpen(false)}
-                onBound={(route) => {
-                  addBoundRoute(route)
-                  setAddRouteOpen(false)
-                }}
               />
-            </DialogContent>
-          </Dialog>
 
-          <Dialog
-            open={editingRoute !== null}
-            onOpenChange={(open) => {
-              if (!open) setEditingRoute(null)
-            }}
-          >
-            <DialogContent className="sm:max-w-md">
-              <DialogHeader>
-                <DialogTitle>Edit Tailscale route</DialogTitle>
-                <DialogDescription>
-                  Update port, path, protocol, or access scope without deleting
-                  the route.
-                </DialogDescription>
-              </DialogHeader>
-              <form onSubmit={saveRouteEdit} className="flex flex-col gap-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium">Protocol</span>
-                  <div className="inline-flex border bg-muted/40 p-0.5">
-                    <button
-                      type="button"
-                      aria-pressed={editProtocol === "https"}
-                      onClick={() => setEditProtocol("https")}
-                      className={cn(
-                        "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                        editProtocol === "https"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      HTTPS
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={editProtocol === "tcp"}
-                      onClick={() => {
-                        setEditProtocol("tcp")
-                        setEditPath("/")
-                      }}
-                      className={cn(
-                        "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                        editProtocol === "tcp"
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      TCP
-                    </button>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium">Access scope</span>
-                  <div className="inline-flex border bg-muted/40 p-0.5">
-                    <button
-                      type="button"
-                      aria-pressed={!editFunnel}
-                      onClick={() => setEditFunnel(false)}
-                      className={cn(
-                        "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                        !editFunnel
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      Tailnet Private
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={editFunnel}
-                      onClick={() => {
-                        setEditFunnel(true)
-                        if (
-                          !(FUNNEL_PORTS as readonly number[]).includes(
-                            Number(editPort)
-                          )
-                        ) {
-                          setEditPort("443")
-                        }
-                      }}
-                      className={cn(
-                        "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                        editFunnel
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      Public Funnel
-                    </button>
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="edit-ts-port">Port</FieldLabel>
-                    {editFunnel ? (
-                      <div className="flex items-center gap-1.5">
-                        {FUNNEL_PORTS.map((port) => (
-                          <Button
-                            key={port}
-                            type="button"
-                            size="sm"
-                            variant={
-                              Number(editPort) === port ? "default" : "outline"
-                            }
-                            className="flex-1 font-mono"
-                            onClick={() => setEditPort(String(port))}
-                          >
-                            :{port}
-                          </Button>
-                        ))}
-                      </div>
-                    ) : (
-                      <Input
-                        id="edit-ts-port"
-                        type="number"
-                        min={1}
-                        max={65535}
-                        step={1}
-                        className="font-mono"
-                        value={editPort}
-                        onChange={(e) => setEditPort(e.target.value)}
-                      />
-                    )}
-                  </Field>
-                  {editProtocol === "https" && (
-                    <Field>
-                      <FieldLabel htmlFor="edit-ts-path">
-                        Path prefix
-                      </FieldLabel>
-                      <Input
-                        id="edit-ts-path"
-                        placeholder="/"
-                        className="font-mono"
-                        value={editPath}
-                        onChange={(e) => setEditPath(e.target.value)}
-                      />
-                    </Field>
-                  )}
-                </div>
-                <DialogFooter>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setEditingRoute(null)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button type="submit" disabled={savingRouteEdit}>
-                    {savingRouteEdit && <Spinner data-icon="inline-start" />}
-                    {savingRouteEdit ? "Saving…" : "Save changes"}
-                  </Button>
-                </DialogFooter>
-              </form>
-            </DialogContent>
-          </Dialog>
-        </TabsContent>
-
-        {/* TERMINAL TAB */}
-        <TabsContent value="terminal" className="flex flex-col">
-          <div className="flex flex-col border bg-card md:min-h-0 md:flex-1">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2.5">
-              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-                {isCompose && (
-                  <Select
-                    value={(termConnecting || termConnected ? terminalChoice : terminalService) || null}
-                    onValueChange={(value) => {
-                      setTerminalChoice(value ?? "")
-                      setTermOutput([])
-                      setTermInput("")
+              <Dialog open={addRouteOpen} onOpenChange={setAddRouteOpen}>
+                <DialogContent className="sm:max-w-lg">
+                  <DialogHeader>
+                    <DialogTitle>Add Route</DialogTitle>
+                    <DialogDescription>
+                      Choose how users reach this application.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <DomainBindingForm
+                    key={`${addRouteMode}-${addRouteOpen}`}
+                    app={app}
+                    node={node}
+                    wildcardBase={wildcardBase}
+                    existingRoutes={routes}
+                    nodeRoutes={nodeRoutes}
+                    services={isCompose ? composeServices : undefined}
+                    servicePlaceholder={
+                      currentServices?.services?.length === 0
+                        ? "No services available"
+                        : servicePlaceholder
+                    }
+                    initialMode={addRouteMode}
+                    onCancel={() => setAddRouteOpen(false)}
+                    onBound={(route) => {
+                      addBoundRoute(route)
+                      setAddRouteOpen(false)
                     }}
-                  >
-                    <SelectTrigger
-                      aria-label="Terminal service"
-                      className="w-44 max-w-full"
-                      disabled={termConnecting || termConnected || !runningServices.length}
-                    >
-                      <SelectValue
-                        placeholder={
-                          !currentServices ? (
-                            <SelectLoadingLabel label="Loading services…" />
-                          ) : runningServices.length || currentServices.error ? (
-                            servicePlaceholder
-                          ) : (
-                            "Select service"
-                          )
-                        }
-                      />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        {runningServices.map((service) => (
-                          <SelectItem key={service.name} value={service.name}>{service.name}</SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                )}
-                <StatusIndicator
-                  status={termConnected ? "connected" : termConnecting ? "pending" : "offline"}
-                  label={termConnected ? "Connected" : termConnecting ? "Connecting…" : "Disconnected"}
-                />
-                <span className="font-mono text-xs text-muted-foreground">/bin/sh</span>
-              </div>
-              <div className="flex items-center gap-2">
-                {termOutput.length > 0 && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setTermOutput([])}
-                  >
-                    Clear
-                  </Button>
-                )}
-                {termConnected ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => termWsRef.current?.close()}
-                  >
-                    Disconnect
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    onClick={connectTerminal}
-                    disabled={termConnecting || (isCompose && !terminalService)}
-                  >
-                    {termConnecting ? (
-                      <Spinner data-icon="inline-start" />
-                    ) : (
-                      <TerminalIcon data-icon="inline-start" />
-                    )}
-                    {termConnecting ? "Connecting…" : "Connect Shell"}
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {isCompose && serviceError && <div className="px-3.5 pt-3.5">{serviceError}</div>}
-
-            {termOutput.length > 0 ? (
-              <ScrollArea className="h-80 overflow-hidden bg-background/40 p-3.5 font-mono text-xs leading-relaxed md:h-auto md:min-h-0 md:flex-1">
-                <pre className="break-all whitespace-pre-wrap">{termOutput.join("\n")}</pre>
-              </ScrollArea>
-            ) : isCompose && !currentServices ? (
-              <div className="min-h-56 flex-1 bg-background/40 p-3.5">
-                <LogLinesSkeleton rows={8} />
-              </div>
-            ) : (
-              <Empty className="min-h-56 flex-1 bg-background/40">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon"><TerminalIcon /></EmptyMedia>
-                  {isCompose && currentServices?.error ? (
-                    <EmptyTitle>Shell unavailable</EmptyTitle>
-                  ) : isCompose && !runningServices.length ? (
-                    <>
-                      <EmptyTitle>No running services</EmptyTitle>
-                      <EmptyDescription>Deploy this application to open a shell.</EmptyDescription>
-                    </>
-                  ) : (
-                    <>
-                      <EmptyTitle>
-                        {isCompose && !terminalService
-                          ? "Select a service to connect"
-                          : "Shell disconnected"}
-                      </EmptyTitle>
-                      {(!isCompose || terminalService) && (
-                        <EmptyDescription>
-                          Click Connect Shell to open /bin/sh
-                          {isCompose && terminalService
-                            ? ` inside ${terminalService}.`
-                            : " inside the container."}
-                        </EmptyDescription>
-                      )}
-                    </>
-                  )}
-                </EmptyHeader>
-              </Empty>
-            )}
-
-            {(termConnected || termOutput.length > 0) && (
-            <form
-              onSubmit={sendTerminalCommand}
-              className="flex items-center gap-2 border-t p-2.5"
-            >
-              <span className="pl-1 font-mono text-xs text-muted-foreground">
-                $
-              </span>
-              <Input
-                placeholder="ls -la, env, uname -a..."
-                className="font-mono"
-                disabled={!termConnected}
-                value={termInput}
-                onChange={(e) => setTermInput(e.target.value)}
-              />
-              <Button
-                type="submit"
-                size="sm"
-                variant="outline"
-                disabled={!termConnected}
-              >
-                Send
-              </Button>
-            </form>
-            )}
-          </div>
-        </TabsContent>
-
-        {/* PR PREVIEWS & WEBHOOK TAB */}
-        <TabsContent value="previews" className="flex flex-col gap-4">
-          <div className="flex flex-col gap-4 border bg-card p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <span className="font-heading text-xs font-medium">
-                  GitHub Webhook
-                </span>
-                <StatusIndicator
-                  status={automaticWebhook || webhookConfigured ? "active" : "idle"}
-                  label={
-                    automaticWebhook
-                      ? "Managed by GitHub App"
-                      : webhookConfigured
-                        ? "Manual credentials created"
-                        : automaticWebhook === null
-                          ? "Connection status unavailable"
-                          : "Not configured"
-                  }
-                />
-              </div>
-              {automaticWebhook === false && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={rotatingWebhook}
-                  onClick={() =>
-                    webhookConfigured
-                      ? setConfirmRotateWebhookOpen(true)
-                      : void rotateWebhook()
-                  }
-                >
-                  {rotatingWebhook ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <WebhookIcon data-icon="inline-start" />
-                  )}
-                  {rotatingWebhook
-                    ? "Generating…"
-                    : webhookConfigured
-                      ? "Rotate Secret"
-                      : "Enable Webhook"}
-                </Button>
-              )}
-            </div>
-            {automaticWebhook && (
-              <p className="text-xs text-muted-foreground">
-                Pushes and merges into {app.git_branch ?? "main"} trigger a deployment.
-              </p>
-            )}
-          </div>
-
-          <form onSubmit={savePreviewSettings} className="border bg-card">
-            <div className="flex items-center justify-between gap-4 border-b px-4 py-3">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="grid size-8 shrink-0 place-items-center border bg-muted/40">
-                  <GitPullRequestIcon
-                    aria-hidden="true"
-                    className="size-4 text-muted-foreground"
                   />
-                </span>
-                <div className="flex flex-col gap-1">
-                  <h3 id="pr-preview-heading" className="text-sm font-medium">
-                    Automatic PR previews
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    Deploy a preview when a pull request opens or updates.
-                  </p>
-                </div>
-              </div>
-              <Switch
-                aria-labelledby="pr-preview-heading"
-                checked={prEnabled}
-                onCheckedChange={setPrEnabled}
-              />
-            </div>
-            <div className="grid items-start gap-4 p-4 xl:grid-cols-2">
-              <Field>
-                <FieldLabel htmlFor="preview-base">
-                  Base domain
-                </FieldLabel>
-                <Input
-                  id="preview-base"
-                  aria-describedby="preview-domain-example"
-                  placeholder="preview.example.com"
-                  className="h-9 font-mono"
-                  value={previewDomain}
-                  onChange={(e) => setPreviewDomain(e.target.value)}
-                />
-              </Field>
-              <Field id="preview-domain-example" className="min-w-0">
-                <span className="text-xs leading-snug font-medium text-muted-foreground">
-                  Example for PR #42
-                </span>
-                <code className="flex min-h-9 items-center overflow-x-auto border border-transparent bg-muted/40 px-2.5 py-2 text-xs whitespace-nowrap">
-                  {previewExample}
-                </code>
-              </Field>
-            </div>
-            <div className="flex justify-end border-t bg-muted/20 px-4 py-2.5">
-              <Button
-                type="submit"
-                size="sm"
-                disabled={!previewDirty || savingPreview}
+                </DialogContent>
+              </Dialog>
+
+              <Dialog
+                open={editingRoute !== null}
+                onOpenChange={(open) => {
+                  if (!open) setEditingRoute(null)
+                }}
               >
-                {savingPreview && <Spinner data-icon="inline-start" />}
-                {savingPreview ? "Saving…" : "Save Preview Settings"}
-              </Button>
-            </div>
-          </form>
-
-          {!appDataLoaded ? (
-            <TableCardSkeleton
-              headers={["PR", "Branch", "Preview Domain", "Status"]}
-              columns={["short", "mono", "mono", "status"]}
-              rows={2}
-              label="Loading PR previews…"
-            />
-          ) : previews.length === 0 ? (
-            <Empty className="border bg-card py-8">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <GitPullRequestIcon />
-                </EmptyMedia>
-                <EmptyTitle>No PR previews yet</EmptyTitle>
-                <EmptyDescription>
-                  {automaticWebhook
-                    ? "Enable PR previews above to deploy pull requests automatically."
-                    : "Enable the webhook and PR previews above to deploy pull requests automatically."}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <div className="border bg-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>PR</TableHead>
-                    <TableHead>Branch</TableHead>
-                    <TableHead>Preview Domain</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {previews.map((p) => (
-                    <TableRow key={p.id}>
-                      <TableCell className="font-mono text-xs">
-                        #{p.pr_number}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {p.branch}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate">{p.domain}</span>
-                          {p.domain && (
-                            <CopyUrlButton
-                              value={`https://${p.domain}`}
-                              label="preview URL"
-                            />
+                <DialogContent className="sm:max-w-md">
+                  <DialogHeader>
+                    <DialogTitle>Edit Tailscale route</DialogTitle>
+                    <DialogDescription>
+                      Update port, path, protocol, or access scope without
+                      deleting the route.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <form
+                    onSubmit={saveRouteEdit}
+                    className="flex flex-col gap-4"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium">Protocol</span>
+                      <div className="inline-flex border bg-muted/40 p-0.5">
+                        <button
+                          type="button"
+                          aria-pressed={editProtocol === "https"}
+                          onClick={() => setEditProtocol("https")}
+                          className={cn(
+                            "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                            editProtocol === "https"
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
                           )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <StatusIndicator status={p.status} />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </TabsContent>
+                        >
+                          HTTPS
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={editProtocol === "tcp"}
+                          onClick={() => {
+                            setEditProtocol("tcp")
+                            setEditPath("/")
+                          }}
+                          className={cn(
+                            "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                            editProtocol === "tcp"
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          TCP
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium">Access scope</span>
+                      <div className="inline-flex border bg-muted/40 p-0.5">
+                        <button
+                          type="button"
+                          aria-pressed={!editFunnel}
+                          onClick={() => setEditFunnel(false)}
+                          className={cn(
+                            "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                            !editFunnel
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          Tailnet Private
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={editFunnel}
+                          onClick={() => {
+                            setEditFunnel(true)
+                            if (
+                              !(FUNNEL_PORTS as readonly number[]).includes(
+                                Number(editPort)
+                              )
+                            ) {
+                              setEditPort("443")
+                            }
+                          }}
+                          className={cn(
+                            "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                            editFunnel
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          Public Funnel
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <Field>
+                        <FieldLabel htmlFor="edit-ts-port">Port</FieldLabel>
+                        {editFunnel ? (
+                          <div className="flex items-center gap-1.5">
+                            {FUNNEL_PORTS.map((port) => (
+                              <Button
+                                key={port}
+                                type="button"
+                                size="sm"
+                                variant={
+                                  Number(editPort) === port
+                                    ? "default"
+                                    : "outline"
+                                }
+                                className="flex-1 font-mono"
+                                onClick={() => setEditPort(String(port))}
+                              >
+                                :{port}
+                              </Button>
+                            ))}
+                          </div>
+                        ) : (
+                          <Input
+                            id="edit-ts-port"
+                            type="number"
+                            min={1}
+                            max={65535}
+                            step={1}
+                            className="font-mono"
+                            value={editPort}
+                            onChange={(e) => setEditPort(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      {editProtocol === "https" && (
+                        <Field>
+                          <FieldLabel htmlFor="edit-ts-path">
+                            Path prefix
+                          </FieldLabel>
+                          <Input
+                            id="edit-ts-path"
+                            placeholder="/"
+                            className="font-mono"
+                            value={editPath}
+                            onChange={(e) => setEditPath(e.target.value)}
+                          />
+                        </Field>
+                      )}
+                    </div>
+                    <DialogFooter>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setEditingRoute(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button type="submit" disabled={savingRouteEdit}>
+                        {savingRouteEdit && (
+                          <Spinner data-icon="inline-start" />
+                        )}
+                        {savingRouteEdit ? "Saving…" : "Save changes"}
+                      </Button>
+                    </DialogFooter>
+                  </form>
+                </DialogContent>
+              </Dialog>
+            </TabsContent>
 
-        {/* RUNTIME TAB (Resource Limits, Volumes & Config Files, Linked Services) */}
-        <TabsContent value="runtime" className="flex flex-col gap-4">
-          <AppRuntimePanel
-            key={`${app.id}-${app.environment_id}-${app.registry_id ?? ""}-${app.memory_limit_mb ?? ""}-${app.cpu_limit ?? ""}-${app.pids_limit ?? ""}-${app.base_dir ?? ""}-${(app.watch_paths ?? []).join(",")}`}
-            app={app}
-            onRefreshApps={onRefreshApps}
-          />
-        </TabsContent>
-        {/* OPS TAB (Cron Jobs, Volume Backups, GPU Passthrough, Node Migration) */}
-        <TabsContent value="ops" className="flex flex-col gap-4">
-          <AppOpsPanel
-            key={`${app.id}-${app.node_id ?? ""}-${app.gpu_passthrough ? 1 : 0}-${app.gpu_device_path ?? ""}`}
-            app={app}
-            nodes={nodes}
-            onRefreshApps={onRefreshApps}
-          />
+            {/* PR PREVIEWS & WEBHOOK TAB */}
+            <TabsContent value="previews" className="flex flex-col gap-4">
+              <div className="flex flex-col gap-4 border bg-card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-heading text-xs font-medium">
+                      GitHub Webhook
+                    </span>
+                    <StatusIndicator
+                      status={
+                        automaticWebhook || webhookConfigured
+                          ? "active"
+                          : "idle"
+                      }
+                      label={
+                        automaticWebhook
+                          ? "Managed by GitHub App"
+                          : webhookConfigured
+                            ? "Manual credentials created"
+                            : automaticWebhook === null
+                              ? "Connection status unavailable"
+                              : "Not configured"
+                      }
+                    />
+                  </div>
+                  {automaticWebhook === false && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={rotatingWebhook}
+                      onClick={() =>
+                        webhookConfigured
+                          ? setConfirmRotateWebhookOpen(true)
+                          : void rotateWebhook()
+                      }
+                    >
+                      {rotatingWebhook ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : (
+                        <WebhookIcon data-icon="inline-start" />
+                      )}
+                      {rotatingWebhook
+                        ? "Generating…"
+                        : webhookConfigured
+                          ? "Rotate Secret"
+                          : "Enable Webhook"}
+                    </Button>
+                  )}
+                </div>
+                {automaticWebhook && (
+                  <p className="text-xs text-muted-foreground">
+                    Pushes and merges into {app.git_branch ?? "main"} trigger a
+                    deployment.
+                  </p>
+                )}
+              </div>
+
+              <form onSubmit={savePreviewSettings} className="border bg-card">
+                <div className="flex items-center justify-between gap-4 border-b px-4 py-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="grid size-8 shrink-0 place-items-center border bg-muted/40">
+                      <GitPullRequestIcon
+                        aria-hidden="true"
+                        className="size-4 text-muted-foreground"
+                      />
+                    </span>
+                    <div className="flex flex-col gap-1">
+                      <h3
+                        id="pr-preview-heading"
+                        className="text-sm font-medium"
+                      >
+                        Automatic PR previews
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        Deploy a preview when a pull request opens or updates.
+                      </p>
+                    </div>
+                  </div>
+                  <Switch
+                    aria-labelledby="pr-preview-heading"
+                    checked={prEnabled}
+                    onCheckedChange={setPrEnabled}
+                  />
+                </div>
+                <div className="grid items-start gap-4 p-4 xl:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="preview-base">Base domain</FieldLabel>
+                    <Input
+                      id="preview-base"
+                      aria-describedby="preview-domain-example"
+                      placeholder="preview.example.com"
+                      className="h-9 font-mono"
+                      value={previewDomain}
+                      onChange={(e) => setPreviewDomain(e.target.value)}
+                    />
+                  </Field>
+                  <Field id="preview-domain-example" className="min-w-0">
+                    <span className="text-xs leading-snug font-medium text-muted-foreground">
+                      Example for PR #42
+                    </span>
+                    <code className="flex min-h-9 items-center overflow-x-auto border border-transparent bg-muted/40 px-2.5 py-2 text-xs whitespace-nowrap">
+                      {previewExample}
+                    </code>
+                  </Field>
+                </div>
+                <div className="flex justify-end border-t bg-muted/20 px-4 py-2.5">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={!previewDirty || savingPreview}
+                  >
+                    {savingPreview && <Spinner data-icon="inline-start" />}
+                    {savingPreview ? "Saving…" : "Save Preview Settings"}
+                  </Button>
+                </div>
+              </form>
+
+              {!appDataLoaded ? (
+                <TableCardSkeleton
+                  headers={["PR", "Branch", "Preview Domain", "Status"]}
+                  columns={["short", "mono", "mono", "status"]}
+                  rows={2}
+                  label="Loading PR previews…"
+                />
+              ) : previews.length === 0 ? (
+                <Empty className="border bg-card py-8">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <GitPullRequestIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>No PR previews yet</EmptyTitle>
+                    <EmptyDescription>
+                      {automaticWebhook
+                        ? "Enable PR previews above to deploy pull requests automatically."
+                        : "Enable the webhook and PR previews above to deploy pull requests automatically."}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ) : (
+                <div className="border bg-card">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>PR</TableHead>
+                        <TableHead>Branch</TableHead>
+                        <TableHead>Preview Domain</TableHead>
+                        <TableHead>Status</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {previews.map((p) => (
+                        <TableRow key={p.id}>
+                          <TableCell className="font-mono text-xs">
+                            #{p.pr_number}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs">
+                            {p.branch}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate">{p.domain}</span>
+                              {p.domain && (
+                                <CopyUrlButton
+                                  value={`https://${p.domain}`}
+                                  label="preview URL"
+                                />
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <StatusIndicator status={p.status} />
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </TabsContent>
+
+            {/* RUNTIME TAB (Resource Limits, Volumes & Config Files, Linked Services) */}
+            <TabsContent value="runtime" className="flex flex-col gap-4">
+              <AppRuntimePanel
+                key={`${app.id}-${app.environment_id}-${app.registry_id ?? ""}-${app.memory_limit_mb ?? ""}-${app.cpu_limit ?? ""}-${app.pids_limit ?? ""}-${app.base_dir ?? ""}-${(app.watch_paths ?? []).join(",")}`}
+                app={app}
+                onRefreshApps={onRefreshApps}
+              />
+            </TabsContent>
+            {/* OPS TAB (Cron Jobs, Volume Backups, GPU Passthrough, Node Migration) */}
+            <TabsContent value="ops" className="flex flex-col gap-4">
+              <AppOpsPanel
+                key={`${app.id}-${app.node_id ?? ""}-${app.gpu_passthrough ? 1 : 0}-${app.gpu_device_path ?? ""}`}
+                app={app}
+                nodes={nodes}
+                onRefreshApps={onRefreshApps}
+              />
+            </TabsContent>
+          </Tabs>
         </TabsContent>
       </Tabs>
+      {/* TERMINAL TAB */}
+      <Dialog
+        open={activeTab === "terminal"}
+        onOpenChange={(open) => {
+          if (!open) {
+            termWsRef.current?.close()
+            setActiveTab("overview")
+          }
+        }}
+      >
+        <DialogContent className="max-h-[90dvh] overflow-auto sm:max-w-4xl">
+          <DialogTitle>Terminal</DialogTitle>
+          {activeTab === "terminal" && (
+            <div className="flex flex-col">
+              <div className="flex flex-col border bg-card md:min-h-0 md:flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+                    {isCompose && (
+                      <Select
+                        value={
+                          (termConnecting || termConnected
+                            ? terminalChoice
+                            : terminalService) || null
+                        }
+                        onValueChange={(value) => {
+                          setTerminalChoice(value ?? "")
+                          setTermOutput([])
+                          setTermInput("")
+                        }}
+                      >
+                        <SelectTrigger
+                          aria-label="Terminal service"
+                          className="w-44 max-w-full"
+                          disabled={
+                            termConnecting ||
+                            termConnected ||
+                            !runningServices.length
+                          }
+                        >
+                          <SelectValue
+                            placeholder={
+                              !currentServices ? (
+                                <SelectLoadingLabel label="Loading services…" />
+                              ) : runningServices.length ||
+                                currentServices.error ? (
+                                servicePlaceholder
+                              ) : (
+                                "Select service"
+                              )
+                            }
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {runningServices.map((service) => (
+                              <SelectItem
+                                key={service.name}
+                                value={service.name}
+                              >
+                                {service.name}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    )}
+                    <StatusIndicator
+                      status={
+                        termConnected
+                          ? "connected"
+                          : termConnecting
+                            ? "pending"
+                            : "offline"
+                      }
+                      label={
+                        termConnected
+                          ? "Connected"
+                          : termConnecting
+                            ? "Connecting…"
+                            : "Disconnected"
+                      }
+                    />
+                    <span className="font-mono text-xs text-muted-foreground">
+                      /bin/sh
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {termOutput.length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setTermOutput([])}
+                      >
+                        Clear
+                      </Button>
+                    )}
+                    {termConnected ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => termWsRef.current?.close()}
+                      >
+                        Disconnect
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        onClick={connectTerminal}
+                        disabled={
+                          termConnecting || (isCompose && !terminalService)
+                        }
+                      >
+                        {termConnecting ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <TerminalIcon data-icon="inline-start" />
+                        )}
+                        {termConnecting ? "Connecting…" : "Connect Shell"}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {isCompose && serviceError && (
+                  <div className="px-3.5 pt-3.5">{serviceError}</div>
+                )}
+
+                {termOutput.length > 0 ? (
+                  <ScrollArea className="h-80 overflow-hidden bg-background/40 p-3.5 font-mono text-xs leading-relaxed md:h-auto md:min-h-0 md:flex-1">
+                    <pre className="break-all whitespace-pre-wrap">
+                      {termOutput.join("\n")}
+                    </pre>
+                  </ScrollArea>
+                ) : isCompose && !currentServices ? (
+                  <div className="min-h-56 flex-1 bg-background/40 p-3.5">
+                    <LogLinesSkeleton rows={8} />
+                  </div>
+                ) : (
+                  <Empty className="min-h-56 flex-1 bg-background/40">
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon">
+                        <TerminalIcon />
+                      </EmptyMedia>
+                      {isCompose && currentServices?.error ? (
+                        <EmptyTitle>Shell unavailable</EmptyTitle>
+                      ) : isCompose && !runningServices.length ? (
+                        <>
+                          <EmptyTitle>No running services</EmptyTitle>
+                          <EmptyDescription>
+                            Deploy this application to open a shell.
+                          </EmptyDescription>
+                        </>
+                      ) : (
+                        <>
+                          <EmptyTitle>
+                            {isCompose && !terminalService
+                              ? "Select a service to connect"
+                              : "Shell disconnected"}
+                          </EmptyTitle>
+                          {(!isCompose || terminalService) && (
+                            <EmptyDescription>
+                              Click Connect Shell to open /bin/sh
+                              {isCompose && terminalService
+                                ? ` inside ${terminalService}.`
+                                : " inside the container."}
+                            </EmptyDescription>
+                          )}
+                        </>
+                      )}
+                    </EmptyHeader>
+                  </Empty>
+                )}
+
+                {(termConnected || termOutput.length > 0) && (
+                  <form
+                    onSubmit={sendTerminalCommand}
+                    className="flex items-center gap-2 border-t p-2.5"
+                  >
+                    <span className="pl-1 font-mono text-xs text-muted-foreground">
+                      $
+                    </span>
+                    <Input
+                      placeholder="ls -la, env, uname -a..."
+                      className="font-mono"
+                      disabled={!termConnected}
+                      value={termInput}
+                      onChange={(e) => setTermInput(e.target.value)}
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="outline"
+                      disabled={!termConnected}
+                    >
+                      Send
+                    </Button>
+                  </form>
+                )}
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* One-time Webhook Credentials Modal */}
       <Dialog
@@ -4278,9 +4547,13 @@ export function AppDetailPanel({
           }
         }}
       >
-        <DialogContent initialFocus={envEditor === "edit" ? envEditorValueRef : undefined}>
+        <DialogContent
+          initialFocus={envEditor === "edit" ? envEditorValueRef : undefined}
+        >
           <DialogHeader>
-            <DialogTitle>{envEditor === "edit" ? "Edit variable" : "Add variable"}</DialogTitle>
+            <DialogTitle>
+              {envEditor === "edit" ? "Edit variable" : "Add variable"}
+            </DialogTitle>
           </DialogHeader>
           <form onSubmit={saveEnv} className="flex flex-col gap-4">
             <FieldGroup className="gap-3">
@@ -4295,12 +4568,16 @@ export function AppDetailPanel({
                   autoComplete="off"
                   className="font-mono"
                   aria-invalid={duplicateEnvKey || undefined}
-                  aria-describedby={duplicateEnvKey ? "env-key-error" : undefined}
+                  aria-describedby={
+                    duplicateEnvKey ? "env-key-error" : undefined
+                  }
                   value={envKey}
                   onChange={(event) => setEnvKey(event.target.value)}
                 />
                 {duplicateEnvKey && (
-                  <FieldError id="env-key-error">This key already exists. Edit its row to update it.</FieldError>
+                  <FieldError id="env-key-error">
+                    This key already exists. Edit its row to update it.
+                  </FieldError>
                 )}
               </Field>
               <Field>
@@ -4311,18 +4588,30 @@ export function AppDetailPanel({
                   required
                   type={envSecret ? "password" : "text"}
                   autoComplete={envSecret ? "new-password" : "off"}
-                  placeholder={envEditor === "edit" && envSecret ? "Enter a new value" : undefined}
+                  placeholder={
+                    envEditor === "edit" && envSecret
+                      ? "Enter a new value"
+                      : undefined
+                  }
                   className="font-mono"
                   value={envValue}
                   onChange={(event) => setEnvValue(event.target.value)}
                 />
               </Field>
               <Field orientation="horizontal">
-                <Switch id="env-secret" checked={envSecret} onCheckedChange={setEnvSecret} />
+                <Switch
+                  id="env-secret"
+                  checked={envSecret}
+                  onCheckedChange={setEnvSecret}
+                />
                 <FieldLabel htmlFor="env-secret">Secret</FieldLabel>
               </Field>
               <Field orientation="horizontal">
-                <Switch id="env-build" checked={envBuildTime} onCheckedChange={setEnvBuildTime} />
+                <Switch
+                  id="env-build"
+                  checked={envBuildTime}
+                  onCheckedChange={setEnvBuildTime}
+                />
                 <FieldLabel htmlFor="env-build">Build-time arg</FieldLabel>
               </Field>
             </FieldGroup>
@@ -4357,7 +4646,8 @@ export function AppDetailPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete environment variable?</AlertDialogTitle>
             <AlertDialogDescription className="wrap-anywhere">
-              <code>{envToDelete}</code> will be removed from future deployments.
+              <code>{envToDelete}</code> will be removed from future
+              deployments.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -4403,7 +4693,8 @@ export function AppDetailPanel({
               size="sm"
               disabled={Boolean(rollingBackId)}
               onClick={() => {
-                if (rollbackTargetDep) void triggerRollback(rollbackTargetDep.id)
+                if (rollbackTargetDep)
+                  void triggerRollback(rollbackTargetDep.id)
               }}
             >
               {rollingBackId && <Spinner data-icon="inline-start" />}
@@ -4423,8 +4714,9 @@ export function AppDetailPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>Remove route?</AlertDialogTitle>
             <AlertDialogDescription className="wrap-anywhere">
-              Traffic to <code className="font-mono">{routeToDelete?.label}</code>{" "}
-              will stop being routed to {app.name}.
+              Traffic to{" "}
+              <code className="font-mono">{routeToDelete?.label}</code> will
+              stop being routed to {app.name}.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

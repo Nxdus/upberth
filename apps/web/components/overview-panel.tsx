@@ -124,6 +124,7 @@ export function OverviewPanel({
   services,
   servicesStatus,
   workspaceLoading = false,
+  workspaceLoadError = false,
   onRetryServices,
   alertEvents,
   fetchedAt,
@@ -138,6 +139,7 @@ export function OverviewPanel({
   services: ManagedServiceRecord[]
   servicesStatus: "loading" | "ready" | "error"
   workspaceLoading?: boolean
+  workspaceLoadError?: boolean
   onRetryServices: () => void
   alertEvents: AlertEventRecord[]
   fetchedAt: string
@@ -191,17 +193,16 @@ export function OverviewPanel({
 
   const hasProjects = projects.length > 0
 
-  const clusterStatus =
-    nodes.length === 0
-      ? { status: "offline", label: "No nodes" }
-      : onlineNodes.length === 0
-        ? { status: "error", label: "All nodes offline" }
-        : alertEvents.length > 0
-          ? {
-              status: "degraded",
-              label: `${alertEvents.length} alert${alertEvents.length > 1 ? "s" : ""}`,
-            }
-          : { status: "healthy", label: "Operational" }
+  const offlineNodes = nodes.filter((node) => node.status === "offline")
+  const clusterStatus = workspaceLoading
+    ? { status: "unknown", label: "Checking node status" }
+    : workspaceLoadError
+      ? { status: "unknown", label: "Partial workspace data" }
+      : nodes.length === 0
+        ? { status: "offline", label: "No nodes enrolled" }
+        : offlineNodes.length
+          ? { status: "degraded", label: `${offlineNodes.length} offline` }
+          : { status: "healthy", label: "All nodes online" }
 
   return (
     <div className="flex flex-col gap-6">
@@ -241,7 +242,39 @@ export function OverviewPanel({
         }
       />
 
-      {/* Unified 4-column KPI strip */}
+      {offlineNodes.length > 0 && (
+        <section aria-labelledby="needs-attention" className="border">
+          <h2
+            id="needs-attention"
+            className="border-b px-4 py-3 font-heading text-sm font-semibold"
+          >
+            Needs attention
+          </h2>
+          <ul className="divide-y">
+            {offlineNodes.map((node) => (
+              <li
+                key={node.node_id}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium break-words">
+                    {node.node_name}
+                  </p>
+                  <p className="text-xs text-muted-foreground">Node offline</p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  render={<Link href={`/nodes/${node.node_id}`} />}
+                >
+                  View node
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {workspaceLoading ? (
         <KpiStripSkeleton count={4} />
       ) : (
@@ -445,7 +478,7 @@ export function OverviewPanel({
                             <div className="flex min-w-0 items-center gap-2">
                               {app ? (
                                 <Link
-                                  href={`/applications/${app.project_id}/${app.id}`}
+                                  href={`/applications/${app.project_id}/${app.id}?tab=deployments&deployment=${encodeURIComponent(dep.id)}`}
                                   className="flex min-w-0 flex-col hover:underline"
                                 >
                                   <span className="truncate font-medium">
@@ -503,7 +536,7 @@ export function OverviewPanel({
                                 aria-label={`Open ${app.name}`}
                                 render={
                                   <Link
-                                    href={`/applications/${app.project_id}/${app.id}`}
+                                    href={`/applications/${app.project_id}/${app.id}?tab=deployments&deployment=${encodeURIComponent(dep.id)}`}
                                   />
                                 }
                               >
