@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { useSearchParams } from "next/navigation"
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -59,7 +60,7 @@ const STEPS: Array<{
 }> = [
   { id: "node", number: 1, label: "Node", icon: ServerIcon },
   { id: "github", number: 2, label: "GitHub", icon: GitBranchIcon },
-  { id: "infra", number: 3, label: "Proxy & DB", icon: DatabaseIcon },
+  { id: "infra", number: 3, label: "Infrastructure", icon: DatabaseIcon },
   { id: "ready", number: 4, label: "Ready", icon: RocketIcon },
 ]
 
@@ -115,14 +116,6 @@ const ENGINE_LABELS: Record<ManagedServiceKind, string> = {
   meilisearch: "Meilisearch",
 }
 
-function readStepFromUrl(): OnboardingStep {
-  if (typeof window === "undefined") return "node"
-  const raw = new URLSearchParams(window.location.search).get(
-    "step"
-  ) as OnboardingStep | null
-  return raw && VALID_STEPS.has(raw) ? raw : "node"
-}
-
 export function OnboardingWizard({
   auth,
   nodes,
@@ -142,14 +135,9 @@ export function OnboardingWizard({
   onFinish: (destination: "/" | "/applications?create_project=1") => void
   onSkip: () => void
 }) {
-  const [step, setStepState] = React.useState<OnboardingStep>("node")
-
-  React.useEffect(() => {
-    const fromUrl = readStepFromUrl()
-    if (fromUrl === "node") return
-    const timer = window.setTimeout(() => setStepState(fromUrl), 0)
-    return () => window.clearTimeout(timer)
-  }, [])
+  const requestedStep = useSearchParams().get("step") as OnboardingStep | null
+  const step =
+    requestedStep && VALID_STEPS.has(requestedStep) ? requestedStep : "node"
 
   // Step 1: Node enrollment
   const [showEnrollForm, setShowEnrollForm] = React.useState(false)
@@ -213,11 +201,10 @@ export function OnboardingWizard({
   )
 
   const setStep = React.useCallback((next: OnboardingStep) => {
-    setStepState(next)
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href)
       url.searchParams.set("step", next)
-      window.history.replaceState({}, "", url.pathname + url.search)
+      window.history.pushState(null, "", url)
     }
   }, [])
 
@@ -493,7 +480,7 @@ export function OnboardingWizard({
         {/* Stepper */}
         <nav
           aria-label="Setup steps"
-          className="grid grid-cols-4 divide-x border"
+          className="grid grid-cols-2 gap-px border bg-border sm:grid-cols-4"
         >
           {STEPS.map((item) => {
             const active = step === item.id
@@ -503,14 +490,16 @@ export function OnboardingWizard({
               <button
                 key={item.id}
                 type={submitDomains ? "submit" : "button"}
+                aria-current={active ? "step" : undefined}
                 form={submitDomains ? domainFormId : undefined}
                 disabled={
-                  finishing || domainStatus === "checking" ||
+                  finishing ||
+                  domainStatus === "checking" ||
                   (submitDomains && domainStatus !== "ready")
                 }
                 onClick={submitDomains ? undefined : () => setStep(item.id)}
                 className={cn(
-                  "flex items-center justify-center gap-2 px-3 py-2.5 text-xs transition-colors",
+                  "flex min-h-11 items-center justify-center gap-2 bg-background px-3 py-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring",
                   active
                     ? "bg-muted font-medium text-foreground"
                     : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"

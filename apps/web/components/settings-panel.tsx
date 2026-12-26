@@ -41,6 +41,8 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { PageHeader } from "@/components/layout/page-header"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -165,7 +167,11 @@ const NAV_ITEMS: Array<{
   { id: "team", label: SETTINGS_SECTION_LABELS.team, icon: UsersIcon },
   { id: "security", label: SETTINGS_SECTION_LABELS.security, icon: ShieldIcon },
   { id: "git", label: SETTINGS_SECTION_LABELS.git, icon: GitBranchIcon },
-  { id: "registries", label: SETTINGS_SECTION_LABELS.registries, icon: PackageIcon },
+  {
+    id: "registries",
+    label: SETTINGS_SECTION_LABELS.registries,
+    icon: PackageIcon,
+  },
   { id: "domains", label: SETTINGS_SECTION_LABELS.domains, icon: GlobeIcon },
   { id: "keys", label: SETTINGS_SECTION_LABELS.keys, icon: KeyRoundIcon },
   { id: "audit", label: SETTINGS_SECTION_LABELS.audit, icon: ShieldIcon },
@@ -176,15 +182,38 @@ export function SettingsPanel({
   activeSection: controlledSection,
   onSelectSection,
   onUpdateAvailableChange,
+  workspace,
+  onDomainDirtyChange,
 }: {
   activeSection?: SettingsSection
   onSelectSection?: (section: SettingsSection) => void
   onUpdateAvailableChange?: (hasUpdate: boolean) => void
+  workspace?: { name: string; role: string } | null
+  onDomainDirtyChange?: (dirty: boolean) => void
 }) {
   const [internalSection, setInternalSection] =
     React.useState<SettingsSection>("team")
   const activeSection = controlledSection ?? internalSection
   const setActiveSection = onSelectSection ?? setInternalSection
+  const role = workspace?.role
+  const canManageTeam = !role || role === "admin" || role === "owner"
+  const canCreateKeys = canManageTeam || role === "developer"
+  const [domainDirty, setDomainDirty] = React.useState(false)
+  const updateDomainDirty = React.useCallback(
+    (dirty: boolean) => {
+      setDomainDirty(dirty)
+      onDomainDirtyChange?.(dirty)
+    },
+    [onDomainDirtyChange]
+  )
+  const [nextSection, setNextSection] = React.useState<SettingsSection | null>(
+    null
+  )
+  function selectSection(section: SettingsSection) {
+    if (section === activeSection) return
+    if (activeSection === "domains" && domainDirty) setNextSection(section)
+    else setActiveSection(section)
+  }
 
   const [members, setMembers] = React.useState<WorkspaceMemberRecord[]>([])
   const [invitations, setInvitations] = React.useState<InvitationRecord[]>([])
@@ -193,6 +222,7 @@ export function SettingsPanel({
   const [versionInfo, setVersionInfo] =
     React.useState<SystemVersionInfo | null>(null)
   const [loading, setLoading] = React.useState(true)
+  const [loadingError, setLoadingError] = React.useState(false)
 
   // Invite modal state
   const [inviteOpen, setInviteOpen] = React.useState(false)
@@ -234,6 +264,11 @@ export function SettingsPanel({
         fetch("/api/upberth/audit-logs?limit=50", { cache: "no-store" }),
         fetch("/api/upberth/system/version", { cache: "no-store" }),
       ])
+      setLoadingError(
+        [memRes, invRes, keyRes, audRes, verRes].some(
+          (response) => !response.ok && response.status !== 403
+        )
+      )
 
       if (memRes.ok) {
         const memData = (await memRes.json()) as {
@@ -264,6 +299,8 @@ export function SettingsPanel({
       if (verRes.ok) {
         setVersionInfo((await verRes.json()) as SystemVersionInfo)
       }
+    } catch {
+      setLoadingError(true)
     } finally {
       setLoading(false)
     }
@@ -308,11 +345,14 @@ export function SettingsPanel({
   }
 
   async function handleUpdateRole(member: WorkspaceMemberRecord, role: string) {
-    const res = await fetch(`/api/upberth/workspace/members/${member.user_id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role }),
-    })
+    const res = await fetch(
+      `/api/upberth/workspace/members/${member.user_id}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role }),
+      }
+    )
     if (res.ok) {
       toast.add({
         type: "success",
@@ -427,17 +467,47 @@ export function SettingsPanel({
 
   return (
     <div className="flex flex-col gap-5">
-      <h1 className="font-heading text-lg font-semibold tracking-tight">
-        Workspace Settings
-      </h1>
+      <PageHeader
+        title="Workspace Settings"
+        status={
+          workspace && (
+            <Badge variant="outline">
+              {workspace.name} / {roleLabel(workspace.role)}
+            </Badge>
+          )
+        }
+      />
 
       <Separator />
 
       <div className="flex flex-col gap-6 md:flex-row md:items-start">
         <aside className="relative w-full shrink-0 md:w-52 md:border-r md:pr-4">
+          <div className="md:hidden">
+            <Select
+              value={activeSection}
+              onValueChange={(section) => {
+                if (section) selectSection(section)
+              }}
+            >
+              <SelectTrigger aria-label="Settings section" className="w-full">
+                <SelectValue>
+                  {SETTINGS_SECTION_LABELS[activeSection]}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {NAV_ITEMS.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
           <nav
             aria-label="Settings menu"
-            className="flex flex-row gap-1 overflow-x-auto pb-1 pr-6 md:flex-col md:overflow-visible md:pr-0 md:pb-0"
+            className="hidden flex-col gap-1 md:flex"
           >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon
@@ -447,9 +517,9 @@ export function SettingsPanel({
                   key={item.id}
                   type="button"
                   aria-current={isActive ? "page" : undefined}
-                  onClick={() => setActiveSection(item.id)}
+                  onClick={() => selectSection(item.id)}
                   className={cn(
-                    "flex shrink-0 items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted hover:text-foreground md:w-full",
+                    "flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
                     isActive
                       ? "bg-accent font-medium text-accent-foreground md:border-l-2 md:border-primary"
                       : "text-muted-foreground"
@@ -461,13 +531,23 @@ export function SettingsPanel({
               )
             })}
           </nav>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-background to-transparent md:hidden"
-          />
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col gap-5">
+          {loadingError && (
+            <Alert>
+              <AlertTitle>Some settings could not be loaded</AlertTitle>
+              <AlertDescription>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadSettings()}
+                >
+                  Retry
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
           {/* TEAM & RBAC */}
           {activeSection === "team" && (
             <>
@@ -480,7 +560,11 @@ export function SettingsPanel({
                     <span>({members.length})</span>
                   )}
                 </h2>
-                <Button size="sm" onClick={() => setInviteOpen(true)}>
+                <Button
+                  size="sm"
+                  disabled={!canManageTeam}
+                  onClick={() => setInviteOpen(true)}
+                >
                   <UserPlusIcon data-icon="inline-start" />
                   Invite Member
                 </Button>
@@ -496,90 +580,99 @@ export function SettingsPanel({
                   </p>
                 </div>
               ) : (
-              <div className="overflow-x-auto border bg-card">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Member</TableHead>
-                      <TableHead>Role</TableHead>
-                      <TableHead>Joined</TableHead>
-                      <TableHead className="w-12" />
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {loading && members.length === 0 ? (
-                      <TableRowsSkeleton
-                        columns={["avatar", "badge", "mono", "action"]}
-                        rows={3}
-                      />
-                    ) : (
-                    members.map((m) => (
-                      <TableRow key={m.user_id}>
-                        <TableCell>
-                          <div className="flex items-center gap-2.5">
-                            <Avatar className="size-7">
-                              <AvatarFallback className="text-xs font-medium">
-                                {initialsFrom(m.display_name, m.email)}
-                              </AvatarFallback>
-                            </Avatar>
-                            <div className="flex min-w-0 flex-col">
-                              <span className="truncate font-medium">
-                                {m.display_name}
-                              </span>
-                              <span className="truncate font-mono text-xs text-muted-foreground">
-                                {m.email}
-                              </span>
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {m.role === "owner" ? (
-                            <Badge variant="outline">Owner</Badge>
-                          ) : (
-                            <Select
-                              value={m.role}
-                              onValueChange={(nextRole) => {
-                                if (nextRole && nextRole !== m.role) {
-                                  void handleUpdateRole(m, nextRole)
-                                }
-                              }}
-                            >
-                              <SelectTrigger size="sm" className="w-32">
-                                <SelectValue>{roleLabel(m.role)}</SelectValue>
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectGroup>
-                                  <SelectItem value="admin">Admin</SelectItem>
-                                  <SelectItem value="developer">
-                                    Developer
-                                  </SelectItem>
-                                  <SelectItem value="viewer">Viewer</SelectItem>
-                                </SelectGroup>
-                              </SelectContent>
-                            </Select>
-                          )}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                          {formatShortDate(m.joined_at)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {m.role !== "owner" && (
-                            <Button
-                              size="icon-xs"
-                              variant="ghost"
-                              aria-label={`Remove ${m.display_name}`}
-                              onClick={() => setRemoveMemberTarget(m)}
-                            >
-                              <Trash2Icon />
-                            </Button>
-                          )}
-                        </TableCell>
+                <div className="overflow-x-auto border bg-card">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Member</TableHead>
+                        <TableHead>Role</TableHead>
+                        <TableHead>Joined</TableHead>
+                        <TableHead className="w-12" />
                       </TableRow>
-                    ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
+                    </TableHeader>
+                    <TableBody>
+                      {loading && members.length === 0 ? (
+                        <TableRowsSkeleton
+                          columns={["avatar", "badge", "mono", "action"]}
+                          rows={3}
+                        />
+                      ) : (
+                        members.map((m) => (
+                          <TableRow key={m.user_id}>
+                            <TableCell>
+                              <div className="flex items-center gap-2.5">
+                                <Avatar className="size-7">
+                                  <AvatarFallback className="text-xs font-medium">
+                                    {initialsFrom(m.display_name, m.email)}
+                                  </AvatarFallback>
+                                </Avatar>
+                                <div className="flex min-w-0 flex-col">
+                                  <span className="truncate font-medium">
+                                    {m.display_name}
+                                  </span>
+                                  <span className="truncate font-mono text-xs text-muted-foreground">
+                                    {m.email}
+                                  </span>
+                                </div>
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              {m.role === "owner" || !canManageTeam ? (
+                                <Badge variant="outline">
+                                  {roleLabel(m.role)}
+                                </Badge>
+                              ) : (
+                                <Select
+                                  value={m.role}
+                                  onValueChange={(nextRole) => {
+                                    if (nextRole && nextRole !== m.role) {
+                                      void handleUpdateRole(m, nextRole)
+                                    }
+                                  }}
+                                >
+                                  <SelectTrigger size="sm" className="w-32">
+                                    <SelectValue>
+                                      {roleLabel(m.role)}
+                                    </SelectValue>
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectGroup>
+                                      <SelectItem value="admin">
+                                        Admin
+                                      </SelectItem>
+                                      <SelectItem value="developer">
+                                        Developer
+                                      </SelectItem>
+                                      <SelectItem value="viewer">
+                                        Viewer
+                                      </SelectItem>
+                                    </SelectGroup>
+                                  </SelectContent>
+                                </Select>
+                              )}
+                            </TableCell>
+                            <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                              {formatShortDate(m.joined_at)}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {m.role !== "owner" && (
+                                <Button
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  aria-label={`Remove ${m.display_name}`}
+                                  disabled={!canManageTeam}
+                                  onClick={() => setRemoveMemberTarget(m)}
+                                >
+                                  <Trash2Icon />
+                                </Button>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
               )}
 
               {invitations.length > 0 && (
@@ -635,7 +728,11 @@ export function SettingsPanel({
                 <h2 className="font-heading text-sm font-medium">
                   API Keys &amp; CLI
                 </h2>
-                <Button size="sm" onClick={() => setKeyOpen(true)}>
+                <Button
+                  size="sm"
+                  disabled={!canCreateKeys}
+                  onClick={() => setKeyOpen(true)}
+                >
                   <PlusIcon data-icon="inline-start" />
                   Create API Key
                 </Button>
@@ -643,8 +740,22 @@ export function SettingsPanel({
 
               {loading && apiKeys.length === 0 ? (
                 <TableCardSkeleton
-                  headers={["Name", "Prefix", "Role", "Last Used", "Status", ""]}
-                  columns={["text", "mono", "badge", "mono", "status", "action"]}
+                  headers={[
+                    "Name",
+                    "Prefix",
+                    "Role",
+                    "Last Used",
+                    "Status",
+                    "",
+                  ]}
+                  columns={[
+                    "text",
+                    "mono",
+                    "badge",
+                    "mono",
+                    "status",
+                    "action",
+                  ]}
                   rows={2}
                   label="Loading API keys…"
                 />
@@ -660,6 +771,7 @@ export function SettingsPanel({
                     <Button
                       size="sm"
                       variant="outline"
+                      disabled={!canCreateKeys}
                       onClick={() => setKeyOpen(true)}
                     >
                       <PlusIcon data-icon="inline-start" />
@@ -706,6 +818,7 @@ export function SettingsPanel({
                                 size="icon-xs"
                                 variant="ghost"
                                 aria-label={`Revoke ${k.name}`}
+                                disabled={!canManageTeam}
                                 onClick={() => setRevokeKeyTarget(k)}
                               >
                                 <Trash2Icon />
@@ -863,7 +976,9 @@ export function SettingsPanel({
           {activeSection === "registries" && <RegistriesSettingsSection />}
 
           {/* DOMAINS */}
-          {activeSection === "domains" && <DomainSetup />}
+          {activeSection === "domains" && (
+            <DomainSetup onDirtyChange={updateDomainDirty} />
+          )}
 
           {/* SYSTEM & VERSIONS */}
           {activeSection === "system" && (
@@ -939,6 +1054,36 @@ export function SettingsPanel({
       </Dialog>
 
       {/* Create API Key Modal */}
+      <AlertDialog
+        open={nextSection !== null}
+        onOpenChange={(open) => {
+          if (!open) setNextSection(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard unsaved domain changes?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Stay on Domains to save the current configuration, or discard the
+              draft to open another section.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (nextSection) setActiveSection(nextSection)
+                updateDomainDirty(false)
+                setNextSection(null)
+              }}
+            >
+              Discard changes
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <Dialog open={keyOpen} onOpenChange={setKeyOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>

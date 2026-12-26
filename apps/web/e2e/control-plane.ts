@@ -185,7 +185,7 @@ Bun.serve({
           : scenario === "viewer"
             ? { ...selected, role: "viewer" }
             : selected,
-      onboarding_completed: true,
+      onboarding_completed: scenario !== "onboarding",
     }
     const releaseList =
       empty || isLab
@@ -358,6 +358,21 @@ Bun.serve({
       "/api-keys": { keys: [] },
       "/audit-logs": { events: [] },
       "/github/connections": { connections: [] },
+      "/domains/settings": {
+        workspace_id: workspace.id,
+        panel_domain: "panel.example.test",
+        panel_url: null,
+        panel_auto_https: true,
+        panel_web_port: 3000,
+        panel_api_port: 8080,
+        wildcard_domain: "example.test",
+        wildcard_auto_https: true,
+        server_public_ip: "192.0.2.10",
+        origin_cert_configured: false,
+        origin_cert_domains: [],
+        origin_cert_fingerprint: null,
+        updated_at: date,
+      },
       "/system/updates": { update_available: false },
     }
     const deployment = releaseList.find(
