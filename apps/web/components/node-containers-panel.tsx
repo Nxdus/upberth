@@ -13,13 +13,15 @@ import {
   HardDriveIcon,
   LayersIcon,
   LockIcon,
+  MoreHorizontalIcon,
   PlayIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   ScrollTextIcon,
-  ShieldIcon,
+  SearchIcon,
   SquareIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react"
 
 import { TableCardSkeleton } from "@/components/loading-states"
@@ -35,14 +37,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
@@ -53,14 +47,46 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
   Empty,
+  EmptyContent,
+  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group"
 import { Label } from "@/components/ui/label"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet"
 import { Spinner } from "@/components/ui/spinner"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import {
   fetchNodeContainers,
@@ -83,13 +109,19 @@ interface RemoveDialogState {
   sharedVolumes: string[]
 }
 
-function formatPorts(c: NodeContainerItem): string[] {
+function formatCompactPorts(c: NodeContainerItem): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   for (const p of c.ports) {
     if (p.host_port == null) continue
-    const ip = p.host_ip && p.host_ip !== "0.0.0.0" ? `${p.host_ip}:` : ""
-    const label = `${ip}${p.host_port}→${p.container_port}/${p.protocol}`
+    const isWildcard =
+      !p.host_ip ||
+      p.host_ip === "0.0.0.0" ||
+      p.host_ip === "::" ||
+      p.host_ip === "[::]"
+    const hostPrefix = isWildcard ? ":" : `${p.host_ip}:`
+    const protoSuffix = p.protocol === "tcp" ? "" : `/${p.protocol}`
+    const label = `${hostPrefix}${p.host_port}${protoSuffix}`
     if (!seen.has(label)) {
       seen.add(label)
       out.push(label)
@@ -98,12 +130,63 @@ function formatPorts(c: NodeContainerItem): string[] {
   return out
 }
 
+function formatDetailedPorts(c: NodeContainerItem): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const p of c.ports) {
+    if (p.host_port == null) continue
+    const ip =
+      p.host_ip === "::"
+        ? "[::]:"
+        : p.host_ip && p.host_ip !== "0.0.0.0"
+          ? `${p.host_ip}:`
+          : ""
+    const label = `${ip}${p.host_port} → ${p.container_port}/${p.protocol}`
+    if (!seen.has(label)) {
+      seen.add(label)
+      out.push(label)
+    }
+  }
+  return out
+}
+
+function formatMountSummary(c: NodeContainerItem): string {
+  let volumes = 0
+  let binds = 0
+  let others = 0
+  for (const m of c.mounts) {
+    if (m.mount_type === "volume") volumes++
+    else if (m.mount_type === "bind") binds++
+    else others++
+  }
+  const parts: string[] = []
+  if (volumes > 0) parts.push(`${volumes} vol${volumes === 1 ? "" : "s"}`)
+  if (binds > 0) parts.push(`${binds} bind${binds === 1 ? "" : "s"}`)
+  if (others > 0) parts.push(`${others} mount${others === 1 ? "" : "s"}`)
+  return parts.join(", ")
+}
+
 function containerStatusKind(c: NodeContainerItem): string {
   if (c.health === "healthy") return "healthy"
   if (c.health === "unhealthy") return "failed"
   if (c.state === "running") return "running"
   if (c.state === "restarting") return "building"
   return "offline"
+}
+
+function matchesQuery(c: NodeContainerItem, query: string): boolean {
+  if (!query) return true
+  const needle = query.toLowerCase()
+  const fields = [
+    c.name,
+    c.image,
+    c.compose_project ?? "",
+    c.compose_service ?? "",
+    c.owner_name ?? "",
+    c.category,
+    ...c.ports.map((p) => `${p.host_port ?? ""}:${p.container_port}`),
+  ]
+  return fields.some((value) => value.toLowerCase().includes(needle))
 }
 
 export function NodeContainersPanel({
@@ -127,8 +210,10 @@ export function NodeContainersPanel({
   const [loadError, setLoadError] = React.useState<string | null>(null)
   const [refreshing, setRefreshing] = React.useState(false)
   const [filter, setFilter] = React.useState<FilterTab>("all")
+  const [search, setSearch] = React.useState("")
   const [busyKey, setBusyKey] = React.useState<string | null>(null)
   const [coreExpanded, setCoreExpanded] = React.useState(false)
+  const [selectedId, setSelectedId] = React.useState<string | null>(null)
 
   const [logsOpen, setLogsOpen] = React.useState(false)
   const [logsContainer, setLogsContainer] = React.useState<string | null>(null)
@@ -140,6 +225,11 @@ export function NodeContainersPanel({
     React.useState<RemoveDialogState | null>(null)
   const [removeVolumes, setRemoveVolumes] = React.useState(false)
   const [removing, setRemoving] = React.useState(false)
+
+  const selectedContainer = React.useMemo(
+    () => containers.find((c) => c.id === selectedId) ?? null,
+    [containers, selectedId]
+  )
 
   const loadContainers = React.useCallback(async () => {
     if (!nodeOnline) {
@@ -318,6 +408,12 @@ export function NodeContainersPanel({
           title: "Removal completed",
           description: parts.join(" · "),
         })
+        if (
+          selectedId &&
+          removeDialog.containers.some((c) => c.id === selectedId)
+        ) {
+          setSelectedId(null)
+        }
         setRemoveDialog(null)
       }
       await loadContainers()
@@ -332,33 +428,45 @@ export function NodeContainersPanel({
     }
   }
 
-  const unmanaged = containers.filter(
+  const trimmedQuery = search.trim()
+  const filteredContainers = React.useMemo(
+    () => containers.filter((c) => matchesQuery(c, trimmedQuery)),
+    [containers, trimmedQuery]
+  )
+
+  const unmanaged = filteredContainers.filter(
     (c) => c.category === "orphaned" || c.category === "external"
   )
-  const managed = containers.filter((c) => c.category === "managed")
-  const otherWorkspace = containers.filter(
+  const managed = filteredContainers.filter((c) => c.category === "managed")
+  const otherWorkspace = filteredContainers.filter(
     (c) => c.category === "other_workspace"
   )
-  const core = containers.filter((c) => c.category === "upberth_core")
+  const core = filteredContainers.filter((c) => c.category === "upberth_core")
 
-  const unmanagedStacks = React.useMemo(() => {
+  // Only show a stack group header when a Compose project has >= 2 containers.
+  const unmanagedLayout = React.useMemo(() => {
     const groups = new Map<string, NodeContainerItem[]>()
-    const standalone: NodeContainerItem[] = []
+    const singles: NodeContainerItem[] = []
     for (const c of unmanaged) {
       if (c.compose_project) {
         const arr = groups.get(c.compose_project) ?? []
         arr.push(c)
         groups.set(c.compose_project, arr)
       } else {
-        standalone.push(c)
+        singles.push(c)
       }
     }
-    return {
-      stacks: Array.from(groups.entries()).sort(([a], [b]) =>
-        a.localeCompare(b)
-      ),
-      standalone,
+    const multiStacks: Array<[string, NodeContainerItem[]]> = []
+    for (const [project, items] of groups.entries()) {
+      if (items.length >= 2) {
+        multiStacks.push([project, items])
+      } else {
+        singles.push(...items)
+      }
     }
+    multiStacks.sort(([a], [b]) => a.localeCompare(b))
+    singles.sort((a, b) => a.name.localeCompare(b.name))
+    return { multiStacks, singles }
   }, [unmanaged])
 
   const managedGroups = React.useMemo(() => {
@@ -390,194 +498,265 @@ export function NodeContainersPanel({
     )
   }, [managed])
 
-  function renderContainerRow(c: NodeContainerItem, allowMutations: boolean) {
-    const ports = formatPorts(c)
+  function getOwnerHref(c: NodeContainerItem): string | null {
+    if (c.owner_type === "application" && c.owner_id) {
+      return appsProjectMap?.[c.owner_id]
+        ? `/applications/${appsProjectMap[c.owner_id]}/${c.owner_id}`
+        : "/deployments"
+    }
+    if (c.owner_type === "service" && c.owner_id) {
+      return `/services/${c.owner_id}`
+    }
+    return null
+  }
+
+  function renderCategoryBadge(c: NodeContainerItem) {
+    if (c.category === "orphaned") {
+      return (
+        <Badge
+          variant="outline"
+          className="border-amber-500/40 px-1.5 py-0 text-[10px] font-medium text-amber-600 dark:text-amber-400"
+        >
+          Orphaned
+        </Badge>
+      )
+    }
+    if (c.category === "external") {
+      return (
+        <Badge
+          variant="secondary"
+          className="px-1.5 py-0 text-[10px] font-medium"
+        >
+          External
+        </Badge>
+      )
+    }
+    if (c.category === "upberth_core") {
+      return (
+        <Badge
+          variant="outline"
+          className="px-1.5 py-0 text-[10px] font-medium text-muted-foreground"
+        >
+          Core
+        </Badge>
+      )
+    }
+    if (c.category === "other_workspace") {
+      return (
+        <Badge
+          variant="outline"
+          className="gap-1 px-1.5 py-0 text-[10px] font-medium text-muted-foreground"
+        >
+          <LockIcon className="size-2.5" />
+          Other WS
+        </Badge>
+      )
+    }
+    return null
+  }
+
+  function renderTableRow(c: NodeContainerItem, allowMutations: boolean) {
+    const ports = formatCompactPorts(c)
+    const mountSummary = formatMountSummary(c)
     const isRunning = c.state === "running"
     const isBusy = busyKey?.startsWith(`c:${c.name}:`) ?? false
-    const conflictSet = new Set(c.conflicts.map((x) => x.value))
+    const hasConflict = c.conflicts.length > 0
 
     return (
-      <div
-        key={c.id}
-        className="flex flex-col gap-2 border-t px-4 py-3 first:border-t-0 lg:flex-row lg:items-start lg:justify-between"
-      >
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate font-mono text-sm font-medium">
+      <TableRow key={c.id} className="group">
+        <TableCell className="min-w-0 max-w-[260px]">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedId(c.id)}
+              className="truncate text-left font-mono text-[13px] font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:underline"
+            >
               {c.name}
-            </span>
-            <StatusIndicator
-              status={containerStatusKind(c)}
-              label={c.status}
-            />
-            {c.category === "orphaned" && (
-              <Badge variant="outline" className="border-amber-500/40 text-amber-600 dark:text-amber-400">
-                Orphaned
-              </Badge>
-            )}
-            {c.category === "external" && (
-              <Badge variant="secondary">External</Badge>
-            )}
-            {c.category === "upberth_core" && (
-              <Badge variant="outline">
-                <ShieldIcon className="mr-1 size-3" />
-                Protected
-              </Badge>
+            </button>
+            {renderCategoryBadge(c)}
+            {hasConflict && (
+              <span
+                title={`Conflict: ${c.conflicts.map((x) => x.value).join(", ")}`}
+                className="inline-flex shrink-0 items-center text-amber-500"
+              >
+                <AlertTriangleIcon className="size-3.5" />
+              </span>
             )}
           </div>
-
-          {c.image && (
-            <span className="truncate font-mono text-xs text-muted-foreground">
-              {c.image}
-            </span>
+          {c.compose_project && (
+            <p className="truncate text-[11px] text-muted-foreground">
+              {c.compose_project}
+              {c.compose_service ? ` / ${c.compose_service}` : ""}
+            </p>
           )}
+        </TableCell>
 
-          {(ports.length > 0 || c.mounts.length > 0) && (
-            <div className="flex flex-wrap gap-1.5 pt-0.5">
-              {ports.map((p) => {
-                const rawPort = p.split("→")[0].split(":").pop()
-                const isConflict = Array.from(conflictSet).some(
-                  (v) => rawPort && v.startsWith(`${rawPort}/`)
-                )
-                return (
-                  <Badge
-                    key={p}
-                    variant={isConflict ? "destructive" : "secondary"}
-                    className="font-mono text-[11px] font-normal"
-                  >
-                    {isConflict && (
-                      <AlertTriangleIcon className="mr-1 size-3" />
-                    )}
-                    {p}
-                  </Badge>
-                )
-              })}
-              {c.mounts.map((m, i) => {
-                const isBind = m.mount_type === "bind"
-                const normalized =
-                  m.source.length > 1
-                    ? m.source.replace(/\/+$/, "")
-                    : m.source
-                const isConflict = isBind && conflictSet.has(normalized)
-                const label =
-                  isBind && m.source
-                    ? `${m.source} → ${m.destination}`
-                    : m.name
-                      ? `vol:${m.name} → ${m.destination}`
-                      : `${m.mount_type} → ${m.destination}`
-                return (
-                  <Badge
-                    key={`${m.destination}-${i}`}
-                    variant={isConflict ? "destructive" : "outline"}
-                    className="max-w-full truncate font-mono text-[11px] font-normal"
-                    title={label}
-                  >
-                    {isConflict ? (
-                      <AlertTriangleIcon className="mr-1 size-3 shrink-0" />
-                    ) : (
-                      <HardDriveIcon className="mr-1 size-3 shrink-0" />
-                    )}
-                    <span className="truncate">{label}</span>
-                  </Badge>
-                )
-              })}
-            </div>
-          )}
-        </div>
+        <TableCell className="whitespace-nowrap">
+          <StatusIndicator status={containerStatusKind(c)} label={c.status} />
+        </TableCell>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          {c.category !== "other_workspace" && (
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => void openLogs(c.name)}
+        <TableCell className="max-w-[200px] truncate font-mono text-xs text-muted-foreground">
+          {c.image}
+        </TableCell>
+
+        <TableCell className="whitespace-nowrap">
+          {ports.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setSelectedId(c.id)}
+              className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              <ScrollTextIcon data-icon="inline-start" />
-              Logs
-            </Button>
-          )}
-          {allowMutations && canManage && (
-            <>
-              {isRunning ? (
-                <>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={isBusy}
-                    onClick={() =>
-                      void handleQuickAction(
-                        { kind: "container", container_name: c.name },
-                        "restart",
-                        c.name
-                      )
-                    }
-                  >
-                    {busyKey === `c:${c.name}:restart` ? (
-                      <Spinner data-icon="inline-start" />
-                    ) : (
-                      <RotateCcwIcon data-icon="inline-start" />
-                    )}
-                    Restart
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={isBusy}
-                    onClick={() =>
-                      void handleQuickAction(
-                        { kind: "container", container_name: c.name },
-                        "stop",
-                        c.name
-                      )
-                    }
-                  >
-                    {busyKey === `c:${c.name}:stop` ? (
-                      <Spinner data-icon="inline-start" />
-                    ) : (
-                      <SquareIcon data-icon="inline-start" />
-                    )}
-                    Stop
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={isBusy}
-                  onClick={() =>
-                    void handleQuickAction(
-                      { kind: "container", container_name: c.name },
-                      "start",
-                      c.name
-                    )
-                  }
-                >
-                  {busyKey === `c:${c.name}:start` ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <PlayIcon data-icon="inline-start" />
-                  )}
-                  Start
-                </Button>
+              <span>{ports[0]}</span>
+              {ports.length > 1 && (
+                <span className="text-[10px] opacity-70">
+                  +{ports.length - 1}
+                </span>
               )}
+            </button>
+          ) : (
+            <span className="text-xs text-muted-foreground/60">—</span>
+          )}
+        </TableCell>
+
+        <TableCell className="whitespace-nowrap">
+          {mountSummary ? (
+            <button
+              type="button"
+              onClick={() => setSelectedId(c.id)}
+              className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <HardDriveIcon className="size-3 shrink-0 opacity-70" />
+              <span>{mountSummary}</span>
+            </button>
+          ) : (
+            <span className="text-xs text-muted-foreground/60">—</span>
+          )}
+        </TableCell>
+
+        <TableCell className="text-right whitespace-nowrap">
+          <div className="inline-flex items-center justify-end gap-1">
+            {c.category !== "other_workspace" && (
               <Button
                 size="xs"
-                variant="destructive"
+                variant="ghost"
                 disabled={isBusy}
-                onClick={() =>
-                  promptRemove(
-                    { kind: "container", container_name: c.name },
-                    c.name,
-                    [c]
-                  )
-                }
+                onClick={() => void openLogs(c.name)}
+                className="text-muted-foreground hover:text-foreground"
               >
-                <Trash2Icon data-icon="inline-start" />
-                Remove
+                <ScrollTextIcon data-icon="inline-start" />
+                Logs
               </Button>
-            </>
-          )}
-        </div>
+            )}
+            {allowMutations && canManage && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={isBusy}
+                      aria-label={`Actions for ${c.name}`}
+                    />
+                  }
+                >
+                  {isBusy ? (
+                    <Spinner className="size-3.5" />
+                  ) : (
+                    <MoreHorizontalIcon className="size-3.5" />
+                  )}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem onClick={() => setSelectedId(c.id)}>
+                      <BoxIcon />
+                      Inspect details
+                    </DropdownMenuItem>
+                    {isRunning ? (
+                      <>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            void handleQuickAction(
+                              { kind: "container", container_name: c.name },
+                              "restart",
+                              c.name
+                            )
+                          }
+                        >
+                          <RotateCcwIcon />
+                          Restart
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            void handleQuickAction(
+                              { kind: "container", container_name: c.name },
+                              "stop",
+                              c.name
+                            )
+                          }
+                        >
+                          <SquareIcon />
+                          Stop
+                        </DropdownMenuItem>
+                      </>
+                    ) : (
+                      <DropdownMenuItem
+                        onClick={() =>
+                          void handleQuickAction(
+                            { kind: "container", container_name: c.name },
+                            "start",
+                            c.name
+                          )
+                        }
+                      >
+                        <PlayIcon />
+                        Start
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() =>
+                      promptRemove(
+                        { kind: "container", container_name: c.name },
+                        c.name,
+                        [c]
+                      )
+                    }
+                  >
+                    <Trash2Icon />
+                    Remove
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        </TableCell>
+      </TableRow>
+    )
+  }
+
+  function renderContainerTable(
+    items: NodeContainerItem[],
+    allowMutations: boolean
+  ) {
+    return (
+      <div className="overflow-hidden rounded-lg border bg-card">
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead>Container</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Image</TableHead>
+              <TableHead>Ports</TableHead>
+              <TableHead>Mounts</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((c) => renderTableRow(c, allowMutations))}
+          </TableBody>
+        </Table>
       </div>
     )
   }
@@ -589,7 +768,9 @@ export function NodeContainersPanel({
           <EmptyMedia variant="icon">
             <BoxIcon />
           </EmptyMedia>
-          <EmptyTitle>Node is offline — cannot inspect Docker containers</EmptyTitle>
+          <EmptyTitle>
+            Node is offline — cannot inspect Docker containers
+          </EmptyTitle>
         </EmptyHeader>
       </Empty>
     )
@@ -598,8 +779,8 @@ export function NodeContainersPanel({
   if (loadState === "loading") {
     return (
       <TableCardSkeleton
-        headers={["Container", "Status", "Ports / Mounts", "Actions"]}
-        columns={["text", "badge", "mono", "action"]}
+        headers={["Container", "Status", "Image", "Ports", "Mounts", "Actions"]}
+        columns={["text", "status", "mono", "mono", "short", "action"]}
         rows={4}
         label="Loading host containers"
       />
@@ -610,47 +791,109 @@ export function NodeContainersPanel({
   const showManaged = filter === "all" || filter === "managed"
   const showCore = filter === "all" || filter === "core"
 
+  const visibleCount =
+    (showUnmanaged ? unmanaged.length : 0) +
+    (showManaged ? managed.length : 0) +
+    (filter === "all" ? otherWorkspace.length : 0) +
+    (showCore ? core.length : 0)
+
+  const filterTabs: Array<[FilterTab, string, number]> = [
+    ["all", "All", filteredContainers.length],
+    ["unmanaged", "Unmanaged", unmanaged.length],
+    ["managed", "Managed", managed.length],
+    ["core", "Core", core.length],
+  ]
+
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ["all", `All (${containers.length})`],
-              ["unmanaged", `Unmanaged (${unmanaged.length})`],
-              ["managed", `Managed (${managed.length})`],
-              ["core", `Core (${core.length})`],
-            ] as const
-          ).map(([value, label]) => (
-            <Button
-              key={value}
-              size="xs"
-              variant={filter === value ? "default" : "outline"}
-              onClick={() => setFilter(value)}
-            >
-              {label}
-            </Button>
-          ))}
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div
+          role="group"
+          aria-label="Container categories"
+          className="flex flex-wrap items-center gap-1"
+        >
+          {filterTabs.map(([id, label, count], index) => {
+            const active = filter === id
+            return (
+              <React.Fragment key={id}>
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setFilter(id)}
+                  className={
+                    active
+                      ? "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-foreground px-2.5 text-xs font-medium text-background shadow-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+                      : "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-muted/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  }
+                >
+                  <span>{label}</span>
+                  <span
+                    className={
+                      active
+                        ? "rounded-sm bg-background/15 px-1 py-px text-[10px] leading-none font-medium tabular-nums text-background/85"
+                        : "text-[11px] leading-none tabular-nums text-muted-foreground/65"
+                    }
+                  >
+                    {count}
+                  </span>
+                </button>
+                {index === 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="mx-1 h-4 w-px shrink-0 bg-border"
+                  />
+                )}
+              </React.Fragment>
+            )
+          })}
         </div>
 
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={refreshing}
-          onClick={() => void loadContainers()}
-        >
-          {refreshing ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <RefreshCwIcon data-icon="inline-start" />
-          )}
-          Refresh
-        </Button>
+        <div className="flex items-center gap-2">
+          <InputGroup className="h-8 w-full sm:w-56">
+            <InputGroupAddon>
+              <SearchIcon className="size-3.5" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="text"
+              aria-label="Search containers"
+              placeholder="Search containers…"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="text-xs"
+            />
+            {search && (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label="Clear search"
+                  onClick={() => setSearch("")}
+                >
+                  <XIcon />
+                </InputGroupButton>
+              </InputGroupAddon>
+            )}
+          </InputGroup>
+
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={refreshing}
+            onClick={() => void loadContainers()}
+            className="h-8 shrink-0"
+          >
+            {refreshing ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <RefreshCwIcon data-icon="inline-start" />
+            )}
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {loadError && (
         <Alert variant="destructive">
-          <AlertTriangleIcon />
+          <AlertTriangleIcon className="size-4" />
           <AlertTitle>Failed to load host containers</AlertTitle>
           <AlertDescription>{loadError}</AlertDescription>
         </Alert>
@@ -658,14 +901,17 @@ export function NodeContainersPanel({
 
       {conflicts.length > 0 && (
         <Alert className="border-amber-500/40 bg-amber-500/5">
-          <AlertTriangleIcon className="text-amber-600 dark:text-amber-400" />
-          <AlertTitle>Host mount or port conflict detected</AlertTitle>
-          <AlertDescription>
-            <ul className="mt-1 space-y-1 text-xs">
+          <AlertTriangleIcon className="size-4 text-amber-600 dark:text-amber-400" />
+          <AlertTitle className="text-amber-700 dark:text-amber-300">
+            Detected {conflicts.length} host conflict
+            {conflicts.length === 1 ? "" : "s"}
+          </AlertTitle>
+          <AlertDescription className="text-xs">
+            <ul className="mt-1 space-y-0.5">
               {conflicts.map((conf) => (
                 <li key={`${conf.kind}:${conf.value}`}>
-                  <span className="font-mono font-medium">{conf.value}</span>{" "}
-                  ({conf.kind === "bind_mount" ? "bind mount" : "host port"})
+                  <span className="font-mono font-medium">{conf.value}</span> (
+                  {conf.kind === "bind_mount" ? "bind mount" : "host port"})
                   shared by{" "}
                   <span className="font-mono">
                     {conf.containers.join(", ")}
@@ -677,205 +923,187 @@ export function NodeContainersPanel({
         </Alert>
       )}
 
-      {showUnmanaged && (
+      {!loadError && visibleCount === 0 && (
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <BoxIcon />
+            </EmptyMedia>
+            <EmptyTitle>No containers found</EmptyTitle>
+            <EmptyDescription>
+              {trimmedQuery
+                ? "Try another search query or clear filters."
+                : filter === "managed"
+                  ? "No active Upberth-managed containers on this node."
+                  : filter === "unmanaged"
+                    ? "No unmanaged or orphaned containers on this node."
+                    : "No Docker containers detected on this node."}
+            </EmptyDescription>
+          </EmptyHeader>
+          {(trimmedQuery || filter !== "all") && (
+            <EmptyContent>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSearch("")
+                  setFilter("all")
+                }}
+              >
+                Clear filters
+              </Button>
+            </EmptyContent>
+          )}
+        </Empty>
+      )}
+
+      {showUnmanaged && unmanaged.length > 0 && (
         <div className="flex flex-col gap-3">
           <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
             Unmanaged / Orphaned ({unmanaged.length})
           </h3>
-          {unmanaged.length === 0 ? (
-            <Card size="sm">
-              <CardContent className="py-4 text-sm text-muted-foreground">
-                No unmanaged or orphaned containers found on this node.
-              </CardContent>
-            </Card>
-          ) : (
-            <>
-              {unmanagedStacks.stacks.map(([project, stackItems]) => {
-                const allOrphaned = stackItems.every(
-                  (c) => c.category === "orphaned"
-                )
-                const stackBusy = busyKey?.startsWith(`p:${project}:`) ?? false
-                return (
-                  <Card key={project} size="sm">
-                    <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 pb-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <LayersIcon className="size-4 text-muted-foreground" />
-                        <CardTitle className="font-mono text-sm">
-                          {project}
-                        </CardTitle>
-                        <Badge variant="secondary">
-                          {stackItems.length} container
-                          {stackItems.length === 1 ? "" : "s"}
-                        </Badge>
-                        {allOrphaned && (
-                          <Badge
-                            variant="outline"
-                            className="border-amber-500/40 text-amber-600 dark:text-amber-400"
-                          >
-                            Orphaned Stack
-                          </Badge>
-                        )}
-                      </div>
-                      {canManage && (
-                        <CardAction className="flex items-center gap-1.5">
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={stackBusy}
-                            onClick={() =>
-                              void handleQuickAction(
-                                {
-                                  kind: "compose_project",
-                                  project_name: project,
-                                },
-                                "stop",
-                                project
-                              )
-                            }
-                          >
-                            {busyKey === `p:${project}:stop` ? (
-                              <Spinner data-icon="inline-start" />
-                            ) : (
-                              <SquareIcon data-icon="inline-start" />
-                            )}
-                            Stop all
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant="destructive"
-                            disabled={stackBusy}
-                            onClick={() =>
-                              promptRemove(
-                                {
-                                  kind: "compose_project",
-                                  project_name: project,
-                                },
-                                `Compose stack ${project}`,
-                                stackItems
-                              )
-                            }
-                          >
-                            <Trash2Icon data-icon="inline-start" />
-                            Remove stack
-                          </Button>
-                        </CardAction>
-                      )}
-                    </CardHeader>
-                    <CardContent className="p-0">
-                      {stackItems.map((c) => renderContainerRow(c, true))}
-                    </CardContent>
-                  </Card>
-                )
-              })}
 
-              {unmanagedStacks.standalone.length > 0 && (
-                <Card size="sm">
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-sm">
-                      Standalone containers
-                    </CardTitle>
-                    <CardDescription>
-                      Containers not belonging to a Compose project
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="p-0">
-                    {unmanagedStacks.standalone.map((c) =>
-                      renderContainerRow(c, true)
+          {unmanagedLayout.multiStacks.map(([project, stackItems]) => {
+            const allOrphaned = stackItems.every(
+              (c) => c.category === "orphaned"
+            )
+            const stackBusy = busyKey?.startsWith(`p:${project}:`) ?? false
+            return (
+              <div key={project} className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <div className="flex items-center gap-2">
+                    <LayersIcon className="size-3.5 text-muted-foreground" />
+                    <span className="font-mono text-xs font-semibold">
+                      {project}
+                    </span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {stackItems.length} containers
+                    </span>
+                    {allOrphaned && (
+                      <Badge
+                        variant="outline"
+                        className="border-amber-500/40 px-1.5 py-0 text-[10px] text-amber-600 dark:text-amber-400"
+                      >
+                        Orphaned Stack
+                      </Badge>
                     )}
-                  </CardContent>
-                </Card>
-              )}
-            </>
-          )}
+                  </div>
+                  {canManage && (
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={stackBusy}
+                        onClick={() =>
+                          void handleQuickAction(
+                            {
+                              kind: "compose_project",
+                              project_name: project,
+                            },
+                            "stop",
+                            project
+                          )
+                        }
+                      >
+                        {busyKey === `p:${project}:stop` ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <SquareIcon data-icon="inline-start" />
+                        )}
+                        Stop all
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={stackBusy}
+                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        onClick={() =>
+                          promptRemove(
+                            {
+                              kind: "compose_project",
+                              project_name: project,
+                            },
+                            `Compose stack ${project}`,
+                            stackItems
+                          )
+                        }
+                      >
+                        <Trash2Icon data-icon="inline-start" />
+                        Remove stack
+                      </Button>
+                    </div>
+                  )}
+                </div>
+                {renderContainerTable(stackItems, true)}
+              </div>
+            )
+          })}
+
+          {unmanagedLayout.singles.length > 0 &&
+            renderContainerTable(unmanagedLayout.singles, true)}
         </div>
       )}
 
-      {showManaged && (
+      {showManaged && managedGroups.length > 0 && (
         <div className="flex flex-col gap-3">
           <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
             Managed ({managed.length})
           </h3>
-          {managedGroups.length === 0 ? (
-            <Card size="sm">
-              <CardContent className="py-4 text-sm text-muted-foreground">
-                No active Upberth-managed containers on this node.
-              </CardContent>
-            </Card>
-          ) : (
-            managedGroups.map((group) => {
-              const href =
-                group.ownerType === "application" && group.ownerId
-                  ? appsProjectMap?.[group.ownerId]
-                    ? `/applications/${appsProjectMap[group.ownerId]}/${group.ownerId}`
-                    : "/deployments"
-                  : group.ownerType === "service" && group.ownerId
-                    ? `/services/${group.ownerId}`
-                    : null
-              return (
-                <Card
-                  key={`${group.ownerType}-${group.ownerId ?? group.ownerName}`}
-                  size="sm"
-                >
-                  <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 pb-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <FolderGit2Icon className="size-4 text-muted-foreground" />
-                      <CardTitle className="text-sm">
-                        {group.ownerName}
-                      </CardTitle>
-                      <Badge variant="secondary">
-                        {group.ownerType === "service" ? "Service" : "App"}
-                      </Badge>
-                    </div>
-                    {href && (
-                      <Link
-                        href={href}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                      >
-                        Open {group.ownerType === "service" ? "service" : "app"}
-                        <ExternalLinkIcon className="size-3" />
-                      </Link>
-                    )}
-                  </CardHeader>
-                  <CardContent className="p-0">
-                    {group.items.map((c) => renderContainerRow(c, false))}
-                  </CardContent>
-                </Card>
-              )
-            })
-          )}
+          {managedGroups.map((group) => {
+            const href =
+              group.ownerType === "application" && group.ownerId
+                ? appsProjectMap?.[group.ownerId]
+                  ? `/applications/${appsProjectMap[group.ownerId]}/${group.ownerId}`
+                  : "/deployments"
+                : group.ownerType === "service" && group.ownerId
+                  ? `/services/${group.ownerId}`
+                  : null
+            return (
+              <div
+                key={`${group.ownerType}-${group.ownerId ?? group.ownerName}`}
+                className="flex flex-col gap-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <div className="flex items-center gap-2">
+                    <FolderGit2Icon className="size-3.5 text-muted-foreground" />
+                    <span className="text-xs font-semibold">
+                      {group.ownerName}
+                    </span>
+                    <Badge
+                      variant="secondary"
+                      className="px-1.5 py-0 text-[10px]"
+                    >
+                      {group.ownerType === "service" ? "Service" : "App"}
+                    </Badge>
+                  </div>
+                  {href && (
+                    <Link
+                      href={href}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                    >
+                      Open {group.ownerType === "service" ? "service" : "app"}
+                      <ExternalLinkIcon className="size-3" />
+                    </Link>
+                  )}
+                </div>
+                {renderContainerTable(group.items, false)}
+              </div>
+            )
+          })}
         </div>
       )}
 
       {filter === "all" && otherWorkspace.length > 0 && (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2">
           <h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
             Other Workspace ({otherWorkspace.length})
           </h3>
-          <Card size="sm">
-            <CardContent className="p-0">
-              {otherWorkspace.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex items-center justify-between border-t px-4 py-3 first:border-t-0"
-                >
-                  <div className="flex items-center gap-2">
-                    <LockIcon className="size-3.5 text-muted-foreground" />
-                    <span className="font-mono text-sm">{c.name}</span>
-                    <StatusIndicator
-                      status={containerStatusKind(c)}
-                      label={c.status}
-                    />
-                  </div>
-                  <Badge variant="outline">Protected (Other Workspace)</Badge>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
+          {renderContainerTable(otherWorkspace, false)}
         </div>
       )}
 
       {showCore && core.length > 0 && (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2">
           <button
             type="button"
             onClick={() => setCoreExpanded((v) => !v)}
@@ -890,15 +1118,307 @@ export function NodeContainersPanel({
             )}
             Upberth Core ({core.length} · protected)
           </button>
-          {(coreExpanded || filter === "core") && (
-            <Card size="sm">
-              <CardContent className="p-0">
-                {core.map((c) => renderContainerRow(c, false))}
-              </CardContent>
-            </Card>
-          )}
+          {(coreExpanded || filter === "core") &&
+            renderContainerTable(core, false)}
         </div>
       )}
+
+      <Sheet
+        open={Boolean(selectedContainer)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedId(null)
+        }}
+      >
+        <SheetContent side="right" className="sm:max-w-md">
+          {selectedContainer && (
+            <>
+              <SheetHeader className="border-b pb-4">
+                <div className="flex flex-wrap items-center gap-2 pr-6">
+                  <SheetTitle className="font-mono text-sm">
+                    {selectedContainer.name}
+                  </SheetTitle>
+                  {renderCategoryBadge(selectedContainer)}
+                </div>
+                <SheetDescription className="flex items-center gap-2">
+                  <StatusIndicator
+                    status={containerStatusKind(selectedContainer)}
+                    label={selectedContainer.status}
+                  />
+                </SheetDescription>
+              </SheetHeader>
+
+              <ScrollArea className="flex-1 px-4">
+                <dl className="flex flex-col gap-4 py-4 text-xs">
+                  <div className="flex flex-col gap-1">
+                    <dt className="font-medium text-muted-foreground">
+                      Container ID
+                    </dt>
+                    <dd className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 font-mono">
+                      <span className="truncate">{selectedContainer.id}</span>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label="Copy container ID"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(
+                            selectedContainer.id
+                          )
+                          toast.add({
+                            type: "success",
+                            title: "Container ID copied",
+                          })
+                        }}
+                      >
+                        <CopyIcon className="size-3" />
+                      </Button>
+                    </dd>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <dt className="font-medium text-muted-foreground">Image</dt>
+                    <dd className="font-mono break-all">
+                      {selectedContainer.image}
+                    </dd>
+                  </div>
+
+                  {(selectedContainer.compose_project ||
+                    selectedContainer.compose_service) && (
+                    <div className="flex flex-col gap-1">
+                      <dt className="font-medium text-muted-foreground">
+                        Compose
+                      </dt>
+                      <dd className="font-mono">
+                        {selectedContainer.compose_project ?? "—"}
+                        {selectedContainer.compose_service
+                          ? ` / ${selectedContainer.compose_service}`
+                          : ""}
+                      </dd>
+                    </div>
+                  )}
+
+                  {selectedContainer.owner_name && (
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <dt className="font-medium text-muted-foreground">
+                          Owner
+                        </dt>
+                        <dd className="mt-0.5 font-medium">
+                          {selectedContainer.owner_name}
+                        </dd>
+                      </div>
+                      {getOwnerHref(selectedContainer) && (
+                        <Link
+                          href={getOwnerHref(selectedContainer)!}
+                          className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                        >
+                          Open
+                          <ExternalLinkIcon className="size-3" />
+                        </Link>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-1.5 border-t pt-3">
+                    <dt className="font-medium text-muted-foreground">Ports</dt>
+                    {formatDetailedPorts(selectedContainer).length > 0 ? (
+                      <dd className="flex flex-col gap-1">
+                        {formatDetailedPorts(selectedContainer).map((port) => (
+                          <span
+                            key={port}
+                            className="rounded-md border bg-muted/30 px-2 py-1 font-mono"
+                          >
+                            {port}
+                          </span>
+                        ))}
+                      </dd>
+                    ) : (
+                      <dd className="text-muted-foreground">
+                        No published host ports
+                      </dd>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 border-t pt-3">
+                    <dt className="font-medium text-muted-foreground">
+                      Mounts ({selectedContainer.mounts.length})
+                    </dt>
+                    {selectedContainer.mounts.length > 0 ? (
+                      <dd className="flex flex-col gap-1.5">
+                        {selectedContainer.mounts.map((m, idx) => {
+                          const conflictKey =
+                            m.mount_type === "bind" ? m.source : m.name
+                          const isConflicting = Boolean(
+                            conflictKey &&
+                              selectedContainer.conflicts.some(
+                                (x) => x.value === conflictKey
+                              )
+                          )
+                          return (
+                            <div
+                              key={`${m.destination}-${idx}`}
+                              className={cn(
+                                "flex flex-col gap-0.5 rounded-md border px-2.5 py-2 font-mono",
+                                isConflicting
+                                  ? "border-amber-500/40 bg-amber-500/5"
+                                  : "bg-muted/30"
+                              )}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate font-medium">
+                                  {m.mount_type === "volume"
+                                    ? m.name || m.source
+                                    : m.source}
+                                </span>
+                                <Badge
+                                  variant="outline"
+                                  className="shrink-0 px-1 py-0 text-[9px] uppercase"
+                                >
+                                  {m.mount_type} · {m.rw ? "rw" : "ro"}
+                                </Badge>
+                              </div>
+                              <span className="truncate text-muted-foreground">
+                                → {m.destination}
+                              </span>
+                            </div>
+                          )
+                        })}
+                      </dd>
+                    ) : (
+                      <dd className="text-muted-foreground">No mounts</dd>
+                    )}
+                  </div>
+
+                  {selectedContainer.conflicts.length > 0 && (
+                    <div className="flex flex-col gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 p-2.5">
+                      <dt className="flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-300">
+                        <AlertTriangleIcon className="size-3.5" />
+                        Conflicts
+                      </dt>
+                      <dd className="space-y-1 text-muted-foreground">
+                        {selectedContainer.conflicts.map((conf) => (
+                          <p key={`${conf.kind}:${conf.value}`}>
+                            <span className="font-mono text-foreground">
+                              {conf.value}
+                            </span>{" "}
+                            shared with {conf.other_containers.join(", ")}
+                          </p>
+                        ))}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+              </ScrollArea>
+
+              <SheetFooter className="flex-row flex-wrap gap-2 border-t pt-3">
+                {selectedContainer.category !== "other_workspace" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void openLogs(selectedContainer.name)}
+                  >
+                    <ScrollTextIcon data-icon="inline-start" />
+                    Logs
+                  </Button>
+                )}
+                {canManage &&
+                  (selectedContainer.category === "orphaned" ||
+                    selectedContainer.category === "external") && (
+                    <>
+                      {selectedContainer.state === "running" ? (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={
+                              busyKey?.startsWith(
+                                `c:${selectedContainer.name}:`
+                              ) ?? false
+                            }
+                            onClick={() =>
+                              void handleQuickAction(
+                                {
+                                  kind: "container",
+                                  container_name: selectedContainer.name,
+                                },
+                                "restart",
+                                selectedContainer.name
+                              )
+                            }
+                          >
+                            <RotateCcwIcon data-icon="inline-start" />
+                            Restart
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={
+                              busyKey?.startsWith(
+                                `c:${selectedContainer.name}:`
+                              ) ?? false
+                            }
+                            onClick={() =>
+                              void handleQuickAction(
+                                {
+                                  kind: "container",
+                                  container_name: selectedContainer.name,
+                                },
+                                "stop",
+                                selectedContainer.name
+                              )
+                            }
+                          >
+                            <SquareIcon data-icon="inline-start" />
+                            Stop
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={
+                            busyKey?.startsWith(
+                              `c:${selectedContainer.name}:`
+                            ) ?? false
+                          }
+                          onClick={() =>
+                            void handleQuickAction(
+                              {
+                                kind: "container",
+                                container_name: selectedContainer.name,
+                              },
+                              "start",
+                              selectedContainer.name
+                            )
+                          }
+                        >
+                          <PlayIcon data-icon="inline-start" />
+                          Start
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        onClick={() =>
+                          promptRemove(
+                            {
+                              kind: "container",
+                              container_name: selectedContainer.name,
+                            },
+                            selectedContainer.name,
+                            [selectedContainer]
+                          )
+                        }
+                      >
+                        <Trash2Icon data-icon="inline-start" />
+                        Remove
+                      </Button>
+                    </>
+                  )}
+              </SheetFooter>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
 
       <Dialog open={logsOpen} onOpenChange={setLogsOpen}>
         <DialogContent className="sm:max-w-3xl">
@@ -919,7 +1439,7 @@ export function NodeContainersPanel({
             ) : logsError ? (
               <p className="text-sm text-destructive">{logsError}</p>
             ) : (
-              <pre className="font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">
+              <pre className="font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
                 {logsOutput}
               </pre>
             )}
