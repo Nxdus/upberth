@@ -6,6 +6,7 @@ import {
   AlertTriangleIcon,
   ArrowUpCircleIcon,
   CheckIcon,
+  ChevronRightIcon,
   CopyIcon,
   CpuIcon,
   DownloadIcon,
@@ -34,13 +35,32 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
   Empty,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
@@ -53,6 +73,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
+import { cn } from "@/lib/utils"
 import type {
   SystemUpdateSettings,
   SystemUpdatesResponse,
@@ -117,6 +138,7 @@ export function SystemUpdatesSection({
   const [confirmHeadOpen, setConfirmHeadOpen] = React.useState(false)
   const [policyDraft, setPolicyDraft] =
     React.useState<SystemUpdateSettings | null>(null)
+  const [advancedOpen, setAdvancedOpen] = React.useState(false)
 
   const load = React.useCallback(
     async (silent = false) => {
@@ -360,13 +382,11 @@ export function SystemUpdatesSection({
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-heading text-sm font-medium">
-          System &amp; Versions
-        </h2>
+        <h2 className="text-base font-medium">System &amp; Versions</h2>
         {canManage && (
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              size="xs"
+              size="sm"
               variant="outline"
               disabled={checking}
               onClick={() => void handleCheckNow()}
@@ -380,7 +400,7 @@ export function SystemUpdatesSection({
             </Button>
             {data?.update_available && data.latest_version && (
               <Button
-                size="xs"
+                size="sm"
                 disabled={!updaterReady || updater?.busy || updatingHead}
                 onClick={() => setConfirmHeadOpen(true)}
               >
@@ -397,37 +417,41 @@ export function SystemUpdatesSection({
       </div>
 
       {/* Summary KPI Grid */}
-      <section className="grid grid-cols-1 gap-px border bg-border sm:grid-cols-2 lg:grid-cols-4">
-        <div className="flex flex-col justify-between gap-2 bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Control Plane</span>
-            <ServerIcon className="size-3.5" />
-          </div>
-          <div className="flex flex-col gap-0.5">
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card size="sm">
+          <CardHeader>
+            <CardDescription className="flex items-center justify-between text-xs">
+              <span>Control Plane</span>
+              <ServerIcon className="size-3.5" />
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="gap-0.5">
             {loading && !data ? (
               <Skeleton className="h-6 w-20" />
             ) : (
-              <span className="font-heading text-xl font-semibold tabular-nums">
+              <span className="text-xl font-semibold tabular-nums">
                 v{data?.server_version ?? "0.1.1"}
               </span>
             )}
             <span className="font-mono text-xs text-muted-foreground">
               upberth-server
             </span>
-          </div>
-        </div>
+          </CardContent>
+        </Card>
 
-        <div className="flex flex-col justify-between gap-2 bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Latest Release</span>
-            <ArrowUpCircleIcon className="size-3.5" />
-          </div>
-          <div className="flex flex-col gap-0.5">
+        <Card size="sm">
+          <CardHeader>
+            <CardDescription className="flex items-center justify-between text-xs">
+              <span>Latest Release</span>
+              <ArrowUpCircleIcon className="size-3.5" />
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="gap-0.5">
             {loading && !data ? (
               <Skeleton className="h-6 w-20" />
             ) : (
               <div className="flex items-center gap-2">
-                <span className="font-heading text-xl font-semibold tabular-nums">
+                <span className="text-xl font-semibold tabular-nums">
                   {data?.latest_version ? `v${data.latest_version}` : "—"}
                 </span>
                 {data?.update_available && (
@@ -440,34 +464,36 @@ export function SystemUpdatesSection({
             <span className="text-xs text-muted-foreground">
               Checked: {formatRelative(data?.last_checked_at)}
             </span>
-          </div>
-        </div>
+          </CardContent>
+        </Card>
 
-        <div className="flex flex-col justify-between gap-2 bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Updater Sidecar</span>
-            <ShieldCheckIcon className="size-3.5" />
-          </div>
-          <div className="flex flex-col gap-0.5">
+        <Card size="sm">
+          <CardHeader>
+            <CardDescription className="flex items-center justify-between text-xs">
+              <span>Updater Sidecar</span>
+              <ShieldCheckIcon className="size-3.5" />
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="gap-0.5">
             {loading && !data ? (
               <Skeleton className="h-6 w-24" />
             ) : !canManage ? (
-              <span className="font-heading text-base font-medium text-muted-foreground">
+              <span className="text-base font-medium text-muted-foreground">
                 Admin only
               </span>
             ) : updater?.busy ? (
               <div className="flex items-center gap-2">
-                <Spinner className="size-4" />
-                <span className="font-heading text-base font-semibold">
+                <Spinner />
+                <span className="text-base font-semibold">
                   Updating ({updater.last_job?.step ?? "running"})
                 </span>
               </div>
             ) : updaterReady ? (
-              <span className="font-heading text-base font-semibold text-status-success">
+              <span className="text-base font-semibold text-status-success">
                 Connected
               </span>
             ) : (
-              <span className="font-heading text-base font-semibold text-status-warning">
+              <span className="text-base font-semibold text-status-warning">
                 Not connected
               </span>
             )}
@@ -476,39 +502,41 @@ export function SystemUpdatesSection({
                 ? `v${updater.updater_version}`
                 : "upberth-updater"}
             </span>
-          </div>
-        </div>
+          </CardContent>
+        </Card>
 
-        <div className="flex flex-col justify-between gap-2 bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Protocol / License</span>
-            <NetworkIcon className="size-3.5" />
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <span className="font-heading text-xl font-semibold tabular-nums">
+        <Card size="sm">
+          <CardHeader>
+            <CardDescription className="flex items-center justify-between text-xs">
+              <span>Protocol / License</span>
+              <NetworkIcon className="size-3.5" />
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="gap-0.5">
+            <span className="text-xl font-semibold tabular-nums">
               v{data?.protocol_version ?? 1}
             </span>
             <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
               <ScaleIcon className="size-3" />
               {license ?? "AGPL-3.0-only"}
             </span>
-          </div>
-        </div>
+          </CardContent>
+        </Card>
       </section>
 
       {/* Sidecar setup notice for existing installs */}
       {canManage && data && !updaterReady && (
         <Alert>
-          <AlertTriangleIcon className="size-4" />
+          <AlertTriangleIcon />
           <AlertTitle>Head updater sidecar not configured</AlertTitle>
           <AlertDescription className="flex flex-col gap-2">
             <p>
               {updater?.error ??
                 "Add the upberth-updater sidecar service to your Head docker-compose.yml and set UPBERTH_UPDATER_TOKEN to enable 1-click and scheduled Head updates with automatic pg_dump backups and rollback."}
             </p>
-            <div className="relative border bg-muted/50 p-3">
+            <div className="relative rounded-lg bg-muted p-3">
               <Button
-                size="xs"
+                size="sm"
                 variant="outline"
                 className="absolute top-2 right-2"
                 onClick={() => void copySidecarSnippet()}
@@ -516,7 +544,7 @@ export function SystemUpdatesSection({
                 <CopyIcon data-icon="inline-start" />
                 Copy
               </Button>
-              <pre className="overflow-x-auto pr-16 font-mono text-xs leading-relaxed">
+              <pre className="overflow-x-auto pr-20 font-mono text-xs leading-relaxed">
                 {SIDECAR_COMPOSE_SNIPPET}
               </pre>
             </div>
@@ -526,78 +554,91 @@ export function SystemUpdatesSection({
 
       {/* Release notes */}
       {canManage && data?.latest_release_notes && (
-        <section className="flex flex-col gap-2 border bg-card p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h3 className="font-heading text-xs font-medium">
-                Release Notes (v{data.latest_version})
-              </h3>
-              {data.latest_published_at && (
-                <span className="text-xs text-muted-foreground">
-                  {formatRelative(data.latest_published_at)}
-                </span>
-              )}
-            </div>
-            {data.latest_release_url && (
-              <a
-                href={data.latest_release_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"
-              >
-                View on GitHub
-                <ExternalLinkIcon className="size-3" />
-              </a>
+        <Card>
+          <CardHeader>
+            <CardTitle>Release Notes (v{data.latest_version})</CardTitle>
+            {data.latest_published_at && (
+              <CardDescription>
+                {formatRelative(data.latest_published_at)}
+              </CardDescription>
             )}
-          </div>
-          <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap border bg-muted/40 p-3 font-mono text-xs leading-relaxed text-foreground">
-            {data.latest_release_notes}
-          </pre>
-        </section>
+            {data.latest_release_url && (
+              <CardAction>
+                <Button
+                  variant="link"
+                  size="sm"
+                  render={
+                    <a
+                      href={data.latest_release_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    />
+                  }
+                >
+                  View on GitHub
+                  <ExternalLinkIcon data-icon="inline-end" />
+                </Button>
+              </CardAction>
+            )}
+          </CardHeader>
+          <CardContent>
+            <pre className="max-h-56 overflow-y-auto rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+              {data.latest_release_notes}
+            </pre>
+          </CardContent>
+        </Card>
       )}
 
       {/* Connected Agents */}
       {canManage && (
-        <section className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-heading text-xs font-medium text-muted-foreground">
-              Connected Agents
-            </h3>
-            {agents.some((a) => a.update_available && a.status === "online") && (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={updatingAgents}
-                onClick={() => void handleUpdateAllAgents()}
-              >
-                {updatingAgents ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <DownloadIcon data-icon="inline-start" />
-                )}
-                Rolling update all outdated
-              </Button>
+        <Card>
+          <CardHeader>
+            <CardTitle>Connected Agents</CardTitle>
+            {agents.some(
+              (a) => a.update_available && a.status === "online"
+            ) && (
+              <CardAction>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={updatingAgents}
+                  onClick={() => void handleUpdateAllAgents()}
+                >
+                  {updatingAgents ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <DownloadIcon data-icon="inline-start" />
+                  )}
+                  Rolling update all outdated
+                </Button>
+              </CardAction>
             )}
-          </div>
+          </CardHeader>
 
-          {loading && !data ? (
-            <TableCardSkeleton
-              headers={["Node", "Version", "Runtime", "Compatibility", "Status"]}
-              columns={["text", "mono", "text", "text", "status"]}
-              rows={2}
-              label="Loading connected agents…"
-            />
-          ) : agents.length === 0 ? (
-            <Empty className="border bg-card py-10">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <CpuIcon />
-                </EmptyMedia>
-                <EmptyTitle>No agents connected</EmptyTitle>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <div className="border bg-card">
+          <CardContent>
+            {loading && !data ? (
+              <TableCardSkeleton
+                headers={[
+                  "Node",
+                  "Version",
+                  "Runtime",
+                  "Compatibility",
+                  "Status",
+                ]}
+                columns={["text", "mono", "text", "text", "status"]}
+                rows={2}
+                label="Loading connected agents…"
+              />
+            ) : agents.length === 0 ? (
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <CpuIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No agents connected</EmptyTitle>
+                </EmptyHeader>
+              </Empty>
+            ) : (
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -611,7 +652,8 @@ export function SystemUpdatesSection({
                 </TableHeader>
                 <TableBody>
                   {agents.map((a) => {
-                    const matchesServer = a.agent_version === data?.server_version
+                    const matchesServer =
+                      a.agent_version === data?.server_version
                     return (
                       <TableRow key={a.node_id}>
                         <TableCell className="font-medium">
@@ -629,7 +671,10 @@ export function SystemUpdatesSection({
                           v{a.agent_version}
                         </TableCell>
                         <TableCell>
-                          <Badge variant="secondary" className="font-mono text-xs">
+                          <Badge
+                            variant="secondary"
+                            className="font-mono text-xs"
+                          >
                             {a.runtime_mode}
                           </Badge>
                         </TableCell>
@@ -640,9 +685,7 @@ export function SystemUpdatesSection({
                               Up to date
                             </span>
                           ) : (
-                            <Badge variant="outline">
-                              Update available
-                            </Badge>
+                            <Badge variant="outline">Update available</Badge>
                           )}
                         </TableCell>
                         <TableCell>
@@ -650,14 +693,17 @@ export function SystemUpdatesSection({
                         </TableCell>
                         <TableCell className="text-right">
                           <Button
-                            size="xs"
+                            size="sm"
                             variant="outline"
                             disabled={
                               a.status !== "online" ||
                               updatingNodeId === a.node_id
                             }
                             onClick={() =>
-                              void handleUpdateSingleAgent(a.node_id, a.node_name)
+                              void handleUpdateSingleAgent(
+                                a.node_id,
+                                a.node_name
+                              )
                             }
                           >
                             {updatingNodeId === a.node_id ? (
@@ -673,227 +719,373 @@ export function SystemUpdatesSection({
                   })}
                 </TableBody>
               </Table>
-            </div>
-          )}
-        </section>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {/* Auto Update Policy */}
-      {canManage && policyDraft && (
-        <section className="border bg-card p-4">
-          <form onSubmit={(e) => void handleSavePolicy(e)} className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1">
-              <h3 className="font-heading text-xs font-medium">
-                Auto Update Policy
-              </h3>
-              <p className="text-xs text-muted-foreground">
+      {canManage && policyDraft && (() => {
+        const saved = data?.settings
+        const policyDirty = Boolean(
+          saved &&
+            (policyDraft.auto_check_enabled !== saved.auto_check_enabled ||
+              policyDraft.allow_major_updates !== saved.allow_major_updates ||
+              policyDraft.auto_update_head !== saved.auto_update_head ||
+              policyDraft.auto_update_agents !== saved.auto_update_agents ||
+              policyDraft.check_interval_hours !== saved.check_interval_hours ||
+              policyDraft.maintenance_window_start !==
+                saved.maintenance_window_start ||
+              policyDraft.maintenance_window_end !==
+                saved.maintenance_window_end ||
+              policyDraft.maintenance_timezone !== saved.maintenance_timezone ||
+              (policyDraft.release_repo ?? "") !== (saved.release_repo ?? "") ||
+              (policyDraft.release_base_url ?? "") !==
+                (saved.release_base_url ?? "") ||
+              (policyDraft.image_registry_prefix ?? "") !==
+                (saved.image_registry_prefix ?? ""))
+        )
+        const hasCustomSource = Boolean(
+          policyDraft.release_repo ||
+            policyDraft.release_base_url ||
+            policyDraft.image_registry_prefix
+        )
+        return (
+          <Card>
+            <CardHeader>
+              <CardTitle>Auto Update Policy</CardTitle>
+              <CardDescription>
                 Automatic updates are opt-in and only run inside the configured
                 maintenance window. Head is updated and health-checked before
                 rolling out Node Agents.
-              </p>
-            </div>
+              </CardDescription>
+              <CardAction>
+                <Button
+                  type="submit"
+                  form="auto-update-policy-form"
+                  size="sm"
+                  variant={policyDirty ? "default" : "outline"}
+                  disabled={savingPolicy || !policyDirty}
+                >
+                  {savingPolicy && <Spinner data-icon="inline-start" />}
+                  {savingPolicy ? "Saving…" : "Save policy"}
+                </Button>
+              </CardAction>
+            </CardHeader>
+            <CardContent>
+              <form
+                id="auto-update-policy-form"
+                onSubmit={(e) => void handleSavePolicy(e)}
+                className="flex flex-col gap-5"
+              >
+                {/* Zone 1: Update toggles */}
+                <div className="flex flex-col divide-y">
+                  <div className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <label
+                        htmlFor="policy-auto-check"
+                        className="cursor-pointer text-sm font-medium"
+                      >
+                        Auto-check releases
+                      </label>
+                      <p className="text-xs text-muted-foreground">
+                        Periodically poll GitHub Releases with ETag caching.
+                      </p>
+                    </div>
+                    <Switch
+                      id="policy-auto-check"
+                      checked={policyDraft.auto_check_enabled}
+                      onCheckedChange={(v) =>
+                        setPolicyDraft({
+                          ...policyDraft,
+                          auto_check_enabled: v,
+                        })
+                      }
+                    />
+                  </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="flex items-center justify-between gap-3 border p-3">
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-xs font-medium">Auto-check releases</span>
-                  <span className="text-xs text-muted-foreground">
-                    Periodically poll GitHub Releases with ETag caching.
-                  </span>
+                  <div className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <label
+                        htmlFor="policy-allow-major"
+                        className="cursor-pointer text-sm font-medium"
+                      >
+                        Allow major upgrades
+                      </label>
+                      <p className="text-xs text-muted-foreground">
+                        Disabled by default (patch &amp; minor only).
+                      </p>
+                    </div>
+                    <Switch
+                      id="policy-allow-major"
+                      checked={policyDraft.allow_major_updates}
+                      onCheckedChange={(v) =>
+                        setPolicyDraft({
+                          ...policyDraft,
+                          allow_major_updates: v,
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <label
+                        htmlFor="policy-auto-head"
+                        className="cursor-pointer text-sm font-medium"
+                      >
+                        Auto-update Head
+                      </label>
+                      <p className="text-xs text-muted-foreground">
+                        Runs pg_dump backup, updates server + web, rolls back on
+                        failure.
+                      </p>
+                    </div>
+                    <Switch
+                      id="policy-auto-head"
+                      checked={policyDraft.auto_update_head}
+                      onCheckedChange={(v) =>
+                        setPolicyDraft({ ...policyDraft, auto_update_head: v })
+                      }
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <label
+                        htmlFor="policy-auto-agents"
+                        className="cursor-pointer text-sm font-medium"
+                      >
+                        Auto-update Agents
+                      </label>
+                      <p className="text-xs text-muted-foreground">
+                        Rolling update one node at a time to match Head version.
+                      </p>
+                    </div>
+                    <Switch
+                      id="policy-auto-agents"
+                      checked={policyDraft.auto_update_agents}
+                      onCheckedChange={(v) =>
+                        setPolicyDraft({
+                          ...policyDraft,
+                          auto_update_agents: v,
+                        })
+                      }
+                    />
+                  </div>
                 </div>
-                <Switch
-                  checked={policyDraft.auto_check_enabled}
-                  onCheckedChange={(v) =>
-                    setPolicyDraft({ ...policyDraft, auto_check_enabled: v })
-                  }
-                />
-              </label>
 
-              <label className="flex items-center justify-between gap-3 border p-3">
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-xs font-medium">Allow major upgrades</span>
-                  <span className="text-xs text-muted-foreground">
-                    Disabled by default (patch &amp; minor only).
-                  </span>
+                <Separator />
+
+                {/* Zone 2: Maintenance schedule */}
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-0.5">
+                    <h3 className="text-sm font-medium">
+                      Maintenance schedule
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      Set how often to check and the daily window allowed for
+                      automatic updates.
+                    </p>
+                  </div>
+                  <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <Field>
+                      <FieldLabel htmlFor="policy-check-interval">
+                        Check interval (hours)
+                      </FieldLabel>
+                      <Input
+                        id="policy-check-interval"
+                        type="number"
+                        min={1}
+                        max={168}
+                        className="font-mono tabular-nums"
+                        value={policyDraft.check_interval_hours}
+                        onChange={(e) =>
+                          setPolicyDraft({
+                            ...policyDraft,
+                            check_interval_hours: Math.max(
+                              1,
+                              Math.min(168, Number(e.target.value) || 6)
+                            ),
+                          })
+                        }
+                      />
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="policy-window-start">
+                        Window start
+                      </FieldLabel>
+                      <Input
+                        id="policy-window-start"
+                        placeholder="03:00"
+                        className="font-mono tabular-nums"
+                        value={policyDraft.maintenance_window_start}
+                        onChange={(e) =>
+                          setPolicyDraft({
+                            ...policyDraft,
+                            maintenance_window_start: e.target.value,
+                          })
+                        }
+                      />
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="policy-window-end">
+                        Window end
+                      </FieldLabel>
+                      <Input
+                        id="policy-window-end"
+                        placeholder="05:00"
+                        className="font-mono tabular-nums"
+                        value={policyDraft.maintenance_window_end}
+                        onChange={(e) =>
+                          setPolicyDraft({
+                            ...policyDraft,
+                            maintenance_window_end: e.target.value,
+                          })
+                        }
+                      />
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="policy-timezone">Timezone</FieldLabel>
+                      <Input
+                        id="policy-timezone"
+                        placeholder="UTC or Asia/Bangkok"
+                        className="font-mono"
+                        value={policyDraft.maintenance_timezone}
+                        onChange={(e) =>
+                          setPolicyDraft({
+                            ...policyDraft,
+                            maintenance_timezone: e.target.value,
+                          })
+                        }
+                      />
+                    </Field>
+                  </FieldGroup>
                 </div>
-                <Switch
-                  checked={policyDraft.allow_major_updates}
-                  onCheckedChange={(v) =>
-                    setPolicyDraft({ ...policyDraft, allow_major_updates: v })
-                  }
-                />
-              </label>
 
-              <label className="flex items-center justify-between gap-3 border p-3">
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-xs font-medium">Auto-update Head</span>
-                  <span className="text-xs text-muted-foreground">
-                    Runs pg_dump backup, updates server + web, rolls back on failure.
-                  </span>
-                </div>
-                <Switch
-                  checked={policyDraft.auto_update_head}
-                  onCheckedChange={(v) =>
-                    setPolicyDraft({ ...policyDraft, auto_update_head: v })
-                  }
-                />
-              </label>
+                <Separator />
 
-              <label className="flex items-center justify-between gap-3 border p-3">
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-xs font-medium">Auto-update Agents</span>
-                  <span className="text-xs text-muted-foreground">
-                    Rolling update one node at a time to match Head version.
-                  </span>
-                </div>
-                <Switch
-                  checked={policyDraft.auto_update_agents}
-                  onCheckedChange={(v) =>
-                    setPolicyDraft({ ...policyDraft, auto_update_agents: v })
-                  }
-                />
-              </label>
-            </div>
+                {/* Zone 3: Advanced sources */}
+                <Collapsible
+                  open={advancedOpen}
+                  onOpenChange={setAdvancedOpen}
+                  className="flex flex-col gap-4"
+                >
+                  <CollapsibleTrigger className="flex w-fit items-center gap-2 rounded-sm text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className={cn(
+                        "size-4 shrink-0 text-muted-foreground transition-transform",
+                        advancedOpen && "rotate-90"
+                      )}
+                    />
+                    <span>Advanced sources</span>
+                    {hasCustomSource && (
+                      <Badge variant="secondary" className="font-normal">
+                        Custom
+                      </Badge>
+                    )}
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                      <Field>
+                        <FieldLabel htmlFor="policy-release-repo">
+                          Release repo
+                        </FieldLabel>
+                        <Input
+                          id="policy-release-repo"
+                          placeholder={
+                            data?.effective_release_repo ?? "Nxdus/upberth"
+                          }
+                          className="font-mono text-xs"
+                          value={policyDraft.release_repo ?? ""}
+                          onChange={(e) =>
+                            setPolicyDraft({
+                              ...policyDraft,
+                              release_repo: e.target.value || null,
+                            })
+                          }
+                        />
+                        <FieldDescription>
+                          Fork or custom GitHub repository.
+                        </FieldDescription>
+                      </Field>
 
-            <FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-              <Field>
-                <FieldLabel>Check interval (hours)</FieldLabel>
-                <Input
-                  type="number"
-                  min={1}
-                  max={168}
-                  value={policyDraft.check_interval_hours}
-                  onChange={(e) =>
-                    setPolicyDraft({
-                      ...policyDraft,
-                      check_interval_hours: Math.max(
-                        1,
-                        Math.min(168, Number(e.target.value) || 6)
-                      ),
-                    })
-                  }
-                />
-              </Field>
+                      <Field>
+                        <FieldLabel htmlFor="policy-mirror-url">
+                          Mirror base URL
+                        </FieldLabel>
+                        <Input
+                          id="policy-mirror-url"
+                          placeholder="https://mirror.example.com/releases"
+                          className="font-mono text-xs"
+                          value={policyDraft.release_base_url ?? ""}
+                          onChange={(e) =>
+                            setPolicyDraft({
+                              ...policyDraft,
+                              release_base_url: e.target.value || null,
+                            })
+                          }
+                        />
+                        <FieldDescription>
+                          Custom binary / SHA256SUMS mirror URL.
+                        </FieldDescription>
+                      </Field>
 
-              <Field>
-                <FieldLabel>Window start (HH:MM)</FieldLabel>
-                <Input
-                  placeholder="03:00"
-                  value={policyDraft.maintenance_window_start}
-                  onChange={(e) =>
-                    setPolicyDraft({
-                      ...policyDraft,
-                      maintenance_window_start: e.target.value,
-                    })
-                  }
-                />
-              </Field>
-
-              <Field>
-                <FieldLabel>Window end (HH:MM)</FieldLabel>
-                <Input
-                  placeholder="05:00"
-                  value={policyDraft.maintenance_window_end}
-                  onChange={(e) =>
-                    setPolicyDraft({
-                      ...policyDraft,
-                      maintenance_window_end: e.target.value,
-                    })
-                  }
-                />
-              </Field>
-
-              <Field>
-                <FieldLabel>Timezone</FieldLabel>
-                <Input
-                  placeholder="UTC or Asia/Bangkok"
-                  value={policyDraft.maintenance_timezone}
-                  onChange={(e) =>
-                    setPolicyDraft({
-                      ...policyDraft,
-                      maintenance_timezone: e.target.value,
-                    })
-                  }
-                />
-              </Field>
-            </FieldGroup>
-
-            <FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Field>
-                <FieldLabel>Release Repo (optional)</FieldLabel>
-                <Input
-                  placeholder={data?.effective_release_repo ?? "Nxdus/upberth"}
-                  value={policyDraft.release_repo ?? ""}
-                  onChange={(e) =>
-                    setPolicyDraft({
-                      ...policyDraft,
-                      release_repo: e.target.value || null,
-                    })
-                  }
-                />
-                <FieldDescription>
-                  Fork or custom GitHub repository.
-                </FieldDescription>
-              </Field>
-
-              <Field>
-                <FieldLabel>Mirror Base URL (optional)</FieldLabel>
-                <Input
-                  placeholder="https://mirror.example.com/releases"
-                  value={policyDraft.release_base_url ?? ""}
-                  onChange={(e) =>
-                    setPolicyDraft({
-                      ...policyDraft,
-                      release_base_url: e.target.value || null,
-                    })
-                  }
-                />
-                <FieldDescription>
-                  Custom binary/SHA256SUMS mirror URL.
-                </FieldDescription>
-              </Field>
-
-              <Field>
-                <FieldLabel>Container Registry Prefix (optional)</FieldLabel>
-                <Input
-                  placeholder={data?.effective_image_prefix ?? "ghcr.io/nxdus"}
-                  value={policyDraft.image_registry_prefix ?? ""}
-                  onChange={(e) =>
-                    setPolicyDraft({
-                      ...policyDraft,
-                      image_registry_prefix: e.target.value || null,
-                    })
-                  }
-                />
-                <FieldDescription>
-                  Prefix for Head and Docker agent images.
-                </FieldDescription>
-              </Field>
-            </FieldGroup>
-
-            <div className="flex justify-end">
-              <Button size="sm" type="submit" disabled={savingPolicy}>
-                {savingPolicy && <Spinner data-icon="inline-start" />}
-                Save policy
-              </Button>
-            </div>
-          </form>
-        </section>
-      )}
+                      <Field>
+                        <FieldLabel htmlFor="policy-registry-prefix">
+                          Container registry prefix
+                        </FieldLabel>
+                        <Input
+                          id="policy-registry-prefix"
+                          placeholder={
+                            data?.effective_image_prefix ?? "ghcr.io/nxdus"
+                          }
+                          className="font-mono text-xs"
+                          value={policyDraft.image_registry_prefix ?? ""}
+                          onChange={(e) =>
+                            setPolicyDraft({
+                              ...policyDraft,
+                              image_registry_prefix: e.target.value || null,
+                            })
+                          }
+                        />
+                        <FieldDescription>
+                          Prefix for Head and Docker agent images.
+                        </FieldDescription>
+                      </Field>
+                    </FieldGroup>
+                  </CollapsibleContent>
+                </Collapsible>
+              </form>
+            </CardContent>
+          </Card>
+        )
+      })()}
 
       {/* Update History */}
       {canManage && (
-        <section className="flex flex-col gap-3">
-          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-            <HistoryIcon className="size-3.5" />
-            <h3 className="font-heading">Update History</h3>
-          </div>
-          {history.length === 0 ? (
-            <div className="border bg-card p-6 text-center text-xs text-muted-foreground">
-              No update runs recorded yet.
-            </div>
-          ) : (
-            <div className="border bg-card">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <HistoryIcon className="size-4 text-muted-foreground" />
+              <span>Update History</span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {history.length === 0 ? (
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <HistoryIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No update runs recorded yet</EmptyTitle>
+                </EmptyHeader>
+              </Empty>
+            ) : (
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -915,8 +1107,8 @@ export function SystemUpdatesSection({
                         </div>
                       </TableCell>
                       <TableCell className="font-mono text-xs">
-                        {run.previous_version ? `v${run.previous_version}` : "?"} → v
-                        {run.target_version}
+                        {run.previous_version ? `v${run.previous_version}` : "?"}{" "}
+                        → v{run.target_version}
                       </TableCell>
                       <TableCell>
                         <Badge variant={runStatusVariant(run.status)}>
@@ -945,9 +1137,9 @@ export function SystemUpdatesSection({
                   ))}
                 </TableBody>
               </Table>
-            </div>
-          )}
-        </section>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {/* Confirmation dialog for Head update */}

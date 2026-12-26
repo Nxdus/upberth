@@ -13,6 +13,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Slider } from "@/components/ui/slider"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/toast"
 import type { FanControlMode, FanControlResponse, FanSensor } from "@/lib/api-types"
 
@@ -103,6 +110,15 @@ export function NodeFanControlCard({
         return
       }
       setData(payload)
+      setDraftDuty((prev) => {
+        const next = { ...prev }
+        for (const item of payload.fans) {
+          if (item.duty_percent != null) {
+            next[item.id] = item.duty_percent
+          }
+        }
+        return next
+      })
       if (!payload.success && payload.error) {
         setError(payload.error)
         toast.add({
@@ -148,6 +164,15 @@ export function NodeFanControlCard({
         return
       }
       setData(payload)
+      setDraftDuty((prev) => {
+        const next = { ...prev }
+        for (const item of payload.fans) {
+          if (item.duty_percent != null) {
+            next[item.id] = item.duty_percent
+          }
+        }
+        return next
+      })
       if (!payload.success && payload.error) {
         setError(payload.error)
         toast.add({
@@ -173,19 +198,18 @@ export function NodeFanControlCard({
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="items-center">
         <CardTitle className="flex items-center gap-2">
           <FanIcon className="size-4 text-muted-foreground" />
           Fan Control
         </CardTitle>
         <CardDescription>
-          Linux hwmon PWM &amp; IPMI fan control with automatic 85°C thermal
-          failsafe
+          Linux hwmon PWM &amp; IPMI fan control · 85°C thermal failsafe
         </CardDescription>
-        <CardAction className="flex items-center gap-1.5">
+        <CardAction className="row-span-1 flex items-center gap-1.5 self-center">
           {hasControllable && (
             <Button
-              size="xs"
+              size="sm"
               variant="outline"
               disabled={!isOnline || busyId !== null}
               onClick={() => void resetAll()}
@@ -194,21 +218,27 @@ export function NodeFanControlCard({
               Reset Auto
             </Button>
           )}
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!isOnline || loading}
-            onClick={() => void fetchStatus()}
-          >
-            <RefreshCwIcon
-              data-icon="inline-start"
-              className={loading ? "animate-spin" : undefined}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="outline"
+                  aria-label="Refresh fan sensors"
+                  disabled={!isOnline || loading}
+                  onClick={() => void fetchStatus()}
+                >
+                  <RefreshCwIcon
+                    className={loading ? "animate-spin" : undefined}
+                  />
+                </Button>
+              }
             />
-            Refresh
-          </Button>
+            <TooltipContent>Refresh sensors</TooltipContent>
+          </Tooltip>
         </CardAction>
       </CardHeader>
-      <CardContent className="flex flex-col gap-3 text-xs">
+      <CardContent className="flex flex-col text-sm">
         {!isOnline ? (
           <p className="text-muted-foreground">
             Node is offline. Fan sensors and PWM controls require a live agent
@@ -229,114 +259,150 @@ export function NodeFanControlCard({
         ) : (
           <div className="flex flex-col divide-y">
             {fans.map((fan) => {
-              const duty = draftDuty[fan.id] ?? fan.duty_percent ?? 50
+              const currentDuty = fan.duty_percent ?? 50
+              const duty = draftDuty[fan.id] ?? currentDuty
+              const isDirty = duty !== currentDuty
               const isBusy = busyId === fan.id || busyId === "__all__"
               return (
                 <div
                   key={fan.id}
-                  className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0"
+                  className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 lg:grid lg:grid-cols-[minmax(12rem,14rem)_minmax(10rem,1fr)_auto] lg:items-center lg:gap-6"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium">{fan.label}</span>
-                      <span className="font-mono text-xs text-muted-foreground">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="truncate font-medium">{fan.label}</span>
+                      <span className="truncate font-mono text-xs text-muted-foreground">
                         {fan.id}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      {fan.rpm != null && (
-                        <span className="font-mono tabular-nums text-muted-foreground">
-                          {fan.rpm} RPM
-                        </span>
-                      )}
-                      {fan.duty_percent != null && (
-                        <span className="font-mono tabular-nums text-muted-foreground">
-                          {fan.duty_percent}%
-                        </span>
-                      )}
-                      <Badge
-                        variant={fan.mode === "manual" ? "default" : "outline"}
-                      >
-                        {fan.mode === "manual" ? "Manual" : "Auto"}
-                      </Badge>
-                    </div>
+                    {fan.rpm != null && (
+                      <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                        {fan.rpm} RPM
+                      </span>
+                    )}
                   </div>
 
                   {fan.controllable ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={duty}
-                        disabled={isBusy}
-                        onChange={(e) =>
-                          setDraftDuty((prev) => ({
-                            ...prev,
-                            [fan.id]: Number(e.target.value),
-                          }))
-                        }
-                        className="h-1.5 min-w-32 flex-1 cursor-pointer accent-primary"
-                      />
-                      <span className="w-9 text-right font-mono tabular-nums">
-                        {duty}%
-                      </span>
-                      <Button
-                        size="xs"
-                        variant="default"
-                        disabled={isBusy}
-                        onClick={() => void applyFan(fan, "manual", duty)}
-                      >
-                        Set
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={isBusy || fan.mode === "auto"}
-                        onClick={() => void applyFan(fan, "auto")}
-                      >
-                        Auto
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        disabled={isBusy}
-                        onClick={() => {
-                          void fetch(`/api/upberth/nodes/${nodeId}/fan-curves`, {
-                            method: "PUT",
-                            headers: { "content-type": "application/json" },
-                            body: JSON.stringify({
-                              fan_id: fan.id,
-                              enabled: true,
-                              points: [
-                                { temp_c: 40, duty_percent: 30 },
-                                { temp_c: 60, duty_percent: Math.max(40, duty) },
-                                { temp_c: 80, duty_percent: 100 },
-                              ],
-                            }),
-                          }).then((r) => {
-                            if (r.ok) {
-                              toast.add({
-                                type: "success",
-                                title: `Saved auto fan curve for ${fan.label}`,
-                              })
-                            } else {
-                              toast.add({
-                                type: "error",
-                                title: "Failed to save fan curve",
-                              })
+                    <>
+                      <div className="flex min-w-0 items-center gap-3">
+                        <Slider
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={[duty]}
+                          disabled={isBusy}
+                          aria-label={`${fan.label} duty cycle`}
+                          onValueChange={(nextValue) => {
+                            const next = Array.isArray(nextValue)
+                              ? nextValue[0]
+                              : nextValue
+                            if (typeof next === "number") {
+                              setDraftDuty((prev) => ({
+                                ...prev,
+                                [fan.id]: next,
+                              }))
                             }
-                          })
-                        }}
-                      >
-                        Curve
-                      </Button>
-                    </div>
+                          }}
+                          className="min-w-28 flex-1"
+                        />
+                        <span className="w-10 shrink-0 text-right font-mono text-xs tabular-nums">
+                          {duty}%
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                        <ToggleGroup
+                          variant="outline"
+                          size="sm"
+                          spacing={0}
+                          value={[fan.mode === "manual" ? "manual" : "auto"]}
+                          disabled={isBusy}
+                          aria-label={`${fan.label} mode`}
+                          onValueChange={(values) => {
+                            const nextMode = values[0]
+                            if (nextMode === "auto" && fan.mode !== "auto") {
+                              void applyFan(fan, "auto")
+                            } else if (
+                              nextMode === "manual" &&
+                              fan.mode !== "manual"
+                            ) {
+                              void applyFan(fan, "manual", duty)
+                            }
+                          }}
+                        >
+                          <ToggleGroupItem value="auto">Auto</ToggleGroupItem>
+                          <ToggleGroupItem value="manual">Manual</ToggleGroupItem>
+                        </ToggleGroup>
+
+                        <Button
+                          size="sm"
+                          variant={isDirty ? "default" : "outline"}
+                          disabled={isBusy || !isDirty}
+                          onClick={() => void applyFan(fan, "manual", duty)}
+                        >
+                          Apply
+                        </Button>
+
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  void fetch(
+                                    `/api/upberth/nodes/${nodeId}/fan-curves`,
+                                    {
+                                      method: "PUT",
+                                      headers: {
+                                        "content-type": "application/json",
+                                      },
+                                      body: JSON.stringify({
+                                        fan_id: fan.id,
+                                        enabled: true,
+                                        points: [
+                                          { temp_c: 40, duty_percent: 30 },
+                                          {
+                                            temp_c: 60,
+                                            duty_percent: Math.max(40, duty),
+                                          },
+                                          { temp_c: 80, duty_percent: 100 },
+                                        ],
+                                      }),
+                                    }
+                                  ).then((r) => {
+                                    if (r.ok) {
+                                      toast.add({
+                                        type: "success",
+                                        title: `Saved auto fan curve for ${fan.label}`,
+                                      })
+                                    } else {
+                                      toast.add({
+                                        type: "error",
+                                        title: "Failed to save fan curve",
+                                      })
+                                    }
+                                  })
+                                }}
+                              >
+                                Curve
+                              </Button>
+                            }
+                          />
+                          <TooltipContent>
+                            Save curve: 40°C → 30%, 60°C → {Math.max(40, duty)}%,
+                            80°C → 100%
+                          </TooltipContent>
+                        </Tooltip>
+                      </div>
+                    </>
                   ) : (
-                    <p className="text-xs text-muted-foreground">
-                      Read-only tachometer sensor
-                    </p>
+                    <div className="lg:col-span-2 lg:text-right">
+                      <Badge variant="outline" className="font-normal">
+                        Read-only sensor
+                      </Badge>
+                    </div>
                   )}
                 </div>
               )

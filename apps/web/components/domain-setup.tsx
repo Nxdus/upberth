@@ -3,9 +3,11 @@
 import * as React from "react"
 import {
   CheckIcon,
+  ChevronRightIcon,
   CopyIcon,
   DownloadIcon,
   ExternalLinkIcon,
+  GlobeIcon,
   RefreshCwIcon,
 } from "lucide-react"
 
@@ -13,8 +15,29 @@ import { DomainSetupSkeleton } from "@/components/loading-states"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+  InputGroupText,
+} from "@/components/ui/input-group"
+import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -25,7 +48,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
+import { cn } from "@/lib/utils"
 import type { DomainSettingsPublic } from "@/lib/api-types"
 
 function cleanHost(raw: string): string {
@@ -55,129 +80,28 @@ function buildBindZoneFile(
 function CopyCell({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = React.useState(false)
   return (
-    <button
+    <Button
       type="button"
+      variant="ghost"
+      size="sm"
       title={`Copy ${label}`}
       onClick={() => {
         void navigator.clipboard.writeText(value)
         setCopied(true)
         window.setTimeout(() => setCopied(false), 1200)
       }}
-      className="group inline-flex items-center gap-1.5 text-left font-mono text-xs hover:text-foreground"
+      className="-ml-1.5 h-auto px-1.5 py-0.5 font-mono text-xs"
     >
       <span>{value}</span>
       {copied ? (
-        <CheckIcon className="size-3 text-[var(--status-success)]" />
+        <CheckIcon data-icon="inline-end" className="text-status-success" />
       ) : (
-        <CopyIcon className="size-3 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-      )}
-    </button>
-  )
-}
-
-function IpCell({
-  value,
-  detecting,
-  onChange,
-  onDetect,
-}: {
-  value: string
-  detecting: boolean
-  onChange: (next: string) => void
-  onDetect: () => void
-}) {
-  const [editing, setEditing] = React.useState(false)
-  const [draft, setDraft] = React.useState(value)
-  const [copied, setCopied] = React.useState(false)
-
-  function startEdit() {
-    setDraft(value)
-    setEditing(true)
-  }
-
-  function commit() {
-    const next = draft.trim()
-    if (next && next !== value) onChange(next)
-    setEditing(false)
-  }
-
-  if (editing) {
-    return (
-      <div className="flex items-center gap-1.5">
-        <Input
-          autoFocus
-          value={draft}
-          placeholder="203.0.113.10"
-          className="h-7 w-44 font-mono text-xs"
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault()
-              commit()
-            } else if (e.key === "Escape") {
-              e.preventDefault()
-              setEditing(false)
-            }
-          }}
+        <CopyIcon
+          data-icon="inline-end"
+          className="text-muted-foreground opacity-60 transition-opacity group-hover/button:opacity-100"
         />
-        <Button
-          type="button"
-          size="icon-xs"
-          variant="ghost"
-          title="Detect public IP"
-          // mousedown fires before the input blur, so detect wins over commit
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            onDetect()
-            setEditing(false)
-          }}
-        >
-          <RefreshCwIcon />
-        </Button>
-      </div>
-    )
-  }
-
-  if (!value) {
-    return (
-      <button
-        type="button"
-        onClick={startEdit}
-        className="font-mono text-xs text-muted-foreground hover:text-foreground"
-      >
-        {detecting ? "Detecting…" : "Enter server IP"}
-      </button>
-    )
-  }
-
-  return (
-    <div className="flex items-center gap-1.5">
-      <button
-        type="button"
-        title="Click to copy server IP"
-        onClick={() => {
-          void navigator.clipboard.writeText(value)
-          setCopied(true)
-          window.setTimeout(() => setCopied(false), 1200)
-        }}
-        className="group inline-flex items-center gap-1.5 font-mono text-xs hover:text-foreground"
-      >
-        <span className={detecting ? "animate-pulse" : undefined}>{value}</span>
-        {copied ? (
-          <CheckIcon className="size-3 text-[var(--status-success)]" />
-        ) : (
-          <CopyIcon className="size-3 text-muted-foreground opacity-60 transition-opacity group-hover:opacity-100" />
-        )}
-      </button>
-      <button
-        type="button"
-        onClick={startEdit}
-        className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        Edit
-      </button>
-    </div>
+      )}
+    </Button>
   )
 }
 
@@ -185,6 +109,7 @@ export function DomainSetup({
   nodeId,
   compact = false,
   primaryAction = true,
+  collapsibleSummary = false,
   onChanged,
   onDirtyChange,
   onboarding,
@@ -192,6 +117,7 @@ export function DomainSetup({
   nodeId?: string | null
   compact?: boolean
   primaryAction?: boolean
+  collapsibleSummary?: boolean
   onChanged?: (settings: DomainSettingsPublic) => void
   onDirtyChange?: (dirty: boolean) => void
   onboarding?: {
@@ -224,6 +150,8 @@ export function DomainSetup({
   const [error, setError] = React.useState<string | null>(null)
   const [connectEnabled, setConnectEnabled] = React.useState(false)
   const [connecting, setConnecting] = React.useState(false)
+  const [expanded, setExpanded] = React.useState(false)
+  const [originOpen, setOriginOpen] = React.useState(false)
   const onStatusChange = onboarding?.onStatusChange
   const alertRef = React.useRef<HTMLDivElement>(null)
 
@@ -523,22 +451,63 @@ export function DomainSetup({
     return <DomainSetupSkeleton compact={compact} showSubmit={!onboarding} />
   }
 
+  const hasConfiguredDomain = Boolean(base || panel)
+  const showCollapsed =
+    collapsibleSummary &&
+    !onboarding &&
+    hasConfiguredDomain &&
+    !expanded &&
+    !dirty &&
+    !error
+
+  if (showCollapsed) {
+    return (
+      <Card size="sm">
+        <CardHeader className="items-center">
+          <div className="flex min-w-0 flex-col gap-1">
+            <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+              <GlobeIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span>Domains</span>
+              <Badge variant="secondary" className="font-normal">
+                {autoHttps ? "Auto-HTTPS" : "HTTP"}
+              </Badge>
+              {originCertConfigured && (
+                <Badge variant="outline" className="font-normal">
+                  Origin CA
+                </Badge>
+              )}
+            </CardTitle>
+            <CardDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs">
+              {base && <span>*.{base}</span>}
+              {panel && (
+                <span>
+                  {scheme}://{panel}
+                </span>
+              )}
+              {ip && <span>{ip}</span>}
+            </CardDescription>
+          </div>
+          <CardAction className="row-span-1 self-center">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setExpanded(true)}
+            >
+              Configure
+            </Button>
+          </CardAction>
+        </CardHeader>
+      </Card>
+    )
+  }
+
   return (
     <form
       id={onboarding?.formId}
       onSubmit={handleSave}
-      className="flex flex-col gap-5"
+      className="flex flex-col gap-4"
     >
-      {!compact && (
-        <div className="flex flex-col gap-1">
-          <h2 className="font-heading text-sm font-medium">Domains</h2>
-          <p className="text-xs text-muted-foreground">
-            Point one wildcard record at this server, then choose each
-            application&apos;s subdomain from its own Domains tab.
-          </p>
-        </div>
-      )}
-
       {error && (
         <Alert
           ref={alertRef}
@@ -552,330 +521,404 @@ export function DomainSetup({
         </Alert>
       )}
 
-      <fieldset disabled={saving} className="flex min-w-0 flex-col gap-5">
-        <section className="flex flex-col gap-4 border p-4">
-          <div className="text-xs font-medium">Your domain</div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor="domain-base">Apps domain</FieldLabel>
-              <div className="flex items-center">
-                <span className="flex h-8 items-center border border-r-0 bg-muted px-2 font-mono text-xs text-muted-foreground">
-                  *.
-                </span>
-                <Input
-                  id="domain-base"
-                  placeholder="example.com"
-                  className="font-mono"
-                  value={baseDomain}
-                  onChange={(e) => {
-                    const next = e.target.value
-                    const prevAuto = `upberth.${cleanHost(baseDomain)}`
-                    const nextBase = cleanHost(next)
-                    setBaseDomain(next)
-                    // Suggest upberth.<base> unless the user wrote their own panel domain
-                    if (
-                      nextBase.includes(".") &&
-                      (!panelDomain.trim() || panelDomain.trim() === prevAuto)
-                    ) {
-                      setPanelDomain(`upberth.${nextBase}`)
-                    }
-                    setDirty(true)
-                  }}
-                />
-              </div>
-              <FieldDescription>
-                Apps can then use{" "}
-                <span className="font-mono">
-                  &lt;name&gt;.{base || "example.com"}
-                </span>
-              </FieldDescription>
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="domain-panel">
-                Upberth panel{" "}
-                <Badge variant="outline" className="text-xs font-normal">
-                  Recommended
-                </Badge>
-              </FieldLabel>
-              <Input
-                id="domain-panel"
-                placeholder={base ? `upberth.${base}` : "upberth.example.com"}
-                className="font-mono"
-                value={panelDomain}
-                onChange={(e) => {
-                  setPanelDomain(e.target.value)
-                  setDirty(true)
-                }}
-              />
-              <FieldDescription>
-                {panel ? (
-                  `Dashboard & webhooks at ${scheme}://${panel}`
-                ) : base ? (
-                  <span className="text-[var(--status-warning)]">
-                    Without it the dashboard stays on HTTP and GitHub webhooks
-                    won&apos;t reach Upberth.
-                  </span>
-                ) : (
-                  "Serve this dashboard on its own HTTPS address."
-                )}
-              </FieldDescription>
-            </Field>
-          </div>
-
-          <label className="flex w-fit cursor-pointer items-center gap-2 text-xs">
-            <Switch
-              checked={autoHttps}
-              onCheckedChange={(v) => {
-                setAutoHttps(Boolean(v))
-                setDirty(true)
-              }}
-            />
-            Automatic HTTPS
-          </label>
-        </section>
-
-        <section className="flex flex-col gap-4 border p-4">
-          {dnsRows.length > 0 && (
-            <>
-              <div className="text-xs font-medium">Add this DNS record</div>
-
-              <div className="border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="w-20">Type</TableHead>
-                      <TableHead>Name</TableHead>
-                      <TableHead>Value</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {dnsRows.map((name) => (
-                      <TableRow key={name}>
-                        <TableCell>
-                          <Badge
-                            variant="outline"
-                            className="font-mono text-xs"
-                          >
-                            {recordType}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <CopyCell value={name} label="name" />
-                        </TableCell>
-                        <TableCell>
-                          <IpCell
-                            value={ip}
-                            detecting={detectingIp}
-                            onChange={(next) => {
-                              setServerIp(next)
-                              setDirty(true)
-                            }}
-                            onDetect={() => void detectIp(false)}
-                          />
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-
-              <p className="text-xs text-muted-foreground">
-                Using Cloudflare? Use DNS only (grey cloud) for Auto-HTTPS, or
-                Proxied (orange cloud) with Full (strict) and an Origin CA
-                certificate below. Double-click the IP to change it.
-              </p>
-            </>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            {(dnsRows.length > 0 ? dnsRows : [""]).map((name) => (
-              <Button
-                key={name}
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={
-                  !connectEnabled ||
-                  !name ||
-                  !ip ||
-                  (!onboarding && dirty) ||
-                  detectingIp ||
-                  saving ||
-                  connecting
-                }
-                onClick={() =>
-                  void connectDomain(
-                    name.startsWith("*.") ? "wildcard" : "panel"
-                  )
-                }
-              >
-                {dnsRows.length < 2
-                  ? "Connect with Cloudflare"
-                  : name.startsWith("*.")
-                    ? "Connect wildcard"
-                    : "Connect panel"}
-                <ExternalLinkIcon data-icon="inline-end" />
-              </Button>
-            ))}
-            {dnsRows.length > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!ip}
-                onClick={downloadZoneFile}
-              >
-                <DownloadIcon data-icon="inline-start" />
-                Zone file (.txt)
-              </Button>
-            )}
-          </div>
-          {!connectEnabled ? (
-            <p className="text-xs text-muted-foreground">
-              Upberth&apos;s Domain Connect service is unavailable. You can set
-              up DNS using a zone file.
-            </p>
-          ) : dnsRows.length === 0 || !ip || (!onboarding && dirty) ? (
-            <p className="text-xs text-muted-foreground">
-              {onboarding
-                ? "Enter a domain and server IP to connect to Cloudflare."
-                : "Save a domain and server IP before connecting to Cloudflare."}
-            </p>
-          ) : null}
-        </section>
-
-        {!onboarding && (
-          <section className="flex flex-col gap-4 border p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-medium">
-                  Cloudflare Origin CA (Full strict)
-                </span>
-                <Badge
-                  variant={originCertConfigured ? "default" : "outline"}
-                  className="text-xs font-normal"
-                >
-                  {originCertConfigured ? "Configured" : "Not configured"}
-                </Badge>
-              </div>
-              {originCertConfigured && (
+      <Card>
+        <CardHeader>
+          <CardTitle>Domains</CardTitle>
+          <CardDescription>
+            Point one wildcard record at this server, then assign subdomains per
+            application.
+          </CardDescription>
+          {!onboarding && (
+            <CardAction className="flex items-center gap-2">
+              {collapsibleSummary && hasConfiguredDomain && !dirty && (
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
-                  disabled={removingOriginCert || saving}
-                  onClick={() => void handleRemoveOriginCert()}
+                  variant="ghost"
+                  onClick={() => setExpanded(false)}
                 >
-                  {removingOriginCert && <Spinner data-icon="inline-start" />}
-                  {removingOriginCert ? "Removing…" : "Remove certificate"}
+                  Done
                 </Button>
               )}
+              <Button
+                type="submit"
+                size="sm"
+                variant={primaryAction && dirty ? "default" : "outline"}
+                disabled={saving || !dirty}
+              >
+                {saving && <Spinner data-icon="inline-start" />}
+                {saving ? "Saving…" : "Save"}
+              </Button>
+            </CardAction>
+          )}
+        </CardHeader>
+
+        <CardContent className="gap-5">
+          <fieldset disabled={saving} className="flex min-w-0 flex-col gap-5">
+            <div className="flex flex-col gap-4">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <Field>
+                  <FieldLabel htmlFor="domain-base" className="min-h-5">
+                    Apps domain
+                  </FieldLabel>
+                  <InputGroup>
+                    <InputGroupAddon>
+                      <InputGroupText className="font-mono text-xs">
+                        *.
+                      </InputGroupText>
+                    </InputGroupAddon>
+                    <InputGroupInput
+                      id="domain-base"
+                      placeholder="example.com"
+                      className="font-mono"
+                      value={baseDomain}
+                      onChange={(e) => {
+                        const next = e.target.value
+                        const prevAuto = `upberth.${cleanHost(baseDomain)}`
+                        const nextBase = cleanHost(next)
+                        setBaseDomain(next)
+                        // Suggest upberth.<base> unless the user wrote their own panel domain
+                        if (
+                          nextBase.includes(".") &&
+                          (!panelDomain.trim() ||
+                            panelDomain.trim() === prevAuto)
+                        ) {
+                          setPanelDomain(`upberth.${nextBase}`)
+                        }
+                        setDirty(true)
+                      }}
+                    />
+                  </InputGroup>
+                  <FieldDescription>
+                    Apps use{" "}
+                    <span className="font-mono">
+                      &lt;name&gt;.{base || "example.com"}
+                    </span>
+                  </FieldDescription>
+                </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="domain-panel" className="min-h-5">
+                    Upberth panel{" "}
+                    <Badge variant="outline" className="font-normal">
+                      Recommended
+                    </Badge>
+                  </FieldLabel>
+                  <Input
+                    id="domain-panel"
+                    placeholder={
+                      base ? `upberth.${base}` : "upberth.example.com"
+                    }
+                    className="font-mono"
+                    value={panelDomain}
+                    onChange={(e) => {
+                      setPanelDomain(e.target.value)
+                      setDirty(true)
+                    }}
+                  />
+                  <FieldDescription>
+                    {panel ? (
+                      `Dashboard at ${scheme}://${panel}`
+                    ) : base ? (
+                      <span className="text-status-warning">
+                        Needed for HTTPS dashboard and GitHub webhooks.
+                      </span>
+                    ) : (
+                      "Serve this dashboard on its own HTTPS address."
+                    )}
+                  </FieldDescription>
+                </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="domain-server-ip" className="min-h-5">
+                    Server IP
+                  </FieldLabel>
+                  <InputGroup>
+                    <InputGroupInput
+                      id="domain-server-ip"
+                      placeholder="203.0.113.10"
+                      className="font-mono"
+                      value={serverIp}
+                      onChange={(e) => {
+                        setServerIp(e.target.value)
+                        setDirty(true)
+                      }}
+                    />
+                    <InputGroupAddon align="inline-end">
+                      <InputGroupButton
+                        type="button"
+                        size="icon-sm"
+                        title="Detect public IP"
+                        aria-label="Detect public IP"
+                        disabled={detectingIp || saving}
+                        onClick={() => void detectIp(false)}
+                      >
+                        {detectingIp ? <Spinner /> : <RefreshCwIcon />}
+                      </InputGroupButton>
+                    </InputGroupAddon>
+                  </InputGroup>
+                  <FieldDescription>
+                    Public IPv4 or IPv6 for your {recordType} record.
+                  </FieldDescription>
+                </Field>
+              </div>
+
+              <Field orientation="horizontal" className="w-fit">
+                <Switch
+                  id="domain-auto-https"
+                  checked={autoHttps}
+                  onCheckedChange={(v) => {
+                    setAutoHttps(Boolean(v))
+                    setDirty(true)
+                  }}
+                />
+                <FieldLabel
+                  htmlFor="domain-auto-https"
+                  className="cursor-pointer font-normal"
+                >
+                  Automatic HTTPS
+                </FieldLabel>
+              </Field>
             </div>
 
-            <p className="text-xs text-muted-foreground">
-              Create a 15-year cert in Cloudflare → SSL/TLS → Origin Server, set
-              encryption mode to Full (strict), and keep DNS records Proxied
-              (orange cloud). The private key is encrypted at rest and never
-              shown again.
-            </p>
+            {dnsRows.length > 0 && (
+              <>
+                <Separator />
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-col gap-0.5">
+                      <h3 className="text-sm font-medium">DNS records</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Add at your DNS provider, or connect with Cloudflare.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {dnsRows.map((name) => (
+                        <Button
+                          key={name}
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={
+                            !connectEnabled ||
+                            !ip ||
+                            (!onboarding && dirty) ||
+                            detectingIp ||
+                            saving ||
+                            connecting
+                          }
+                          onClick={() =>
+                            void connectDomain(
+                              name.startsWith("*.") ? "wildcard" : "panel"
+                            )
+                          }
+                        >
+                          {dnsRows.length < 2
+                            ? "Connect with Cloudflare"
+                            : name.startsWith("*.")
+                              ? "Connect wildcard"
+                              : "Connect panel"}
+                          <ExternalLinkIcon data-icon="inline-end" />
+                        </Button>
+                      ))}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!ip}
+                        onClick={downloadZoneFile}
+                      >
+                        <DownloadIcon data-icon="inline-start" />
+                        Zone file (.txt)
+                      </Button>
+                    </div>
+                  </div>
 
-            {originCertConfigured && originCertFingerprint && (
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span>SHA-256:</span>
-                <span className="font-mono text-foreground">
-                  {originCertFingerprint.slice(0, 16)}…
-                </span>
-              </div>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="w-20">Type</TableHead>
+                        <TableHead>Name</TableHead>
+                        <TableHead>Value</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {dnsRows.map((name) => (
+                        <TableRow key={name}>
+                          <TableCell>
+                            <Badge
+                              variant="outline"
+                              className="font-mono text-xs"
+                            >
+                              {recordType}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            <CopyCell value={name} label="name" />
+                          </TableCell>
+                          <TableCell>
+                            {ip ? (
+                              <CopyCell value={ip} label="server IP" />
+                            ) : (
+                              <span className="font-mono text-xs text-muted-foreground">
+                                {detectingIp
+                                  ? "Detecting…"
+                                  : "Enter server IP above"}
+                              </span>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+
+                  <p className="text-xs text-muted-foreground">
+                    {!connectEnabled
+                      ? "Domain Connect is unavailable. Use the DNS records above or download the zone file."
+                      : !ip || (!onboarding && dirty)
+                        ? onboarding
+                          ? "Enter a server IP to connect with Cloudflare."
+                          : "Save changes before connecting with Cloudflare."
+                        : "Cloudflare: use DNS only (grey cloud) for Auto-HTTPS, or Proxied (orange cloud) with Origin CA below."}
+                  </p>
+                </div>
+              </>
             )}
 
-            <Field>
-              <FieldLabel htmlFor="origin-cert-domains">
-                Covered domains (optional)
-              </FieldLabel>
-              <Input
-                id="origin-cert-domains"
-                placeholder={
-                  base
-                    ? `${base}, *.${base}`
-                    : panel || "example.com, *.example.com"
-                }
-                className="font-mono text-xs"
-                value={originCertDomains}
-                onChange={(e) => {
-                  setOriginCertDomains(e.target.value)
-                  setDirty(true)
-                }}
-              />
-              <FieldDescription>
-                Comma-separated hostnames or wildcards. Leave blank to cover
-                your configured apps and panel domains.
-              </FieldDescription>
-            </Field>
+            {!onboarding && (
+              <>
+                <Separator />
+                <Collapsible
+                  open={originOpen}
+                  onOpenChange={setOriginOpen}
+                  className="flex flex-col gap-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <CollapsibleTrigger className="group flex items-center gap-2 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm">
+                      <ChevronRightIcon
+                        aria-hidden="true"
+                        className={cn(
+                          "size-4 shrink-0 text-muted-foreground transition-transform",
+                          originOpen && "rotate-90"
+                        )}
+                      />
+                      <span>Cloudflare Origin CA (Full strict)</span>
+                      <Badge
+                        variant={originCertConfigured ? "default" : "outline"}
+                        className="font-normal"
+                      >
+                        {originCertConfigured ? "Configured" : "Not configured"}
+                      </Badge>
+                    </CollapsibleTrigger>
+                    {originCertConfigured && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={removingOriginCert || saving}
+                        onClick={() => void handleRemoveOriginCert()}
+                      >
+                        {removingOriginCert && (
+                          <Spinner data-icon="inline-start" />
+                        )}
+                        {removingOriginCert ? "Removing…" : "Remove certificate"}
+                      </Button>
+                    )}
+                  </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field>
-                <FieldLabel htmlFor="origin-cert-pem">
-                  Origin Certificate (PEM)
-                </FieldLabel>
-                <textarea
-                  id="origin-cert-pem"
-                  rows={5}
-                  spellCheck={false}
-                  placeholder={
-                    originCertConfigured
-                      ? "Paste new certificate PEM to replace…"
-                      : "-----BEGIN CERTIFICATE-----"
-                  }
-                  className="w-full rounded-none border border-input bg-transparent px-2.5 py-2 font-mono text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
-                  value={originCertPem}
-                  onChange={(e) => {
-                    setOriginCertPem(e.target.value)
-                    setDirty(true)
-                  }}
-                />
-              </Field>
+                  <CollapsibleContent className="flex flex-col gap-4">
+                    <p className="text-xs text-muted-foreground">
+                      Create a 15-year cert in Cloudflare → SSL/TLS → Origin
+                      Server, set encryption mode to Full (strict), and keep DNS
+                      records Proxied (orange cloud). The private key is
+                      encrypted at rest and never shown again.
+                    </p>
 
-              <Field>
-                <FieldLabel htmlFor="origin-key-pem">
-                  Private Key (PEM)
-                </FieldLabel>
-                <textarea
-                  id="origin-key-pem"
-                  rows={5}
-                  spellCheck={false}
-                  placeholder={
-                    originCertConfigured
-                      ? "Paste new private key PEM to replace…"
-                      : "-----BEGIN PRIVATE KEY-----"
-                  }
-                  className="w-full rounded-none border border-input bg-transparent px-2.5 py-2 font-mono text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
-                  value={originKeyPem}
-                  onChange={(e) => {
-                    setOriginKeyPem(e.target.value)
-                    setDirty(true)
-                  }}
-                />
-              </Field>
-            </div>
-          </section>
-        )}
-      </fieldset>
+                    {originCertConfigured && originCertFingerprint && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        <span>SHA-256:</span>
+                        <span className="font-mono text-foreground">
+                          {originCertFingerprint.slice(0, 16)}…
+                        </span>
+                      </div>
+                    )}
 
-      {!onboarding && (
-        <div className="flex justify-end">
-          <Button
-            type="submit"
-            size="sm"
-            variant={primaryAction && dirty ? "default" : "outline"}
-            disabled={saving || !dirty}
-          >
-            {saving && <Spinner data-icon="inline-start" />}
-            {saving ? "Saving…" : "Save"}
-          </Button>
-        </div>
-      )}
+                    <Field>
+                      <FieldLabel htmlFor="origin-cert-domains">
+                        Covered domains (optional)
+                      </FieldLabel>
+                      <Input
+                        id="origin-cert-domains"
+                        placeholder={
+                          base
+                            ? `${base}, *.${base}`
+                            : panel || "example.com, *.example.com"
+                        }
+                        className="font-mono text-xs"
+                        value={originCertDomains}
+                        onChange={(e) => {
+                          setOriginCertDomains(e.target.value)
+                          setDirty(true)
+                        }}
+                      />
+                      <FieldDescription>
+                        Comma-separated hostnames or wildcards. Leave blank to
+                        cover your configured apps and panel domains.
+                      </FieldDescription>
+                    </Field>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <Field>
+                        <FieldLabel htmlFor="origin-cert-pem">
+                          Origin Certificate (PEM)
+                        </FieldLabel>
+                        <Textarea
+                          id="origin-cert-pem"
+                          rows={5}
+                          spellCheck={false}
+                          placeholder={
+                            originCertConfigured
+                              ? "Paste new certificate PEM to replace…"
+                              : "-----BEGIN CERTIFICATE-----"
+                          }
+                          className="font-mono text-xs"
+                          value={originCertPem}
+                          onChange={(e) => {
+                            setOriginCertPem(e.target.value)
+                            setDirty(true)
+                          }}
+                        />
+                      </Field>
+
+                      <Field>
+                        <FieldLabel htmlFor="origin-key-pem">
+                          Private Key (PEM)
+                        </FieldLabel>
+                        <Textarea
+                          id="origin-key-pem"
+                          rows={5}
+                          spellCheck={false}
+                          placeholder={
+                            originCertConfigured
+                              ? "Paste new private key PEM to replace…"
+                              : "-----BEGIN PRIVATE KEY-----"
+                          }
+                          className="font-mono text-xs"
+                          value={originKeyPem}
+                          onChange={(e) => {
+                            setOriginKeyPem(e.target.value)
+                            setDirty(true)
+                          }}
+                        />
+                      </Field>
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
+              </>
+            )}
+          </fieldset>
+        </CardContent>
+      </Card>
     </form>
   )
 }

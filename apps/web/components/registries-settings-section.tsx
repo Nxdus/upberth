@@ -5,6 +5,14 @@ import { PackageIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -116,46 +124,46 @@ export function RegistriesSettingsSection() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-medium">Container Registries</h2>
-          <p className="text-xs text-muted-foreground">
-            Store encrypted credentials (AES-256-GCM) for pulling private images
-            from GHCR, Docker Hub, AWS ECR, Harbor, or self-hosted registries.
-          </p>
-        </div>
-        <Button size="sm" onClick={() => setDialogOpen(true)}>
-          <PlusIcon data-icon="inline-start" />
-          Add Registry
-        </Button>
-      </div>
+    <Card>
+      <CardHeader>
+        <CardTitle>Container Registries</CardTitle>
+        <CardDescription>
+          Store encrypted credentials (AES-256-GCM) for pulling private images
+          from GHCR, Docker Hub, AWS ECR, Harbor, or self-hosted registries.
+        </CardDescription>
+        <CardAction>
+          <Button size="sm" onClick={() => setDialogOpen(true)}>
+            <PlusIcon data-icon="inline-start" />
+            Add Registry
+          </Button>
+        </CardAction>
+      </CardHeader>
 
-      {loading ? (
-        <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
-          <Spinner /> Loading registries…
-        </div>
-      ) : registries.length === 0 ? (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <PackageIcon />
-            </EmptyMedia>
-            <EmptyTitle>No private registries configured</EmptyTitle>
-            <EmptyDescription>
-              Add credentials to let prebuilt image apps pull from private
-              repositories securely.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button size="sm" onClick={() => setDialogOpen(true)}>
-              <PlusIcon data-icon="inline-start" />
-              Add Registry
-            </Button>
-          </EmptyContent>
-        </Empty>
-      ) : (
-        <div className="border">
+      <CardContent>
+        {loading ? (
+          <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
+            <Spinner /> Loading registries…
+          </div>
+        ) : registries.length === 0 ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <PackageIcon />
+              </EmptyMedia>
+              <EmptyTitle>No private registries configured</EmptyTitle>
+              <EmptyDescription>
+                Add credentials to let prebuilt image apps pull from private
+                repositories securely.
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button onClick={() => setDialogOpen(true)}>
+                <PlusIcon data-icon="inline-start" />
+                Add Registry
+              </Button>
+            </EmptyContent>
+          </Empty>
+        ) : (
           <Table>
             <TableHeader>
               <TableRow>
@@ -179,17 +187,18 @@ export function RegistriesSettingsSection() {
                     <Button
                       size="icon-sm"
                       variant="ghost"
+                      aria-label={`Remove ${reg.name}`}
                       onClick={() => void handleDelete(reg.id)}
                     >
-                      <Trash2Icon className="size-3.5 text-destructive" />
+                      <Trash2Icon className="text-destructive" />
                     </Button>
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
-        </div>
-      )}
+        )}
+      </CardContent>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent>
@@ -200,7 +209,7 @@ export function RegistriesSettingsSection() {
               target node during image pulls.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleAdd} className="flex flex-col gap-3">
+          <form onSubmit={handleAdd} className="flex flex-col gap-4">
             <FieldGroup>
               <Field>
                 <FieldLabel htmlFor="reg-name">Label</FieldLabel>
@@ -248,12 +257,11 @@ export function RegistriesSettingsSection() {
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 onClick={() => setDialogOpen(false)}
               >
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={saving}>
+              <Button type="submit" disabled={saving}>
                 {saving && <Spinner data-icon="inline-start" />}
                 Save Registry
               </Button>
@@ -261,6 +269,6 @@ export function RegistriesSettingsSection() {
           </form>
         </DialogContent>
       </Dialog>
-    </div>
+    </Card>
   )
 }

@@ -3,24 +3,19 @@
 import * as React from "react"
 import Link from "next/link"
 import {
-  BellIcon,
-  BoxIcon,
   CheckIcon,
   ChevronsUpDownIcon,
-  DatabaseIcon,
-  HardDriveIcon,
-  LayoutDashboardIcon,
   LogOutIcon,
   MoonIcon,
   PlusIcon,
   RocketIcon,
-  ServerIcon,
   SettingsIcon,
   SunIcon,
 } from "lucide-react"
 import { useTheme } from "next-themes"
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Badge } from "@/components/ui/badge"
 import { UpberthLogo } from "@/components/upberth-logo"
 import {
   DropdownMenu,
@@ -45,6 +40,7 @@ import {
   SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar"
+import { DOMAIN_ICONS } from "@/lib/icons"
 import type { AuthState, WorkspaceSummary } from "@/lib/api-types"
 
 export type NavSection =
@@ -89,17 +85,18 @@ const NAV_GROUPS: { label?: string; sections: NavSection[] }[] = [
   { label: "Monitoring", sections: ["observability", "alerts"] },
   { sections: ["settings"] },
 ]
-const NAV_ICONS = {
-  overview: LayoutDashboardIcon,
-  applications: BoxIcon,
-  deployments: RocketIcon,
-  nodes: ServerIcon,
-  services: DatabaseIcon,
-  backups: HardDriveIcon,
-  observability: BellIcon,
-  alerts: BellIcon,
-  settings: SettingsIcon,
-} satisfies Record<NavSection, typeof BoxIcon>
+
+const NAV_ICONS: Record<NavSection, React.ComponentType> = {
+  overview: DOMAIN_ICONS.overview,
+  applications: DOMAIN_ICONS.projects,
+  deployments: DOMAIN_ICONS.deployments,
+  nodes: DOMAIN_ICONS.nodes,
+  services: DOMAIN_ICONS.services,
+  backups: DOMAIN_ICONS.backups,
+  observability: DOMAIN_ICONS.observability,
+  alerts: DOMAIN_ICONS.alerts,
+  settings: DOMAIN_ICONS.settings,
+}
 
 function getInitials(value: string): string {
   const cleaned = value.trim()
@@ -161,11 +158,11 @@ export function AppSidebar({
                   />
                 }
               >
-                <div className="flex size-8 shrink-0 items-center justify-center bg-sidebar-primary text-sidebar-primary-foreground">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
                   <UpberthLogo className="size-4" />
                 </div>
                 <div className="grid flex-1 text-left text-xs leading-tight">
-                  <span className="truncate font-heading font-semibold">
+                  <span className="truncate font-semibold">
                     {activeWorkspaceName}
                   </span>
                   <span className="truncate text-muted-foreground">
@@ -192,7 +189,7 @@ export function AppSidebar({
                           }
                         }}
                       >
-                        <div className="flex size-5 shrink-0 items-center justify-center border font-heading text-xs font-medium">
+                        <div className="flex size-5 shrink-0 items-center justify-center rounded-sm border text-xs font-medium">
                           {getInitials(ws.name)}
                         </div>
                         <div className="flex flex-1 flex-col truncate">
@@ -254,12 +251,15 @@ export function AppSidebar({
                         }
                         onClick={closeMobileSidebar}
                       >
-                        <Icon aria-hidden="true" />
+                        <Icon />
                         <span>{title}</span>
                         {showUpdate && (
-                          <span className="ml-auto bg-status-warning/15 px-1.5 py-0.5 text-xs font-medium text-status-warning group-data-[collapsible=icon]:hidden">
+                          <Badge
+                            variant="secondary"
+                            className="ml-auto group-data-[collapsible=icon]:hidden"
+                          >
                             Update
-                          </span>
+                          </Badge>
                         )}
                       </SidebarMenuButton>
                     </SidebarMenuItem>

@@ -10,7 +10,6 @@ import {
   EyeIcon,
   EyeOffIcon,
   HardDriveIcon,
-  KeyRoundIcon,
   LayersIcon,
   MoreHorizontalIcon,
   PlayIcon,
@@ -18,9 +17,7 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
   SaveIcon,
-  ScrollTextIcon,
   ServerIcon,
-  SlidersHorizontalIcon,
   SquareIcon,
   Trash2Icon,
 } from "lucide-react"
@@ -41,13 +38,10 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
-import {
   Card,
+  CardAction,
   CardContent,
+  CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
@@ -71,6 +65,7 @@ import {
 import {
   Empty,
   EmptyContent,
+  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
@@ -85,7 +80,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Separator } from "@/components/ui/separator"
 import {
   Table,
   TableBody,
@@ -94,7 +88,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import type {
   BackupPolicyRecord,
   BackupRunRecord,
@@ -115,15 +115,11 @@ export const SERVICE_SECTION_LABELS: Record<ServiceDetailSection, string> = {
   backups: "Backups",
 }
 
-const SERVICE_NAV_ITEMS: Array<{
-  id: ServiceDetailSection
-  label: string
-  icon: React.ComponentType<{ className?: string }>
-}> = [
-  { id: "config", label: "Configuration", icon: SlidersHorizontalIcon },
-  { id: "logs", label: "Runtime Logs", icon: ScrollTextIcon },
-  { id: "credentials", label: "Credentials", icon: KeyRoundIcon },
-  { id: "backups", label: "Backups", icon: HardDriveIcon },
+const SERVICE_SECTIONS: ServiceDetailSection[] = [
+  "config",
+  "logs",
+  "credentials",
+  "backups",
 ]
 
 function EngineIcon({
@@ -166,7 +162,6 @@ export function ServiceDetailPanel({
   onServiceUpdated: (updated: ManagedServiceRecord) => void
   onServiceDeleted: (serviceId: string) => void
 }) {
-  // Configuration form state
   const [name, setName] = React.useState(service.name)
   const [image, setImage] = React.useState(service.image)
   const [hostPort, setHostPort] = React.useState(String(service.host_port))
@@ -175,14 +170,12 @@ export function ServiceDetailPanel({
   const [saving, setSaving] = React.useState(false)
   const [actionBusy, setActionBusy] = React.useState<string | null>(null)
 
-  // Credentials state
   const [connection, setConnection] =
     React.useState<ServiceConnectionResponse | null>(null)
   const [revealed, setRevealed] = React.useState(false)
   const [restartOpen, setRestartOpen] = React.useState(false)
   const [loadingCreds, setLoadingCreds] = React.useState(false)
 
-  // Backups state (scoped to this service)
   const [policies, setPolicies] = React.useState<BackupPolicyRecord[]>([])
   const [runs, setRuns] = React.useState<BackupRunRecord[]>([])
   const [policyModalOpen, setPolicyModalOpen] = React.useState(false)
@@ -193,7 +186,6 @@ export function ServiceDetailPanel({
   const [policyRetention, setPolicyRetention] = React.useState("7")
   const [savingPolicy, setSavingPolicy] = React.useState(false)
 
-  // Delete confirmation
   const [deleteOpen, setDeleteOpen] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
 
@@ -425,25 +417,25 @@ export function ServiceDetailPanel({
   const hasNode = Boolean(service.node_id)
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       {/* Service Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <Button
-              size="icon-xs"
+              size="icon-sm"
               variant="ghost"
               aria-label="Back to services"
               render={<Link href="/services" />}
             >
               <ArrowLeftIcon />
             </Button>
-            <h1 className="min-w-0 font-heading text-xl font-semibold tracking-tight break-words sm:text-2xl">
+            <h1 className="min-w-0 text-2xl font-semibold tracking-tight break-words">
               {service.name}
             </h1>
             <StatusIndicator status={service.status} />
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-7 font-mono text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pl-10 font-mono text-xs text-muted-foreground">
             <span>{service.container_name}</span>
             <span className="text-border">·</span>
             <span>{service.image}</span>
@@ -458,7 +450,6 @@ export function ServiceDetailPanel({
           <div className="flex flex-wrap items-center gap-2">
             {isRunning ? (
               <Button
-                size="sm"
                 disabled={!hasNode || Boolean(actionBusy)}
                 onClick={() => setRestartOpen(true)}
               >
@@ -467,7 +458,6 @@ export function ServiceDetailPanel({
               </Button>
             ) : (
               <Button
-                size="sm"
                 disabled={!hasNode || Boolean(actionBusy)}
                 onClick={() => void runContainerAction("start")}
               >
@@ -480,7 +470,7 @@ export function ServiceDetailPanel({
               <DropdownMenuTrigger
                 render={
                   <Button
-                    size="icon-sm"
+                    size="icon"
                     variant="outline"
                     aria-label="Service actions"
                   />
@@ -521,281 +511,270 @@ export function ServiceDetailPanel({
         )}
       </div>
 
-      <Separator />
+      {/* Horizontal Section Tabs */}
+      <Tabs
+        value={activeSection}
+        onValueChange={(value) => {
+          const next = value as ServiceDetailSection
+          if (next !== "credentials") {
+            setRevealed(false)
+            setConnection(null)
+          }
+          onSelectSection(next)
+        }}
+        className="gap-6"
+      >
+        <div className="border-b">
+          <TabsList variant="line" className="h-auto flex-wrap">
+            {SERVICE_SECTIONS.map((section) => (
+              <TabsTrigger key={section} value={section}>
+                {SERVICE_SECTION_LABELS[section]}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
 
-      {/* Inner Sidebar + Content */}
-      <div className="flex flex-col gap-6 md:flex-row md:items-start">
-        <aside className="relative w-full shrink-0 md:w-52 md:border-r md:pr-4">
-          <nav
-            aria-label="Service sections"
-            className="flex gap-1 overflow-x-auto pr-6 pb-1 md:flex-col md:overflow-visible md:pr-0 md:pb-0"
+        {/* CONFIGURATION */}
+        <TabsContent value="config" className="flex flex-col gap-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <Card size="sm">
+              <CardHeader>
+                <CardDescription>Engine</CardDescription>
+                <CardAction>
+                  <EngineIcon
+                    kind={service.kind}
+                    className="size-4 text-muted-foreground"
+                  />
+                </CardAction>
+              </CardHeader>
+              <CardContent className="gap-0.5">
+                <span className="text-base font-semibold">
+                  {formatServiceEngineLabel(service.kind, service.image)}
+                </span>
+                <span className="truncate font-mono text-xs text-muted-foreground">
+                  {service.image}
+                </span>
+              </CardContent>
+            </Card>
+
+            <Card size="sm">
+              <CardHeader>
+                <CardDescription>Target Node</CardDescription>
+                <CardAction>
+                  <ServerIcon className="size-4 text-muted-foreground" />
+                </CardAction>
+              </CardHeader>
+              <CardContent className="gap-0.5">
+                {service.node_id ? (
+                  <Link
+                    href={`/nodes/${service.node_id}`}
+                    className="text-base font-semibold hover:underline"
+                  >
+                    {assignedNodeName}
+                  </Link>
+                ) : (
+                  <span className="text-base font-semibold text-muted-foreground">
+                    Unassigned
+                  </span>
+                )}
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  port :{service.host_port}
+                </span>
+              </CardContent>
+            </Card>
+
+            <Card size="sm">
+              <CardHeader>
+                <CardDescription>Container</CardDescription>
+                <CardAction>
+                  <BoxIcon className="size-4 text-muted-foreground" />
+                </CardAction>
+              </CardHeader>
+              <CardContent className="gap-1.5">
+                <div>
+                  <StatusIndicator status={service.status} />
+                </div>
+                <span className="truncate font-mono text-xs text-muted-foreground">
+                  {service.container_name}
+                </span>
+              </CardContent>
+            </Card>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void saveConfig(false)
+            }}
           >
-            {SERVICE_NAV_ITEMS.map((item) => {
-              const Icon = item.icon
-              const isActive = activeSection === item.id
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={isActive ? "page" : undefined}
-                  onClick={() => {
-                    if (item.id !== "credentials") {
-                      setRevealed(false)
-                      setConnection(null)
-                    }
-                    onSelectSection(item.id)
-                  }}
-                  className={cn(
-                    "flex shrink-0 items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted hover:text-foreground md:w-full",
-                    isActive
-                      ? "bg-accent font-medium text-accent-foreground md:border-l-2 md:border-primary"
-                      : "text-muted-foreground"
-                  )}
+            <Card>
+              <CardHeader>
+                <CardTitle>Service Configuration</CardTitle>
+                <CardDescription>
+                  Update runtime settings or redeploy this service container.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <FieldGroup>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="svc-cfg-name">
+                        Service Name
+                      </FieldLabel>
+                      <Input
+                        id="svc-cfg-name"
+                        required
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="svc-cfg-image">
+                        Container Image
+                      </FieldLabel>
+                      <Input
+                        id="svc-cfg-image"
+                        required
+                        className="font-mono"
+                        value={image}
+                        onChange={(e) => setImage(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+
+                  <div
+                    className={cn(
+                      "grid grid-cols-1 gap-4",
+                      service.kind === "postgres"
+                        ? "sm:grid-cols-3"
+                        : "sm:grid-cols-2"
+                    )}
+                  >
+                    <Field>
+                      <FieldLabel>Target Node</FieldLabel>
+                      <Select
+                        value={nodeId}
+                        onValueChange={(v) => setNodeId(v ?? "none")}
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue>{selectedNodeLabel}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectItem value="none">Unassigned</SelectItem>
+                            {nodes.map((n) => (
+                              <SelectItem key={n.node_id} value={n.node_id}>
+                                {n.node_name}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="svc-cfg-port">Host Port</FieldLabel>
+                      <Input
+                        id="svc-cfg-port"
+                        type="number"
+                        min={1}
+                        max={65535}
+                        required
+                        className="font-mono tabular-nums"
+                        value={hostPort}
+                        onChange={(e) => setHostPort(e.target.value)}
+                      />
+                    </Field>
+
+                    {service.kind === "postgres" && (
+                      <Field>
+                        <FieldLabel htmlFor="svc-cfg-db">
+                          Database Name
+                        </FieldLabel>
+                        <Input
+                          id="svc-cfg-db"
+                          required
+                          className="font-mono"
+                          value={databaseName}
+                          onChange={(e) => setDatabaseName(e.target.value)}
+                        />
+                      </Field>
+                    )}
+                  </div>
+                </FieldGroup>
+              </CardContent>
+              <CardFooter className="justify-end gap-2">
+                <Button
+                  type="submit"
+                  variant={nodeId !== "none" ? "outline" : "default"}
+                  disabled={!canManage || saving}
                 >
-                  <Icon className="size-4 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              )
-            })}
-          </nav>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-background to-transparent md:hidden"
+                  <SaveIcon data-icon="inline-start" />
+                  {saving ? "Saving…" : "Save Changes"}
+                </Button>
+                {nodeId !== "none" && (
+                  <Button
+                    type="button"
+                    disabled={!canManage || saving || Boolean(actionBusy)}
+                    onClick={() => void saveConfig(true)}
+                  >
+                    <RefreshCwIcon data-icon="inline-start" />
+                    Save &amp; Redeploy
+                  </Button>
+                )}
+              </CardFooter>
+            </Card>
+          </form>
+        </TabsContent>
+
+        {/* RUNTIME LOGS */}
+        <TabsContent value="logs" className="flex flex-col gap-5">
+          <ContainerLogsConsole
+            fetchUrl={`/api/upberth/services/${service.id}/container/logs`}
+            containerLabel={service.container_name}
+            disabled={!hasNode}
+            disabledMessage="Assign this service to a node and deploy it to stream runtime container logs."
           />
-        </aside>
+        </TabsContent>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-5">
-          {/* CONFIGURATION */}
-          {activeSection === "config" && (
-            <>
-              <section className="grid grid-cols-1 gap-px border bg-border sm:grid-cols-3">
-                <div className="flex flex-col justify-between gap-2 bg-card p-4">
-                  <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>Engine</span>
-                    <EngineIcon kind={service.kind} className="size-3.5" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <span className="font-heading text-base font-semibold">
-                      {formatServiceEngineLabel(service.kind, service.image)}
-                    </span>
-                    <span className="truncate font-mono text-xs text-muted-foreground">
-                      {service.image}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col justify-between gap-2 bg-card p-4">
-                  <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>Target Node</span>
-                    <ServerIcon className="size-3.5" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    {service.node_id ? (
-                      <Link
-                        href={`/nodes/${service.node_id}`}
-                        className="font-heading text-base font-semibold hover:underline"
-                      >
-                        {assignedNodeName}
-                      </Link>
-                    ) : (
-                      <span className="font-heading text-base font-semibold text-muted-foreground">
-                        Unassigned
-                      </span>
-                    )}
-                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                      port :{service.host_port}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col justify-between gap-2 bg-card p-4">
-                  <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>Container</span>
-                    <BoxIcon className="size-3.5" />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <StatusIndicator status={service.status} />
-                    <span className="truncate font-mono text-xs text-muted-foreground">
-                      {service.container_name}
-                    </span>
-                  </div>
-                </div>
-              </section>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  void saveConfig(false)
-                }}
-              >
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Service Configuration</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <FieldGroup>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <Field>
-                          <FieldLabel htmlFor="svc-cfg-name">
-                            Service Name
-                          </FieldLabel>
-                          <Input
-                            id="svc-cfg-name"
-                            required
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                          />
-                        </Field>
-                        <Field>
-                          <FieldLabel htmlFor="svc-cfg-image">
-                            Container Image
-                          </FieldLabel>
-                          <Input
-                            id="svc-cfg-image"
-                            required
-                            className="font-mono"
-                            value={image}
-                            onChange={(e) => setImage(e.target.value)}
-                          />
-                        </Field>
-                      </div>
-
-                      <div
-                        className={cn(
-                          "grid grid-cols-1 gap-3",
-                          service.kind === "postgres"
-                            ? "sm:grid-cols-3"
-                            : "sm:grid-cols-2"
-                        )}
-                      >
-                        <Field>
-                          <FieldLabel>Target Node</FieldLabel>
-                          <Select
-                            value={nodeId}
-                            onValueChange={(v) => setNodeId(v ?? "none")}
-                          >
-                            <SelectTrigger className="w-full">
-                              <SelectValue>{selectedNodeLabel}</SelectValue>
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectGroup>
-                                <SelectItem value="none">Unassigned</SelectItem>
-                                {nodes.map((n) => (
-                                  <SelectItem key={n.node_id} value={n.node_id}>
-                                    {n.node_name}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                            </SelectContent>
-                          </Select>
-                        </Field>
-
-                        <Field>
-                          <FieldLabel htmlFor="svc-cfg-port">
-                            Host Port
-                          </FieldLabel>
-                          <Input
-                            id="svc-cfg-port"
-                            type="number"
-                            min={1}
-                            max={65535}
-                            required
-                            className="font-mono tabular-nums"
-                            value={hostPort}
-                            onChange={(e) => setHostPort(e.target.value)}
-                          />
-                        </Field>
-
-                        {service.kind === "postgres" && (
-                          <Field>
-                            <FieldLabel htmlFor="svc-cfg-db">
-                              Database Name
-                            </FieldLabel>
-                            <Input
-                              id="svc-cfg-db"
-                              required
-                              className="font-mono"
-                              value={databaseName}
-                              onChange={(e) => setDatabaseName(e.target.value)}
-                            />
-                          </Field>
-                        )}
-                      </div>
-                    </FieldGroup>
-                  </CardContent>
-                  <CardFooter className="justify-end gap-2">
-                    <Button
-                      type="submit"
-                      size="sm"
-                      variant={nodeId !== "none" ? "outline" : "default"}
-                      disabled={!canManage || saving}
-                    >
-                      <SaveIcon data-icon="inline-start" />
-                      {saving ? "Saving…" : "Save Changes"}
-                    </Button>
-                    {nodeId !== "none" && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={!canManage || saving || Boolean(actionBusy)}
-                        onClick={() => void saveConfig(true)}
-                      >
-                        <RefreshCwIcon data-icon="inline-start" />
-                        Save &amp; Redeploy
-                      </Button>
-                    )}
-                  </CardFooter>
-                </Card>
-              </form>
-            </>
-          )}
-
-          {/* RUNTIME LOGS */}
-          {activeSection === "logs" && (
-            <ContainerLogsConsole
-              fetchUrl={`/api/upberth/services/${service.id}/container/logs`}
-              containerLabel={service.container_name}
-              disabled={!hasNode}
-              disabledMessage="Assign this service to a node and deploy it to stream runtime container logs."
-            />
-          )}
-
-          {/* CREDENTIALS */}
-          {activeSection === "credentials" && !canManage && (
+        {/* CREDENTIALS */}
+        <TabsContent value="credentials" className="flex flex-col gap-5">
+          {!canManage ? (
             <Alert>
               <AlertTitle>Credentials are restricted</AlertTitle>
               <AlertDescription>
                 A developer role or higher is required to reveal credentials.
               </AlertDescription>
             </Alert>
-          )}
-          {activeSection === "credentials" && canManage && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-heading text-sm font-medium">
-                  Connection Credentials
-                </h2>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={loadingCreds}
-                  onClick={() => {
-                    if (revealed) {
-                      setRevealed(false)
-                      setConnection(null)
-                    } else void loadCredentials()
-                  }}
-                >
-                  {revealed ? (
-                    <EyeOffIcon data-icon="inline-start" />
-                  ) : (
-                    <EyeIcon data-icon="inline-start" />
-                  )}
-                  {revealed ? "Hide Secrets" : "Reveal Secrets"}
-                </Button>
-              </div>
-
-              <div className="flex flex-col divide-y border bg-card text-xs">
+          ) : (
+            <Card>
+              <CardHeader>
+                <CardTitle>Connection Credentials</CardTitle>
+                <CardDescription>
+                  Reveal encrypted connection URIs and secrets when needed.
+                </CardDescription>
+                <CardAction>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={loadingCreds}
+                    onClick={() => {
+                      if (revealed) {
+                        setRevealed(false)
+                        setConnection(null)
+                      } else void loadCredentials()
+                    }}
+                  >
+                    {revealed ? (
+                      <EyeOffIcon data-icon="inline-start" />
+                    ) : (
+                      <EyeIcon data-icon="inline-start" />
+                    )}
+                    {revealed ? "Hide Secrets" : "Reveal Secrets"}
+                  </Button>
+                </CardAction>
+              </CardHeader>
+              <CardContent className="gap-0 divide-y text-xs">
                 {[
                   {
                     label: "External URI",
@@ -843,7 +822,7 @@ export function ServiceDetailPanel({
                 ].map((row) => (
                   <div
                     key={row.label}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
                   >
                     <span className="w-36 shrink-0 text-muted-foreground">
                       {row.label}
@@ -858,7 +837,7 @@ export function ServiceDetailPanel({
                         render={
                           <Button
                             aria-label={`Copy ${row.label}`}
-                            size="icon-xs"
+                            size="icon-sm"
                             variant="ghost"
                             disabled={!row.value || (row.secret && !revealed)}
                             onClick={() => copyValue(row.value, row.label)}
@@ -871,17 +850,20 @@ export function ServiceDetailPanel({
                     </Tooltip>
                   </div>
                 ))}
-              </div>
-            </>
+              </CardContent>
+            </Card>
           )}
+        </TabsContent>
 
-          {/* BACKUPS */}
-          {activeSection === "backups" && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-heading text-sm font-medium">
-                  Backup Policies
-                </h2>
+        {/* BACKUPS */}
+        <TabsContent value="backups" className="flex flex-col gap-5">
+          <Card>
+            <CardHeader>
+              <CardTitle>Backup Policies</CardTitle>
+              <CardDescription>
+                Scheduled dumps configured for {service.name}.
+              </CardDescription>
+              <CardAction>
                 <Button
                   size="sm"
                   disabled={!canManage}
@@ -890,10 +872,11 @@ export function ServiceDetailPanel({
                   <PlusIcon data-icon="inline-start" />
                   New Policy
                 </Button>
-              </div>
-
+              </CardAction>
+            </CardHeader>
+            <CardContent>
               {policies.length === 0 ? (
-                <Empty className="border bg-card py-10">
+                <Empty>
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
                       <HardDriveIcon />
@@ -901,11 +884,15 @@ export function ServiceDetailPanel({
                     <EmptyTitle>
                       No backup policies for {service.name}
                     </EmptyTitle>
+                    <EmptyDescription>
+                      Schedule automated encrypted dumps to S3-compatible
+                      storage.
+                    </EmptyDescription>
                   </EmptyHeader>
                   <EmptyContent>
                     <Button
-                      size="sm"
                       variant="outline"
+                      disabled={!canManage}
                       onClick={() => setPolicyModalOpen(true)}
                     >
                       <PlusIcon data-icon="inline-start" />
@@ -914,109 +901,103 @@ export function ServiceDetailPanel({
                   </EmptyContent>
                 </Empty>
               ) : (
-                <div className="border bg-card">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Policy</TableHead>
-                        <TableHead>Schedule</TableHead>
-                        <TableHead>Bucket</TableHead>
-                        <TableHead>Retention</TableHead>
-                        <TableHead className="w-24" />
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Policy</TableHead>
+                      <TableHead>Schedule</TableHead>
+                      <TableHead>Bucket</TableHead>
+                      <TableHead>Retention</TableHead>
+                      <TableHead className="w-24" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {policies.map((p) => (
+                      <TableRow key={p.id}>
+                        <TableCell className="font-medium">{p.name}</TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">
+                          {p.schedule_cron}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">
+                          s3://{p.s3_bucket}/{p.s3_prefix}
+                        </TableCell>
+                        <TableCell className="text-xs tabular-nums">
+                          {p.retention_count} copies
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={!canManage}
+                            onClick={() => void runBackupNow(p.id)}
+                          >
+                            <PlayIcon data-icon="inline-start" />
+                            Run
+                          </Button>
+                        </TableCell>
                       </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {policies.map((p) => (
-                        <TableRow key={p.id}>
-                          <TableCell className="font-medium">
-                            {p.name}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">
-                            {p.schedule_cron}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">
-                            s3://{p.s3_bucket}/{p.s3_prefix}
-                          </TableCell>
-                          <TableCell className="text-xs tabular-nums">
-                            {p.retention_count} copies
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              disabled={!canManage}
-                              onClick={() => void runBackupNow(p.id)}
-                            >
-                              <PlayIcon data-icon="inline-start" />
-                              Run
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+                    ))}
+                  </TableBody>
+                </Table>
               )}
+            </CardContent>
+          </Card>
 
-              {runs.length > 0 && (
-                <section className="flex flex-col gap-3">
-                  <h3 className="font-heading text-xs font-medium text-muted-foreground">
-                    Recent Runs
-                  </h3>
-                  <div className="border bg-card">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Status</TableHead>
-                          <TableHead>Archive</TableHead>
-                          <TableHead>Size</TableHead>
-                          <TableHead>Started</TableHead>
-                          <TableHead className="w-24" />
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {runs.map((r) => (
-                          <TableRow key={r.id}>
-                            <TableCell>
-                              <StatusIndicator status={r.status} />
-                            </TableCell>
-                            <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
-                              {r.object_key}
-                            </TableCell>
-                            <TableCell className="font-mono text-xs tabular-nums">
-                              {formatBytes(r.size_bytes)}
-                            </TableCell>
-                            <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                              {new Date(r.started_at).toLocaleString()}
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                disabled={
-                                  !canManage || r.status !== "succeeded"
-                                }
-                                render={
-                                  <Link
-                                    href={`/backups?tab=history&restore=${encodeURIComponent(r.id)}`}
-                                  />
-                                }
-                              >
-                                <RotateCcwIcon data-icon="inline-start" />
-                                Restore
-                              </Button>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                </section>
-              )}
-            </>
+          {runs.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Recent Runs</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Archive</TableHead>
+                      <TableHead>Size</TableHead>
+                      <TableHead>Started</TableHead>
+                      <TableHead className="w-24" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {runs.map((r) => (
+                      <TableRow key={r.id}>
+                        <TableCell>
+                          <StatusIndicator status={r.status} />
+                        </TableCell>
+                        <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
+                          {r.object_key}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs tabular-nums">
+                          {formatBytes(r.size_bytes)}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                          {new Date(r.started_at).toLocaleString()}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={!canManage || r.status !== "succeeded"}
+                            render={
+                              <Link
+                                href={`/backups?tab=history&restore=${encodeURIComponent(r.id)}`}
+                              />
+                            }
+                          >
+                            <RotateCcwIcon data-icon="inline-start" />
+                            Restore
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
           )}
-        </div>
-      </div>
+        </TabsContent>
+      </Tabs>
 
       {/* Create Backup Policy Modal */}
       <Dialog open={policyModalOpen} onOpenChange={setPolicyModalOpen}>
@@ -1089,13 +1070,12 @@ export function ServiceDetailPanel({
             <DialogFooter>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onClick={() => setPolicyModalOpen(false)}
               >
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={savingPolicy}>
+              <Button type="submit" disabled={savingPolicy}>
                 <PlusIcon data-icon="inline-start" />
                 {savingPolicy ? "Creating…" : "Create Policy"}
               </Button>
@@ -1104,7 +1084,7 @@ export function ServiceDetailPanel({
         </DialogContent>
       </Dialog>
 
-      {/* Delete Confirmation */}
+      {/* Restart Confirmation */}
       <AlertDialog open={restartOpen} onOpenChange={setRestartOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1114,9 +1094,8 @@ export function ServiceDetailPanel({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              size="sm"
               onClick={() => void runContainerAction("restart")}
             >
               Restart service
@@ -1124,6 +1103,8 @@ export function ServiceDetailPanel({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Delete Confirmation */}
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1136,11 +1117,8 @@ export function ServiceDetailPanel({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel size="sm" disabled={deleting}>
-              Cancel
-            </AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              size="sm"
               variant="destructive"
               disabled={deleting}
               onClick={() => void handleDeleteService()}

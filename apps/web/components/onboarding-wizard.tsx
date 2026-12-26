@@ -12,7 +12,6 @@ import {
   GitBranchIcon,
   GlobeIcon,
   HardDriveIcon,
-  KeyRoundIcon,
   LayersIcon,
   PlayIcon,
   PlusIcon,
@@ -28,6 +27,14 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import {
   Field,
   FieldDescription,
@@ -478,59 +485,61 @@ export function OnboardingWizard({
 
       <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-8 px-6 py-10">
         {/* Stepper */}
-        <nav
-          aria-label="Setup steps"
-          className="grid grid-cols-2 gap-px border bg-border sm:grid-cols-4"
-        >
-          {STEPS.map((item) => {
-            const active = step === item.id
-            const done = stepDone[item.id]
-            const submitDomains = step === "infra" && item.id === "ready"
-            return (
-              <button
-                key={item.id}
-                type={submitDomains ? "submit" : "button"}
-                aria-current={active ? "step" : undefined}
-                form={submitDomains ? domainFormId : undefined}
-                disabled={
-                  finishing ||
-                  domainStatus === "checking" ||
-                  (submitDomains && domainStatus !== "ready")
-                }
-                onClick={submitDomains ? undefined : () => setStep(item.id)}
-                className={cn(
-                  "flex min-h-11 items-center justify-center gap-2 bg-background px-3 py-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ring",
-                  active
-                    ? "bg-muted font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-                )}
-              >
-                <span
-                  className={cn(
-                    "flex size-4 shrink-0 items-center justify-center border font-mono text-xs",
-                    done
-                      ? "border-[var(--status-success)] bg-[var(--status-success)] text-background"
-                      : active
-                        ? "border-foreground text-foreground"
-                        : "border-border text-muted-foreground"
-                  )}
-                >
-                  {done ? <CheckIcon className="size-2.5" /> : item.number}
-                </span>
-                <span className="truncate">{item.label}</span>
-              </button>
-            )
-          })}
-        </nav>
+        <Card size="sm" className="py-1.5">
+          <CardContent className="px-1.5">
+            <nav
+              aria-label="Setup steps"
+              className="grid grid-cols-2 gap-1 sm:grid-cols-4"
+            >
+              {STEPS.map((item) => {
+                const active = step === item.id
+                const done = stepDone[item.id]
+                const submitDomains = step === "infra" && item.id === "ready"
+                return (
+                  <Button
+                    key={item.id}
+                    type={submitDomains ? "submit" : "button"}
+                    variant={active ? "secondary" : "ghost"}
+                    aria-current={active ? "step" : undefined}
+                    form={submitDomains ? domainFormId : undefined}
+                    disabled={
+                      finishing ||
+                      domainStatus === "checking" ||
+                      (submitDomains && domainStatus !== "ready")
+                    }
+                    onClick={
+                      submitDomains ? undefined : () => setStep(item.id)
+                    }
+                    className="w-full justify-center"
+                  >
+                    <span
+                      className={cn(
+                        "flex size-5 shrink-0 items-center justify-center rounded-full border font-mono text-xs",
+                        done
+                          ? "border-status-success bg-status-success text-background"
+                          : active
+                            ? "border-foreground text-foreground"
+                            : "border-border text-muted-foreground"
+                      )}
+                    >
+                      {done ? <CheckIcon className="size-3" /> : item.number}
+                    </span>
+                    <span className="truncate">{item.label}</span>
+                  </Button>
+                )
+              })}
+            </nav>
+          </CardContent>
+        </Card>
 
         {/* STEP 1: NODE */}
         {step === "node" && (
           <section className="flex flex-col gap-6">
             <div className="flex flex-col gap-1">
-              <h1 className="font-heading text-xl font-semibold tracking-tight">
+              <h1 className="text-xl font-semibold tracking-tight">
                 Connect a server node
               </h1>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 Upberth runs containers on any Linux or local Docker host
                 connected via <code className="font-mono">upberth-agent</code>.
               </p>
@@ -538,27 +547,29 @@ export function OnboardingWizard({
 
             {onlineNodes.length > 0 && (
               <div className="flex flex-col gap-3">
-                <div className="divide-y border">
-                  {onlineNodes.map((n) => (
-                    <div
-                      key={n.node_id}
-                      className="flex items-center justify-between gap-3 px-4 py-3"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <ServerIcon className="size-4 shrink-0 text-muted-foreground" />
-                        <div className="min-w-0">
-                          <div className="truncate font-mono text-xs font-medium">
-                            {n.node_name}
-                          </div>
-                          <div className="truncate font-mono text-xs text-muted-foreground">
-                            {n.hostname} · {n.os}/{n.arch}
+                <Card size="sm" className="py-0">
+                  <CardContent className="gap-0 divide-y px-0">
+                    {onlineNodes.map((n) => (
+                      <div
+                        key={n.node_id}
+                        className="flex items-center justify-between gap-3 px-4 py-3"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <ServerIcon className="size-4 shrink-0 text-muted-foreground" />
+                          <div className="min-w-0">
+                            <div className="truncate font-mono text-xs font-medium">
+                              {n.node_name}
+                            </div>
+                            <div className="truncate font-mono text-xs text-muted-foreground">
+                              {n.hostname} · {n.os}/{n.arch}
+                            </div>
                           </div>
                         </div>
+                        <StatusIndicator status="online" label="Online" />
                       </div>
-                      <StatusIndicator status="online" label="Online" />
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </CardContent>
+                </Card>
 
                 {!showEnrollForm && (
                   <div className="flex items-center justify-between">
@@ -588,108 +599,112 @@ export function OnboardingWizard({
             )}
 
             {(onlineNodes.length === 0 || showEnrollForm) && (
-              <div className="flex flex-col gap-4 border p-4">
-                <form
-                  onSubmit={handleGenerateEnroll}
-                  className="flex flex-col gap-3 sm:flex-row sm:items-end"
-                >
-                  <Field className="flex-1">
-                    <FieldLabel htmlFor="onboard-node-hint">
-                      Node name (optional)
-                    </FieldLabel>
-                    <Input
-                      id="onboard-node-hint"
-                      placeholder="prod-sg-01"
-                      value={nodeNameHint}
-                      onChange={(e) => setNodeNameHint(e.target.value)}
-                    />
-                  </Field>
-                  <Button
-                    type="submit"
-                    variant={onlineNodes.length === 0 ? "default" : "outline"}
-                    disabled={enrolling}
+              <Card>
+                <CardContent className="gap-4">
+                  <form
+                    onSubmit={handleGenerateEnroll}
+                    className="flex flex-col gap-3 sm:flex-row sm:items-end"
                   >
-                    {enrolling ? "Generating…" : "Generate Command"}
-                  </Button>
-                </form>
+                    <Field className="flex-1">
+                      <FieldLabel htmlFor="onboard-node-hint">
+                        Node name (optional)
+                      </FieldLabel>
+                      <Input
+                        id="onboard-node-hint"
+                        placeholder="prod-sg-01"
+                        value={nodeNameHint}
+                        onChange={(e) => setNodeNameHint(e.target.value)}
+                      />
+                    </Field>
+                    <Button
+                      type="submit"
+                      variant={onlineNodes.length === 0 ? "default" : "outline"}
+                      disabled={enrolling}
+                    >
+                      {enrolling ? "Generating…" : "Generate Command"}
+                    </Button>
+                  </form>
 
-                {enrollResult &&
-                  (() => {
-                    const selectedCommand =
-                      enrollPlatform === "windows" &&
-                      enrollResult.windows_command
-                        ? enrollResult.windows_command
-                        : enrollPlatform === "docker" &&
-                            enrollResult.docker_command
-                          ? enrollResult.docker_command
-                          : enrollResult.command
-                    return (
-                      <div className="flex flex-col gap-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-1">
-                            {(
-                              [
-                                ["unix", "Linux / macOS"],
-                                ["windows", "Windows"],
-                                ["docker", "Docker"],
-                              ] as const
-                            ).map(([id, label]) => (
-                              <Button
-                                key={id}
-                                type="button"
-                                size="xs"
-                                variant={
-                                  enrollPlatform === id ? "default" : "outline"
-                                }
-                                onClick={() => setEnrollPlatform(id)}
-                              >
-                                {label}
-                              </Button>
-                            ))}
+                  {enrollResult &&
+                    (() => {
+                      const selectedCommand =
+                        enrollPlatform === "windows" &&
+                        enrollResult.windows_command
+                          ? enrollResult.windows_command
+                          : enrollPlatform === "docker" &&
+                              enrollResult.docker_command
+                            ? enrollResult.docker_command
+                            : enrollResult.command
+                      return (
+                        <div className="flex flex-col gap-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              {(
+                                [
+                                  ["unix", "Linux / macOS"],
+                                  ["windows", "Windows"],
+                                  ["docker", "Docker"],
+                                ] as const
+                              ).map(([id, label]) => (
+                                <Button
+                                  key={id}
+                                  type="button"
+                                  size="sm"
+                                  variant={
+                                    enrollPlatform === id
+                                      ? "secondary"
+                                      : "outline"
+                                  }
+                                  onClick={() => setEnrollPlatform(id)}
+                                >
+                                  {label}
+                                </Button>
+                              ))}
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                void navigator.clipboard.writeText(
+                                  selectedCommand
+                                )
+                                toast.add({
+                                  type: "info",
+                                  title: "Command copied",
+                                })
+                              }}
+                            >
+                              <CopyIcon data-icon="inline-start" />
+                              Copy
+                            </Button>
                           </div>
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            onClick={() => {
-                              void navigator.clipboard.writeText(
-                                selectedCommand
-                              )
-                              toast.add({
-                                type: "info",
-                                title: "Command copied",
-                              })
-                            }}
-                          >
-                            <CopyIcon data-icon="inline-start" />
-                            Copy
-                          </Button>
+                          <pre className="overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
+                            {selectedCommand}
+                          </pre>
+                          <div className="flex items-center justify-between pt-1">
+                            <span className="text-xs text-muted-foreground">
+                              Waiting for agent heartbeat…
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={refreshing}
+                              onClick={() => void onRefreshWorkspace()}
+                            >
+                              <RefreshCwIcon
+                                data-icon="inline-start"
+                                className={
+                                  refreshing ? "animate-spin" : undefined
+                                }
+                              />
+                              Check Connection
+                            </Button>
+                          </div>
                         </div>
-                        <pre className="overflow-x-auto border bg-muted p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
-                          {selectedCommand}
-                        </pre>
-                        <div className="flex items-center justify-between pt-1">
-                          <span className="text-xs text-muted-foreground">
-                            Waiting for agent heartbeat…
-                          </span>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={refreshing}
-                            onClick={() => void onRefreshWorkspace()}
-                          >
-                            <RefreshCwIcon
-                              data-icon="inline-start"
-                              className={
-                                refreshing ? "animate-spin" : undefined
-                              }
-                            />
-                            Check Connection
-                          </Button>
-                        </div>
-                      </div>
-                    )
-                  })()}
-              </div>
+                      )
+                    })()}
+                </CardContent>
+              </Card>
             )}
 
             <div className="flex items-center justify-between border-t pt-4">
@@ -715,10 +730,10 @@ export function OnboardingWizard({
         {step === "github" && (
           <section className="flex flex-col gap-6">
             <div className="flex flex-col gap-1">
-              <h1 className="font-heading text-xl font-semibold tracking-tight">
+              <h1 className="text-xl font-semibold tracking-tight">
                 Connect GitHub
               </h1>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 Import repositories directly when creating applications,
                 including private repos.
               </p>
@@ -753,46 +768,48 @@ export function OnboardingWizard({
 
             {readyConnections.length > 0 && (
               <div className="flex flex-col gap-3">
-                <div className="divide-y border">
-                  {readyConnections.map((conn) => (
-                    <div
-                      key={conn.id}
-                      className="flex items-center justify-between gap-3 px-4 py-3"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <Avatar className="size-7">
-                          {conn.account_avatar_url && (
-                            <AvatarImage
-                              src={conn.account_avatar_url}
-                              alt={conn.account_login}
-                            />
-                          )}
-                          <AvatarFallback className="text-xs">
-                            {(conn.account_login || conn.name)
-                              .slice(0, 2)
-                              .toUpperCase()}
-                          </AvatarFallback>
-                        </Avatar>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate font-mono text-xs font-medium">
-                              {conn.account_login || conn.name}
-                            </span>
-                            <Badge variant="outline" className="text-xs">
-                              {conn.kind === "github_app"
-                                ? "GitHub App"
-                                : "Token"}
-                            </Badge>
-                          </div>
-                          <div className="truncate text-xs text-muted-foreground">
-                            {conn.name}
+                <Card size="sm" className="py-0">
+                  <CardContent className="gap-0 divide-y px-0">
+                    {readyConnections.map((conn) => (
+                      <div
+                        key={conn.id}
+                        className="flex items-center justify-between gap-3 px-4 py-3"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Avatar className="size-7">
+                            {conn.account_avatar_url && (
+                              <AvatarImage
+                                src={conn.account_avatar_url}
+                                alt={conn.account_login}
+                              />
+                            )}
+                            <AvatarFallback className="text-xs">
+                              {(conn.account_login || conn.name)
+                                .slice(0, 2)
+                                .toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate font-mono text-xs font-medium">
+                                {conn.account_login || conn.name}
+                              </span>
+                              <Badge variant="outline">
+                                {conn.kind === "github_app"
+                                  ? "GitHub App"
+                                  : "Token"}
+                              </Badge>
+                            </div>
+                            <div className="truncate text-xs text-muted-foreground">
+                              {conn.name}
+                            </div>
                           </div>
                         </div>
+                        <StatusIndicator status="online" label="Connected" />
                       </div>
-                      <StatusIndicator status="online" label="Connected" />
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </CardContent>
+                </Card>
 
                 {!showGitForm && (
                   <div>
@@ -810,131 +827,129 @@ export function OnboardingWizard({
             )}
 
             {!loadingGit && (readyConnections.length === 0 || showGitForm) && (
-              <div className="border p-4">
-                <Tabs
-                  value={gitTab}
-                  onValueChange={(v) => setGitTab(v as "app" | "pat")}
-                >
-                  <TabsList variant="line" className="mb-4 w-full border-b">
-                    <TabsTrigger value="app" className="gap-1.5">
-                      <GitBranchIcon className="size-3.5" />
-                      GitHub App
-                    </TabsTrigger>
-                    <TabsTrigger value="pat" className="gap-1.5">
-                      <KeyRoundIcon className="size-3.5" />
-                      Personal Access Token
-                    </TabsTrigger>
-                  </TabsList>
+              <Card>
+                <CardContent>
+                  <Tabs
+                    value={gitTab}
+                    onValueChange={(v) => setGitTab(v as "app" | "pat")}
+                  >
+                    <TabsList variant="line" className="mb-4 w-full border-b">
+                      <TabsTrigger value="app">GitHub App</TabsTrigger>
+                      <TabsTrigger value="pat">
+                        Personal Access Token
+                      </TabsTrigger>
+                    </TabsList>
 
-                  <TabsContent value="app">
-                    <form
-                      onSubmit={handleStartGitHubApp}
-                      className="flex flex-col gap-4"
-                    >
-                      <FieldGroup>
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <Field>
-                            <FieldLabel htmlFor="onboard-gh-name">
-                              App Name (optional)
-                            </FieldLabel>
-                            <Input
-                              id="onboard-gh-name"
-                              placeholder="upberth-personal"
-                              value={appName}
-                              onChange={(e) => setAppName(e.target.value)}
-                            />
-                          </Field>
-                          <Field>
-                            <FieldLabel htmlFor="onboard-gh-org">
-                              Organization (optional)
-                            </FieldLabel>
-                            <Input
-                              id="onboard-gh-org"
-                              placeholder="Leave blank for personal"
-                              value={appOrg}
-                              onChange={(e) => setAppOrg(e.target.value)}
-                            />
-                          </Field>
+                    <TabsContent value="app">
+                      <form
+                        onSubmit={handleStartGitHubApp}
+                        className="flex flex-col gap-4"
+                      >
+                        <FieldGroup>
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <Field>
+                              <FieldLabel htmlFor="onboard-gh-name">
+                                App Name (optional)
+                              </FieldLabel>
+                              <Input
+                                id="onboard-gh-name"
+                                placeholder="upberth-personal"
+                                value={appName}
+                                onChange={(e) => setAppName(e.target.value)}
+                              />
+                            </Field>
+                            <Field>
+                              <FieldLabel htmlFor="onboard-gh-org">
+                                Organization (optional)
+                              </FieldLabel>
+                              <Input
+                                id="onboard-gh-org"
+                                placeholder="Leave blank for personal"
+                                value={appOrg}
+                                onChange={(e) => setAppOrg(e.target.value)}
+                              />
+                            </Field>
+                          </div>
+                          <FieldDescription>
+                            Creates a private GitHub App, lets you select
+                            repositories, and brings you right back here.
+                          </FieldDescription>
+                        </FieldGroup>
+                        <div className="flex justify-end">
+                          <Button
+                            type="submit"
+                            variant={
+                              readyConnections.length === 0
+                                ? "default"
+                                : "outline"
+                            }
+                            disabled={creatingApp}
+                          >
+                            {creatingApp
+                              ? "Redirecting to GitHub…"
+                              : "Connect GitHub App"}
+                            <ExternalLinkIcon data-icon="inline-end" />
+                          </Button>
                         </div>
-                        <FieldDescription>
-                          Creates a private GitHub App, lets you select
-                          repositories, and brings you right back here.
-                        </FieldDescription>
-                      </FieldGroup>
-                      <div className="flex justify-end">
-                        <Button
-                          type="submit"
-                          variant={
-                            readyConnections.length === 0
-                              ? "default"
-                              : "outline"
-                          }
-                          disabled={creatingApp}
-                        >
-                          {creatingApp
-                            ? "Redirecting to GitHub…"
-                            : "Connect GitHub App"}
-                          <ExternalLinkIcon data-icon="inline-end" />
-                        </Button>
-                      </div>
-                    </form>
-                  </TabsContent>
+                      </form>
+                    </TabsContent>
 
-                  <TabsContent value="pat">
-                    <form
-                      onSubmit={handleConnectPat}
-                      className="flex flex-col gap-4"
-                    >
-                      {patError && (
-                        <Alert variant="destructive">
-                          <AlertTitle>Token verification failed</AlertTitle>
-                          <AlertDescription>{patError}</AlertDescription>
-                        </Alert>
-                      )}
-                      <FieldGroup>
-                        <Field>
-                          <FieldLabel htmlFor="onboard-pat-token">
-                            Personal Access Token
-                          </FieldLabel>
-                          <Input
-                            id="onboard-pat-token"
-                            type="password"
-                            required
-                            placeholder="ghp_... or github_pat_..."
-                            className="font-mono"
-                            value={patToken}
-                            onChange={(e) => setPatToken(e.target.value)}
-                          />
-                        </Field>
-                        <Field>
-                          <FieldLabel htmlFor="onboard-pat-name">
-                            Label (optional)
-                          </FieldLabel>
-                          <Input
-                            id="onboard-pat-name"
-                            placeholder="Personal GitHub"
-                            value={patName}
-                            onChange={(e) => setPatName(e.target.value)}
-                          />
-                        </Field>
-                      </FieldGroup>
-                      <div className="flex justify-end">
-                        <Button
-                          type="submit"
-                          variant={
-                            readyConnections.length === 0
-                              ? "default"
-                              : "outline"
-                          }
-                          disabled={connectingPat}
-                        >
-                          {connectingPat ? "Verifying…" : "Connect Token"}
-                        </Button>
-                      </div>
-                    </form>
-                  </TabsContent>
-                </Tabs>
-              </div>
+                    <TabsContent value="pat">
+                      <form
+                        onSubmit={handleConnectPat}
+                        className="flex flex-col gap-4"
+                      >
+                        {patError && (
+                          <Alert variant="destructive">
+                            <AlertTitle>Token verification failed</AlertTitle>
+                            <AlertDescription>{patError}</AlertDescription>
+                          </Alert>
+                        )}
+                        <FieldGroup>
+                          <Field>
+                            <FieldLabel htmlFor="onboard-pat-token">
+                              Personal Access Token
+                            </FieldLabel>
+                            <Input
+                              id="onboard-pat-token"
+                              type="password"
+                              required
+                              placeholder="ghp_... or github_pat_..."
+                              className="font-mono"
+                              value={patToken}
+                              onChange={(e) => setPatToken(e.target.value)}
+                            />
+                          </Field>
+                          <Field>
+                            <FieldLabel htmlFor="onboard-pat-name">
+                              Label (optional)
+                            </FieldLabel>
+                            <Input
+                              id="onboard-pat-name"
+                              placeholder="Personal GitHub"
+                              value={patName}
+                              onChange={(e) => setPatName(e.target.value)}
+                            />
+                          </Field>
+                        </FieldGroup>
+                        <div className="flex justify-end">
+                          <Button
+                            type="submit"
+                            variant={
+                              readyConnections.length === 0
+                                ? "default"
+                                : "outline"
+                            }
+                            disabled={connectingPat}
+                          >
+                            {connectingPat ? "Verifying…" : "Connect Token"}
+                          </Button>
+                        </div>
+                      </form>
+                    </TabsContent>
+                  </Tabs>
+                </CardContent>
+              </Card>
             )}
 
             <div className="flex items-center justify-between border-t pt-4">
@@ -967,70 +982,68 @@ export function OnboardingWizard({
         {/* STEP 3: PROXY & MANAGED DATABASE */}
         {step === "infra" && (
           <section className="flex flex-col gap-6">
-            {/* STEP 3: PROXY, DOMAINS & MANAGED DATABASE */}
             <div className="flex flex-col gap-1">
-              <h1 className="font-heading text-xl font-semibold tracking-tight">
+              <h1 className="text-xl font-semibold tracking-tight">
                 Proxy, Domains &amp; Database
               </h1>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 Start Caddy, set up Upberth &amp; wildcard app domains, or
                 provision a managed database. Everything here is optional.
               </p>
             </div>
 
             {/* Reverse Proxy Block */}
-            <div className="flex flex-col gap-3 border p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
                   <GlobeIcon className="size-4 text-muted-foreground" />
-                  <div>
-                    <div className="text-xs font-medium">
-                      Reverse Proxy (Caddy)
+                  <span>Reverse Proxy (Caddy)</span>
+                </CardTitle>
+                <CardDescription className="font-mono text-xs">
+                  {primaryNode
+                    ? `Target node: ${primaryNode.node_name}`
+                    : "Requires an online server node"}
+                </CardDescription>
+                <CardAction>
+                  {primaryNode ? (
+                    <div className="flex items-center gap-2">
+                      {proxyStatus ? (
+                        <StatusIndicator
+                          status={proxyStatus.running ? "online" : "stopped"}
+                          label={proxyStatus.running ? "Running" : "Stopped"}
+                        />
+                      ) : (
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {proxyBusy === "status" ? "Checking…" : "Unknown"}
+                        </span>
+                      )}
+                      {!proxyStatus?.running && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={proxyBusy !== null}
+                          onClick={() => void handleStartProxy()}
+                        >
+                          <PlayIcon data-icon="inline-start" />
+                          {proxyBusy === "start" ? "Starting…" : "Start Proxy"}
+                        </Button>
+                      )}
                     </div>
-                    <div className="font-mono text-xs text-muted-foreground">
-                      {primaryNode
-                        ? `Target node: ${primaryNode.node_name}`
-                        : "Requires an online server node"}
-                    </div>
-                  </div>
-                </div>
-
-                {primaryNode ? (
-                  <div className="flex items-center gap-3">
-                    {proxyStatus ? (
-                      <StatusIndicator
-                        status={proxyStatus.running ? "online" : "stopped"}
-                        label={proxyStatus.running ? "Running" : "Stopped"}
-                      />
-                    ) : (
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {proxyBusy === "status" ? "Checking…" : "Unknown"}
-                      </span>
-                    )}
-                    {!proxyStatus?.running && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={proxyBusy !== null}
-                        onClick={() => void handleStartProxy()}
-                      >
-                        <PlayIcon data-icon="inline-start" />
-                        {proxyBusy === "start" ? "Starting…" : "Start Proxy"}
-                      </Button>
-                    )}
-                  </div>
-                ) : (
-                  <Badge variant="outline">No node</Badge>
-                )}
-              </div>
+                  ) : (
+                    <Badge variant="outline">No node</Badge>
+                  )}
+                </CardAction>
+              </CardHeader>
 
               {proxyError && (
-                <Alert variant="destructive">
-                  <AlertTitle>Proxy error</AlertTitle>
-                  <AlertDescription>{proxyError}</AlertDescription>
-                </Alert>
+                <CardContent>
+                  <Alert variant="destructive">
+                    <AlertTitle>Proxy error</AlertTitle>
+                    <AlertDescription>{proxyError}</AlertDescription>
+                  </Alert>
+                </CardContent>
               )}
-            </div>
+            </Card>
 
             {/* Upberth & Wildcard Domains */}
             <DomainSetup
@@ -1045,109 +1058,106 @@ export function OnboardingWizard({
             />
 
             {/* Managed Database Block */}
-            <div className="flex flex-col gap-4 border p-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
                   <DatabaseIcon className="size-4 text-muted-foreground" />
-                  <div>
-                    <div className="text-xs font-medium">
-                      Managed Database (Optional)
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      Provision a PostgreSQL, Redis, or S3 container for your
-                      apps.
-                    </div>
+                  <span>Managed Database (Optional)</span>
+                </CardTitle>
+                <CardDescription>
+                  Provision a PostgreSQL, Redis, or S3 container for your apps.
+                </CardDescription>
+              </CardHeader>
+
+              <CardContent className="gap-4">
+                {services.length > 0 && (
+                  <Card size="sm" className="py-0">
+                    <CardContent className="gap-0 divide-y px-0">
+                      {services.map((svc) => (
+                        <div
+                          key={svc.id}
+                          className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-medium">
+                              {svc.name}
+                            </span>
+                            <Badge variant="outline">
+                              {ENGINE_LABELS[svc.kind]}
+                            </Badge>
+                            <span className="font-mono text-xs text-muted-foreground">
+                              :{svc.host_port}
+                            </span>
+                          </div>
+                          <StatusIndicator status={svc.status} />
+                        </div>
+                      ))}
+                    </CardContent>
+                  </Card>
+                )}
+
+                <form
+                  onSubmit={handleProvisionDb}
+                  className="flex flex-col gap-4"
+                >
+                  <div className="grid grid-cols-3 gap-2">
+                    {DB_ENGINES.map((engine) => {
+                      const Icon = engine.icon
+                      const selected = dbKind === engine.kind
+                      return (
+                        <Button
+                          key={engine.kind}
+                          type="button"
+                          variant={selected ? "secondary" : "outline"}
+                          onClick={() => selectDbEngine(engine.kind)}
+                          className="h-auto flex-col items-start gap-1 p-3 text-left whitespace-normal"
+                        >
+                          <Icon className="text-muted-foreground" />
+                          <span className="text-xs font-medium">
+                            {engine.label}
+                          </span>
+                          <span className="text-xs font-normal text-muted-foreground">
+                            {engine.tagline}
+                          </span>
+                        </Button>
+                      )
+                    })}
                   </div>
-                </div>
-              </div>
 
-              {services.length > 0 && (
-                <div className="divide-y border">
-                  {services.map((svc) => (
-                    <div
-                      key={svc.id}
-                      className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                  <div className="grid gap-3 sm:grid-cols-[1fr_120px_auto] sm:items-end">
+                    <Field>
+                      <FieldLabel htmlFor="onboard-db-name">Name</FieldLabel>
+                      <Input
+                        id="onboard-db-name"
+                        required
+                        value={dbName}
+                        onChange={(e) => setDbName(e.target.value)}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="onboard-db-port">
+                        Host Port
+                      </FieldLabel>
+                      <Input
+                        id="onboard-db-port"
+                        type="number"
+                        min={1024}
+                        max={65535}
+                        value={dbPort}
+                        onChange={(e) => setDbPort(e.target.value)}
+                      />
+                    </Field>
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      disabled={!primaryNode || provisioningDb}
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-medium">
-                          {svc.name}
-                        </span>
-                        <Badge variant="outline" className="text-xs">
-                          {ENGINE_LABELS[svc.kind]}
-                        </Badge>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          :{svc.host_port}
-                        </span>
-                      </div>
-                      <StatusIndicator status={svc.status} />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <form
-                onSubmit={handleProvisionDb}
-                className="flex flex-col gap-3"
-              >
-                <div className="grid grid-cols-3 gap-2">
-                  {DB_ENGINES.map((engine) => {
-                    const Icon = engine.icon
-                    const selected = dbKind === engine.kind
-                    return (
-                      <button
-                        key={engine.kind}
-                        type="button"
-                        onClick={() => selectDbEngine(engine.kind)}
-                        className={cn(
-                          "flex flex-col items-start gap-1 border p-2.5 text-left transition-colors",
-                          selected
-                            ? "border-foreground bg-muted/50"
-                            : "border-border hover:bg-muted/30"
-                        )}
-                      >
-                        <Icon className="size-3.5 text-muted-foreground" />
-                        <span className="text-xs font-medium">
-                          {engine.label}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {engine.tagline}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-[1fr_120px_auto] sm:items-end">
-                  <Field>
-                    <FieldLabel htmlFor="onboard-db-name">Name</FieldLabel>
-                    <Input
-                      id="onboard-db-name"
-                      required
-                      value={dbName}
-                      onChange={(e) => setDbName(e.target.value)}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="onboard-db-port">Host Port</FieldLabel>
-                    <Input
-                      id="onboard-db-port"
-                      type="number"
-                      min={1024}
-                      max={65535}
-                      value={dbPort}
-                      onChange={(e) => setDbPort(e.target.value)}
-                    />
-                  </Field>
-                  <Button
-                    type="submit"
-                    variant="outline"
-                    disabled={!primaryNode || provisioningDb}
-                  >
-                    {provisioningDb ? "Provisioning…" : "Provision"}
-                  </Button>
-                </div>
-              </form>
-            </div>
+                      {provisioningDb ? "Provisioning…" : "Provision"}
+                    </Button>
+                  </div>
+                </form>
+              </CardContent>
+            </Card>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
               <Button
@@ -1162,6 +1172,7 @@ export function OnboardingWizard({
               <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                 <Button
                   variant="ghost"
+                  size="sm"
                   disabled={domainStatus === "checking"}
                   onClick={() => setStep("ready")}
                 >
@@ -1184,10 +1195,10 @@ export function OnboardingWizard({
         {step === "ready" && (
           <section className="flex flex-col gap-6">
             <div className="flex flex-col gap-1">
-              <h1 className="font-heading text-xl font-semibold tracking-tight">
+              <h1 className="text-xl font-semibold tracking-tight">
                 You&apos;re ready to deploy
               </h1>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 Here&apos;s what&apos;s configured for{" "}
                 <span className="font-medium text-foreground">
                   {auth.workspace?.name ?? "Personal"}
@@ -1196,134 +1207,146 @@ export function OnboardingWizard({
               </p>
             </div>
 
-            <div className="divide-y border text-xs">
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="flex items-center gap-2.5">
-                  <ServerIcon className="size-4 text-muted-foreground" />
-                  <span className="font-medium">Server Node</span>
+            <Card size="sm" className="py-0">
+              <CardContent className="gap-0 divide-y px-0 text-xs">
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <ServerIcon className="size-4 text-muted-foreground" />
+                    <span className="font-medium">Server Node</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {onlineNodes.length > 0 ? (
+                      <StatusIndicator
+                        status="online"
+                        label={
+                          onlineNodes.length === 1
+                            ? onlineNodes[0]!.node_name
+                            : `${onlineNodes.length} nodes online`
+                        }
+                      />
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setStep("node")}
+                      >
+                        Not connected
+                      </Button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  {onlineNodes.length > 0 ? (
-                    <StatusIndicator
-                      status="online"
-                      label={
-                        onlineNodes.length === 1
-                          ? onlineNodes[0]!.node_name
-                          : `${onlineNodes.length} nodes online`
-                      }
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setStep("node")}
-                      className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                    >
-                      Not connected
-                    </button>
-                  )}
-                </div>
-              </div>
 
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="flex items-center gap-2.5">
-                  <GitBranchIcon className="size-4 text-muted-foreground" />
-                  <span className="font-medium">GitHub</span>
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <GitBranchIcon className="size-4 text-muted-foreground" />
+                    <span className="font-medium">GitHub</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {readyConnections.length > 0 ? (
+                      <StatusIndicator
+                        status="online"
+                        label={
+                          readyConnections[0]!.account_login ||
+                          readyConnections[0]!.name
+                        }
+                      />
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setStep("github")}
+                      >
+                        Skipped
+                      </Button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  {readyConnections.length > 0 ? (
-                    <StatusIndicator
-                      status="online"
-                      label={
-                        readyConnections[0]!.account_login ||
-                        readyConnections[0]!.name
-                      }
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setStep("github")}
-                      className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                    >
-                      Skipped
-                    </button>
-                  )}
-                </div>
-              </div>
 
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="flex items-center gap-2.5">
-                  <GlobeIcon className="size-4 text-muted-foreground" />
-                  <span className="font-medium">Reverse Proxy</span>
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <GlobeIcon className="size-4 text-muted-foreground" />
+                    <span className="font-medium">Reverse Proxy</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {proxyStatus?.running ? (
+                      <StatusIndicator status="online" label="Caddy running" />
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setStep("infra")}
+                      >
+                        Not started
+                      </Button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  {proxyStatus?.running ? (
-                    <StatusIndicator status="online" label="Caddy running" />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setStep("infra")}
-                      className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                    >
-                      Not started
-                    </button>
-                  )}
-                </div>
-              </div>
 
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="flex items-center gap-2.5">
-                  <GlobeIcon className="size-4 text-muted-foreground" />
-                  <span className="font-medium">Domains &amp; Wildcard</span>
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <GlobeIcon className="size-4 text-muted-foreground" />
+                    <span className="font-medium">Domains &amp; Wildcard</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {domainSettings?.panel_domain ||
+                    domainSettings?.wildcard_domain ? (
+                      <StatusIndicator
+                        status="online"
+                        label={[
+                          domainSettings.panel_domain,
+                          domainSettings.wildcard_domain
+                            ? `*.${domainSettings.wildcard_domain}`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      />
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setStep("infra")}
+                      >
+                        Skipped
+                      </Button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  {domainSettings?.panel_domain ||
-                  domainSettings?.wildcard_domain ? (
-                    <StatusIndicator
-                      status="online"
-                      label={[
-                        domainSettings.panel_domain,
-                        domainSettings.wildcard_domain
-                          ? `*.${domainSettings.wildcard_domain}`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setStep("infra")}
-                      className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                    >
-                      Skipped
-                    </button>
-                  )}
-                </div>
-              </div>
 
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="flex items-center gap-2.5">
-                  <DatabaseIcon className="size-4 text-muted-foreground" />
-                  <span className="font-medium">Managed Database</span>
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex items-center gap-2.5">
+                    <DatabaseIcon className="size-4 text-muted-foreground" />
+                    <span className="font-medium">Managed Database</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {services.length > 0 ? (
+                      <StatusIndicator
+                        status="online"
+                        label={`${services.length} ${services.length === 1 ? "service" : "services"}`}
+                      />
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => setStep("infra")}
+                      >
+                        Skipped
+                      </Button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  {services.length > 0 ? (
-                    <StatusIndicator
-                      status="online"
-                      label={`${services.length} ${services.length === 1 ? "service" : "services"}`}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setStep("infra")}
-                      className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                    >
-                      Skipped
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
+              </CardContent>
+            </Card>
 
             <div className="flex items-center justify-between border-t pt-4">
               <Button

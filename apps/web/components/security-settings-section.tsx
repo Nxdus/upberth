@@ -7,6 +7,14 @@ import { QRCodeSVG } from "qrcode.react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -166,58 +174,53 @@ export function SecuritySettingsSection() {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-heading text-sm font-medium">
-          Security &amp; Two-Factor Authentication
-        </h2>
-      </div>
-
-      <div className="border bg-card p-5">
+      <Card>
         {loading || !status ? (
-          <div className="flex flex-col gap-2">
+          <CardHeader>
             <Skeleton className="h-5 w-48" />
             <Skeleton className="h-4 w-72" />
-          </div>
+          </CardHeader>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-medium">
-                  Authenticator App (TOTP)
-                </span>
-                <Badge variant={status.enabled ? "default" : "outline"}>
-                  {status.enabled ? "Enabled" : "Off"}
-                </Badge>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {status.enabled
-                  ? `${status.recovery_codes_remaining} one-time recovery codes remaining.`
-                  : "Protect your account with a 6-digit code from an authenticator app."}
-              </p>
-            </div>
-
-            {status.enabled ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setDisableOpen(true)}
-              >
-                <ShieldOffIcon data-icon="inline-start" />
-                Disable 2FA
-              </Button>
-            ) : (
-              <Button size="sm" disabled={busy} onClick={() => void startSetup()}>
-                {busy ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <ShieldCheckIcon data-icon="inline-start" />
-                )}
-                Enable 2FA
-              </Button>
-            )}
-          </div>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <span>Authenticator App (TOTP)</span>
+              <Badge variant={status.enabled ? "default" : "outline"}>
+                {status.enabled ? "Enabled" : "Off"}
+              </Badge>
+            </CardTitle>
+            <CardDescription>
+              {status.enabled
+                ? `${status.recovery_codes_remaining} one-time recovery codes remaining.`
+                : "Protect your account with a 6-digit code from an authenticator app."}
+            </CardDescription>
+            <CardAction>
+              {status.enabled ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setDisableOpen(true)}
+                >
+                  <ShieldOffIcon data-icon="inline-start" />
+                  Disable 2FA
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void startSetup()}
+                >
+                  {busy ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <ShieldCheckIcon data-icon="inline-start" />
+                  )}
+                  Enable 2FA
+                </Button>
+              )}
+            </CardAction>
+          </CardHeader>
         )}
-      </div>
+      </Card>
 
       <Dialog open={setupOpen} onOpenChange={setSetupOpen}>
         <DialogContent className="sm:max-w-md">
@@ -235,47 +238,51 @@ export function SecuritySettingsSection() {
           </DialogHeader>
 
           {recoveryCodes.length > 0 ? (
-            <div className="flex flex-col gap-3">
-              <div className="grid grid-cols-2 gap-2 border bg-muted/40 p-3 font-mono text-xs">
-                {recoveryCodes.map((c) => (
-                  <span key={c}>{c}</span>
-                ))}
-              </div>
+            <div className="flex flex-col gap-4">
+              <Card size="sm" className="bg-muted/40">
+                <CardContent className="grid grid-cols-2 gap-2 font-mono text-xs">
+                  {recoveryCodes.map((c) => (
+                    <span key={c}>{c}</span>
+                  ))}
+                </CardContent>
+              </Card>
               <DialogFooter>
                 <Button
                   type="button"
-                  size="sm"
                   variant="outline"
-                  onClick={() => copyCodes(recoveryCodes.join("\n"), "Recovery codes")}
+                  onClick={() =>
+                    copyCodes(recoveryCodes.join("\n"), "Recovery codes")
+                  }
                 >
                   <CopyIcon data-icon="inline-start" />
                   Copy all
                 </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => setSetupOpen(false)}
-                >
+                <Button type="button" onClick={() => setSetupOpen(false)}>
                   Done
                 </Button>
               </DialogFooter>
             </div>
           ) : (
             <form onSubmit={enableTwoFactor} className="flex flex-col gap-4">
-              <div className="flex flex-col items-center gap-3 border bg-white p-4">
-                <QRCodeSVG value={otpauthUri} size={160} />
+              <div className="flex justify-center">
+                <div className="rounded-lg bg-white p-3 ring-1 ring-border">
+                  <QRCodeSVG value={otpauthUri} size={160} />
+                </div>
               </div>
-              <div className="flex items-center justify-between gap-2 border bg-muted/40 px-3 py-2 text-xs">
-                <code className="truncate font-mono">{secret}</code>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => copyCodes(secret, "Secret key")}
-                >
-                  <CopyIcon />
-                </Button>
-              </div>
+              <Card size="sm" className="bg-muted/40">
+                <CardContent className="flex-row items-center justify-between gap-2 text-xs">
+                  <code className="truncate font-mono">{secret}</code>
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="Copy secret key"
+                    onClick={() => copyCodes(secret, "Secret key")}
+                  >
+                    <CopyIcon />
+                  </Button>
+                </CardContent>
+              </Card>
               <FieldGroup>
                 <Field>
                   <FieldLabel htmlFor="totp-verify">
@@ -295,13 +302,12 @@ export function SecuritySettingsSection() {
               <DialogFooter>
                 <Button
                   type="button"
-                  size="sm"
                   variant="outline"
                   onClick={() => setSetupOpen(false)}
                 >
                   Cancel
                 </Button>
-                <Button type="submit" size="sm" disabled={busy}>
+                <Button type="submit" disabled={busy}>
                   {busy && <Spinner data-icon="inline-start" />}
                   Verify &amp; Enable
                 </Button>
@@ -332,7 +338,9 @@ export function SecuritySettingsSection() {
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="dis-code">TOTP or recovery code</FieldLabel>
+                <FieldLabel htmlFor="dis-code">
+                  TOTP or recovery code
+                </FieldLabel>
                 <Input
                   id="dis-code"
                   required
@@ -346,18 +354,12 @@ export function SecuritySettingsSection() {
             <DialogFooter>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onClick={() => setDisableOpen(false)}
               >
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                size="sm"
-                variant="destructive"
-                disabled={busy}
-              >
+              <Button type="submit" variant="destructive" disabled={busy}>
                 {busy && <Spinner data-icon="inline-start" />}
                 Disable 2FA
               </Button>

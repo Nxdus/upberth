@@ -36,7 +36,7 @@ export function RouteQrButton({
           render={
             <Button
               type="button"
-              size="icon-xs"
+              size="icon-sm"
               variant="ghost"
               aria-label={`Show QR code for ${label}`}
               onClick={() => setOpen(true)}
@@ -49,25 +49,24 @@ export function RouteQrButton({
       </Tooltip>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-xs">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader className="pr-8">
             <DialogTitle>{label}</DialogTitle>
             <DialogDescription>
               Scan with your phone to open this address.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col items-center gap-3 py-2">
-            <div className="border bg-white p-3">
+          <div className="flex min-w-0 flex-col items-center gap-3 py-2">
+            <div className="rounded-lg bg-white p-3 ring-1 ring-border">
               <QRCodeSVG value={url} size={184} level="M" />
             </div>
-            <p className="w-full truncate text-center font-mono text-xs text-muted-foreground">
+            <p className="w-full break-all text-center font-mono text-xs text-muted-foreground">
               {url}
             </p>
           </div>
           <DialogFooter className="sm:justify-between">
             <Button
               type="button"
-              size="sm"
               variant="outline"
               onClick={() => {
                 void navigator.clipboard.writeText(url)
@@ -79,7 +78,6 @@ export function RouteQrButton({
             </Button>
             <Button
               type="button"
-              size="sm"
               render={
                 <a href={url} target="_blank" rel="noopener noreferrer" />
               }

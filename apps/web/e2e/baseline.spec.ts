@@ -12,7 +12,7 @@ const routes = [
   ["services", "/services", "Catalog database"],
   ["backups", "/backups", "Backups"],
   ["observability", "/observability", "Metrics"],
-  ["alerts", "/observability", "Alert Events"],
+  ["alerts", "/alerts", "Alerts"],
   ["settings", "/settings", "Team"],
 ] as const
 
@@ -34,8 +34,6 @@ for (const view of [
         if (screen === "create") {
           await page.getByRole("button", { name: "New Application" }).click()
         }
-        if (screen === "alerts")
-          await page.getByRole("tab", { name: "Alert Events" }).click()
         await expect(page.locator("body")).toContainText(label)
         if (screen === "overview")
           await expect(

@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 
 type StatusTone = "success" | "warning" | "error" | "neutral"
@@ -32,7 +33,7 @@ const ERROR_STATUSES = new Set([
   "unhealthy",
 ])
 
-const PULSING_STATUSES = new Set([
+const IN_PROGRESS_STATUSES = new Set([
   "queued",
   "building",
   "healthchecking",
@@ -56,13 +57,6 @@ const DOT_STYLES: Record<StatusTone, string> = {
   neutral: "bg-muted-foreground/60",
 }
 
-const TEXT_STYLES: Record<StatusTone, string> = {
-  success: "text-foreground",
-  warning: "text-foreground",
-  error: "text-destructive",
-  neutral: "text-muted-foreground",
-}
-
 export function StatusIndicator({
   status,
   label,
@@ -74,26 +68,23 @@ export function StatusIndicator({
 }) {
   const normalized = status.toLowerCase()
   const tone = resolveTone(normalized)
-  const isPulsing = PULSING_STATUSES.has(normalized)
+  const inProgress = IN_PROGRESS_STATUSES.has(normalized)
   const displayLabel = label ?? status.replace(/_/g, " ")
 
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap",
-        TEXT_STYLES[tone],
-        className
-      )}
+    <Badge
+      variant={tone === "error" ? "destructive" : "outline"}
+      className={cn("gap-1.5 font-medium capitalize whitespace-nowrap", className)}
     >
       <span
         aria-hidden="true"
         className={cn(
-          "size-2 shrink-0 rounded-full",
-          DOT_STYLES[tone],
-          isPulsing && "animate-pulse"
+          "size-1.5 shrink-0 rounded-full",
+          tone === "error" ? "bg-current" : DOT_STYLES[tone],
+          inProgress && "animate-pulse"
         )}
       />
-      <span className="capitalize">{displayLabel}</span>
-    </span>
+      <span>{displayLabel}</span>
+    </Badge>
   )
 }

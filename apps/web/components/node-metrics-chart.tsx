@@ -5,6 +5,7 @@ import {
   CpuIcon,
   GaugeIcon,
   HardDriveIcon,
+  ListIcon,
   MemoryStickIcon,
   NetworkIcon,
   ThermometerIcon,
@@ -19,6 +20,8 @@ import {
   YAxis,
 } from "recharts"
 
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardAction,
@@ -34,6 +37,17 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import type { MetricSampleRecord } from "@/lib/api-types"
 import { cn } from "@/lib/utils"
 
@@ -564,12 +578,12 @@ export function NodeMetricsGrid({
 
       {/* 5. Disk */}
       <Card>
-        <CardHeader>
+        <CardHeader className="min-h-8 items-center">
           <CardTitle className="inline-flex items-center gap-2">
             <HardDriveIcon className="size-3.5 text-muted-foreground" />
             Disk
           </CardTitle>
-          <CardAction>
+          <CardAction className="row-span-1 self-center">
             <span className="font-mono text-xs font-medium tabular-nums">
               {latest
                 ? `${latest.disk.toFixed(1)}% · ${latest.diskLabel}`
@@ -653,20 +667,90 @@ export function NodeMetricsGrid({
 
       {/* 6. Temperature */}
       <Card>
-        <CardHeader>
+        <CardHeader className="items-center">
           <CardTitle className="inline-flex items-center gap-2">
             <ThermometerIcon className="size-3.5 text-muted-foreground" />
             Temperature
           </CardTitle>
-          <CardAction>
+          <CardAction className="row-span-1 flex items-center gap-1.5 self-center">
             <span className="font-mono text-xs font-medium tabular-nums">
               {latest?.temp !== null && latest?.temp !== undefined
                 ? `${latest.temp.toFixed(1)} °C`
                 : "N/A"}
             </span>
+            {latestSensors.length > 0 && (
+              <Popover>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <PopoverTrigger
+                        render={
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`View ${latestSensors.length} thermal sensor${latestSensors.length === 1 ? "" : "s"}`}
+                            className="text-muted-foreground hover:text-foreground"
+                          />
+                        }
+                      >
+                        <ListIcon data-icon="inline-start" aria-hidden="true" />
+                        <span className="tabular-nums">
+                          {latestSensors.length}
+                        </span>
+                      </PopoverTrigger>
+                    }
+                  />
+                  <TooltipContent>
+                    View {latestSensors.length} thermal sensor
+                    {latestSensors.length === 1 ? "" : "s"}
+                  </TooltipContent>
+                </Tooltip>
+                <PopoverContent align="end" className="w-72 gap-2.5 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium">Thermal sensors</span>
+                    <Badge variant="secondary" className="tabular-nums">
+                      {latestSensors.length}
+                    </Badge>
+                  </div>
+                  <ScrollArea className="max-h-60">
+                    <div className="flex flex-col divide-y text-xs">
+                      {latestSensors.map((sensor) => {
+                        const isHigh =
+                          (sensor.critical_celsius != null &&
+                            sensor.temperature_celsius >=
+                              sensor.critical_celsius - 10) ||
+                          sensor.temperature_celsius >= 80
+                        return (
+                          <div
+                            key={sensor.label}
+                            className="flex items-center justify-between gap-3 py-1.5 first:pt-0 last:pb-0"
+                          >
+                            <span
+                              className="truncate text-muted-foreground"
+                              title={sensor.label}
+                            >
+                              {sensor.label}
+                            </span>
+                            <span
+                              className={cn(
+                                "shrink-0 font-mono font-medium tabular-nums",
+                                isHigh ? "text-destructive" : "text-foreground"
+                              )}
+                            >
+                              {sensor.temperature_celsius.toFixed(1)}°C
+                            </span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </ScrollArea>
+                </PopoverContent>
+              </Popover>
+            )}
           </CardAction>
         </CardHeader>
-        <CardContent className="flex flex-col gap-3">
+        <CardContent>
           {hasTempData ? (
             <ChartContainer config={TEMP_CONFIG} className="h-44 w-full">
               <AreaChart
@@ -741,44 +825,6 @@ export function NodeMetricsGrid({
           ) : (
             <div className="flex h-44 items-center justify-center text-xs text-muted-foreground">
               No thermal sensors reported by this host
-            </div>
-          )}
-
-          {latestSensors.length > 0 && (
-            <div className="border-t pt-2.5">
-              <div className="mb-1.5 text-xs font-medium text-muted-foreground">
-                Sensors ({latestSensors.length})
-              </div>
-              <div className="grid max-h-32 grid-cols-1 gap-1 overflow-y-auto pr-1 sm:grid-cols-2">
-                {latestSensors.map((sensor) => {
-                  const isHigh =
-                    (sensor.critical_celsius != null &&
-                      sensor.temperature_celsius >=
-                        sensor.critical_celsius - 10) ||
-                    sensor.temperature_celsius >= 80
-                  return (
-                    <div
-                      key={sensor.label}
-                      className="flex items-center justify-between gap-2 rounded bg-muted/40 px-2 py-1 text-xs"
-                    >
-                      <span
-                        className="truncate text-muted-foreground"
-                        title={sensor.label}
-                      >
-                        {sensor.label}
-                      </span>
-                      <span
-                        className={cn(
-                          "shrink-0 font-mono font-medium tabular-nums",
-                          isHigh ? "text-destructive" : "text-foreground"
-                        )}
-                      >
-                        {sensor.temperature_celsius.toFixed(1)}°C
-                      </span>
-                    </div>
-                  )
-                })}
-              </div>
             </div>
           )}
         </CardContent>

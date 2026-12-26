@@ -39,30 +39,31 @@ test("clears search results after switching workspaces", async ({ page }) => {
   await expect(page.getByRole("option", { name: /Storefront/ })).toHaveCount(0)
 })
 
-test("project uses Table by default and Canvas displays the recorded relationship", async ({
+test("project displays applications with linked service badges and sort controls", async ({
   page,
 }, testInfo) => {
-  await page.goto("/applications/catalog")
+  await page.goto("/applications")
+  await expect(
+    page.getByRole("heading", { name: "Projects", exact: true })
+  ).toBeVisible()
+  await page.getByRole("link", { name: "Catalog" }).click()
+  await expect(page).toHaveURL(/\/applications\/catalog$/)
+  await expect(
+    page.getByRole("heading", { name: "Catalog", exact: true })
+  ).toBeVisible()
   await expect(
     page.getByRole("combobox", { name: "Sort resources" })
   ).toContainText("Name A–Z")
-  await expect(
-    page.getByRole("button", { name: "Table", exact: true })
-  ).toHaveAttribute("aria-pressed", "true")
-  await page.getByRole("button", { name: "Canvas", exact: true }).click()
-  await expect(page).toHaveURL(/view=canvas/)
-  const service = page
-    .getByRole("list", { name: "Services linked to Storefront" })
+  const linkedService = page
+    .getByRole("row", { name: /Storefront/ })
     .getByRole("link", { name: /Catalog database/ })
-  await expect(service).toBeVisible()
-  await page.reload()
-  await expect(service).toBeVisible()
+  await expect(linkedService).toBeVisible()
   await page.screenshot({
-    path: testInfo.outputPath("project-canvas.png"),
+    path: testInfo.outputPath("project-detail.png"),
     animations: "disabled",
     fullPage: true,
   })
-  await service.click()
+  await linkedService.click()
   await expect(page).toHaveURL(/\/services\/catalog-db$/)
 })
 
@@ -73,8 +74,9 @@ test("keeps main views within the page width at 320 pixels with reduced motion",
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
   for (const [url, title] of [
     ["/", "Workspace Overview"],
+    ["/applications", "Projects"],
+    ["/applications/catalog", "Catalog"],
     ["/applications/catalog/storefront", "Storefront"],
-    ["/applications/catalog?view=canvas", "Projects"],
     ["/deployments", "Deployments"],
     ["/alerts", "Alerts"],
     ["/settings", "Workspace Settings"],

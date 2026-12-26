@@ -21,6 +21,8 @@ import { ImportEnvDialog } from "@/components/import-env-dialog"
 import { TableCardSkeleton } from "@/components/loading-states"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -356,216 +358,204 @@ export function AppEnvPanel({
           )}
         </div>
 
-        <div className="min-w-0 overflow-x-auto border bg-card">
-          <Table
-            className="sm:table-fixed max-sm:block"
-            aria-label={sectionLabel}
-          >
-            <TableHeader className="bg-muted/40 max-sm:sr-only">
-              <TableRow>
-                <TableHead scope="col" className="w-10 pl-3">
-                  <span className="sr-only">Select</span>
-                </TableHead>
-                <TableHead scope="col" className="w-[30%]">
-                  Key
-                </TableHead>
-                <TableHead scope="col">Value</TableHead>
-                <TableHead scope="col" className="w-32">
-                  Flags
-                </TableHead>
-                <TableHead scope="col" className="w-28 pr-3 text-right">
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="sm:[&_tr>*]:py-2.5 sm:[&_tr>:first-child]:pl-3 sm:[&_tr>:last-child]:pr-3 max-sm:block max-sm:[&_tr]:grid max-sm:[&_tr]:grid-cols-[auto_minmax(0,1fr)] max-sm:[&_tr]:items-center max-sm:[&_tr]:gap-2 max-sm:[&_tr]:p-3 max-sm:[&_tr>*]:p-0">
-              {items.map((suggestion) => {
-                const draft = getDraft(suggestion)
-                const isSavingThis = savingEnvKey === suggestion.key
-                const showValue = !draft.isSecret || Boolean(revealedDraftKeys[suggestion.key])
-                const formId = `env-draft-${appId}-${suggestion.key}`
-                return (
-                  <TableRow
-                    key={suggestion.key}
-                    className={cn(isOptional ? "bg-muted/5" : "bg-muted/15")}
-                  >
-                    <TableCell>
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${suggestion.key} to save`}
-                        checked={draft.selected}
-                        disabled={!draft.value || busy}
-                        onChange={(event) =>
-                          patchDraft(suggestion, { selected: event.target.checked })
-                        }
-                        className="size-3.5 accent-primary disabled:opacity-40"
-                      />
-                    </TableCell>
-                    <th
-                      scope="row"
-                      className="px-2 text-left font-mono text-xs font-semibold wrap-anywhere max-sm:px-0"
-                    >
-                      <div className="flex flex-col gap-1">
-                        <span>{suggestion.key}</span>
-                        <div className="flex flex-wrap gap-1 font-sans font-normal">
-                          {suggestion.sources.map((source) => (
-                            <Badge
-                              key={source}
-                              variant="outline"
-                              className="h-4 px-1.5 text-xs text-muted-foreground"
+        <Card>
+          <CardContent>
+            <Table
+              className="sm:table-fixed max-sm:block"
+              aria-label={sectionLabel}
+            >
+              <TableHeader className="max-sm:sr-only">
+                <TableRow>
+                  <TableHead scope="col" className="w-10">
+                    <span className="sr-only">Select</span>
+                  </TableHead>
+                  <TableHead scope="col" className="w-[30%]">
+                    Key
+                  </TableHead>
+                  <TableHead scope="col">Value</TableHead>
+                  <TableHead scope="col" className="w-36">
+                    Flags
+                  </TableHead>
+                  <TableHead scope="col" className="w-28 text-right">
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody className="max-sm:block max-sm:[&_tr]:grid max-sm:[&_tr]:grid-cols-[auto_minmax(0,1fr)] max-sm:[&_tr]:items-center max-sm:[&_tr]:gap-2 max-sm:[&_tr]:py-3 max-sm:[&_tr>*]:p-0">
+                {items.map((suggestion) => {
+                  const draft = getDraft(suggestion)
+                  const isSavingThis = savingEnvKey === suggestion.key
+                  const showValue = !draft.isSecret || Boolean(revealedDraftKeys[suggestion.key])
+                  const formId = `env-draft-${appId}-${suggestion.key}`
+                  return (
+                    <TableRow key={suggestion.key}>
+                      <TableCell>
+                        <Checkbox
+                          aria-label={`Select ${suggestion.key} to save`}
+                          checked={draft.selected}
+                          disabled={!draft.value || busy}
+                          onCheckedChange={(checked) =>
+                            patchDraft(suggestion, { selected: Boolean(checked) })
+                          }
+                        />
+                      </TableCell>
+                      <th
+                        scope="row"
+                        className="px-2 text-left font-mono text-xs font-semibold wrap-anywhere max-sm:px-0"
+                      >
+                        <div className="flex flex-col gap-1">
+                          <span>{suggestion.key}</span>
+                          <div className="flex flex-wrap gap-1 font-sans font-normal">
+                            {suggestion.sources.map((source) => (
+                              <Badge key={source} variant="outline">
+                                {source}
+                              </Badge>
+                            ))}
+                            {draft.filledSource && (
+                              <Badge variant="secondary">
+                                {draft.filledSource === "generated"
+                                  ? "generated"
+                                  : "auto-filled"}
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                      </th>
+                      <TableCell className="max-sm:col-span-2">
+                        <div className="flex items-center gap-1">
+                          <Input
+                            aria-label={`Value for ${suggestion.key}`}
+                            placeholder={suggestion.hint ?? "Enter value…"}
+                            className="font-mono text-xs"
+                            form={formId}
+                            name="value"
+                            type={showValue ? "text" : "password"}
+                            autoComplete="new-password"
+                            value={draft.value}
+                            onChange={(event) => {
+                              const value = event.target.value
+                              patchDraft(suggestion, {
+                                value,
+                                filledSource: undefined,
+                                selected:
+                                  value.length === 0
+                                    ? false
+                                    : isOptional
+                                      ? draft.selected
+                                      : true,
+                              })
+                            }}
+                          />
+                          {draft.value && draft.isSecret && (
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={
+                                showValue
+                                  ? `Hide draft value for ${suggestion.key}`
+                                  : `Reveal draft value for ${suggestion.key}`
+                              }
+                              title={showValue ? "Hide value" : "Reveal value"}
+                              onClick={() =>
+                                setRevealedDraftKeys((current) => ({
+                                  ...current,
+                                  [suggestion.key]: !current[suggestion.key],
+                                }))
+                              }
                             >
-                              {source}
-                            </Badge>
-                          ))}
-                          {draft.filledSource && (
-                            <Badge
-                              variant="secondary"
-                              className="h-4 px-1.5 text-xs"
-                            >
-                              {draft.filledSource === "generated"
-                                ? "generated"
-                                : "auto-filled"}
-                            </Badge>
+                              {showValue ? <EyeOffIcon /> : <EyeIcon />}
+                            </Button>
                           )}
                         </div>
-                      </div>
-                    </th>
-                    <TableCell className="max-sm:col-span-2">
-                      <div className="flex items-center gap-1">
-                        <Input
-                          aria-label={`Value for ${suggestion.key}`}
-                          placeholder={suggestion.hint ?? "Enter value…"}
-                          className="font-mono text-xs"
-                          form={formId}
-                          name="value"
-                          type={showValue ? "text" : "password"}
-                          autoComplete="new-password"
-                          value={draft.value}
-                          onChange={(event) => {
-                            const value = event.target.value
-                            patchDraft(suggestion, {
-                              value,
-                              filledSource: undefined,
-                              selected:
-                                value.length === 0
-                                  ? false
-                                  : isOptional
-                                    ? draft.selected
-                                    : true,
-                            })
-                          }}
-                        />
-                        {draft.value && draft.isSecret && (
+                      </TableCell>
+                      <TableCell className="max-sm:col-span-2">
+                        <div className="flex flex-wrap items-center gap-1">
                           <Button
                             type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label={
-                              showValue
-                                ? `Hide draft value for ${suggestion.key}`
-                                : `Reveal draft value for ${suggestion.key}`
-                            }
-                            title={showValue ? "Hide value" : "Reveal value"}
+                            size="sm"
+                            variant={draft.isSecret ? "secondary" : "outline"}
+                            aria-pressed={draft.isSecret}
+                            disabled={busy}
                             onClick={() =>
-                              setRevealedDraftKeys((current) => ({
-                                ...current,
-                                [suggestion.key]: !current[suggestion.key],
-                              }))
+                              patchDraft(suggestion, { isSecret: !draft.isSecret })
                             }
                           >
-                            {showValue ? <EyeOffIcon /> : <EyeIcon />}
+                            Secret
                           </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="max-sm:col-span-2">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={draft.isSecret ? "secondary" : "outline"}
-                          className="h-6 px-2 text-xs"
-                          aria-pressed={draft.isSecret}
-                          disabled={busy}
-                          onClick={() =>
-                            patchDraft(suggestion, { isSecret: !draft.isSecret })
-                          }
-                        >
-                          Secret
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={draft.isBuildTime ? "secondary" : "outline"}
-                          className="h-6 px-2 text-xs"
-                          aria-pressed={draft.isBuildTime}
-                          disabled={busy}
-                          onClick={() =>
-                            patchDraft(suggestion, { isBuildTime: !draft.isBuildTime })
-                          }
-                        >
-                          Build
-                        </Button>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right max-sm:col-span-2 max-sm:text-left">
-                      <form
-                        id={formId}
-                        className="inline-flex items-center gap-1"
-                        onSubmit={(event) => {
-                          event.preventDefault()
-                          void handleSaveSingle(suggestion)
-                        }}
-                      >
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          disabled={busy}
-                          aria-label={`Generate secret for ${suggestion.key}`}
-                          title="Generate random secret"
-                          onClick={() => {
-                            patchDraft(suggestion, {
-                              value: generateEnvSecret(suggestion.key),
-                              filledSource: "generated",
-                              isSecret: true,
-                              selected: isOptional ? draft.selected : true,
-                            })
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={draft.isBuildTime ? "secondary" : "outline"}
+                            aria-pressed={draft.isBuildTime}
+                            disabled={busy}
+                            onClick={() =>
+                              patchDraft(suggestion, { isBuildTime: !draft.isBuildTime })
+                            }
+                          >
+                            Build
+                          </Button>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right max-sm:col-span-2 max-sm:text-left">
+                        <form
+                          id={formId}
+                          className="inline-flex items-center gap-1"
+                          onSubmit={(event) => {
+                            event.preventDefault()
+                            void handleSaveSingle(suggestion)
                           }}
                         >
-                          <WandSparklesIcon />
-                        </Button>
-                        {draft.value && (
                           <Button
                             type="button"
                             size="icon-sm"
                             variant="ghost"
                             disabled={busy}
-                            aria-label={`Clear draft for ${suggestion.key}`}
-                            title="Clear draft"
-                            onClick={() => clearDraft(suggestion.key)}
+                            aria-label={`Generate secret for ${suggestion.key}`}
+                            title="Generate random secret"
+                            onClick={() => {
+                              patchDraft(suggestion, {
+                                value: generateEnvSecret(suggestion.key),
+                                filledSource: "generated",
+                                isSecret: true,
+                                selected: isOptional ? draft.selected : true,
+                              })
+                            }}
                           >
-                            <XIcon />
+                            <WandSparklesIcon />
                           </Button>
-                        )}
-                        <Button
-                          type="submit"
-                          size="icon-sm"
-                          variant="outline"
-                          disabled={busy || !draft.value}
-                          aria-label={`Save ${suggestion.key}`}
-                          title="Save variable"
-                        >
-                          {isSavingThis ? <Spinner /> : <SaveIcon />}
-                        </Button>
-                      </form>
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </div>
+                          {draft.value && (
+                            <Button
+                              type="button"
+                              size="icon-sm"
+                              variant="ghost"
+                              disabled={busy}
+                              aria-label={`Clear draft for ${suggestion.key}`}
+                              title="Clear draft"
+                              onClick={() => clearDraft(suggestion.key)}
+                            >
+                              <XIcon />
+                            </Button>
+                          )}
+                          <Button
+                            type="submit"
+                            size="icon-sm"
+                            variant="outline"
+                            disabled={busy || !draft.value}
+                            aria-label={`Save ${suggestion.key}`}
+                            title="Save variable"
+                          >
+                            {isSavingThis ? <Spinner /> : <SaveIcon />}
+                          </Button>
+                        </form>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       </div>
     )
   }
@@ -707,110 +697,112 @@ export function AppEnvPanel({
               {missingSuggestions.length > 0 && (
                 <h4 className="text-xs font-medium text-foreground">Saved</h4>
               )}
-              <div className="min-w-0 overflow-x-auto border bg-card">
-                <Table
-                  className="sm:table-fixed max-sm:block"
-                  aria-label="Saved environment variables"
-                >
-                  <TableHeader className="bg-muted/40 max-sm:sr-only">
-                    <TableRow>
-                      <TableHead scope="col" className="w-[38%] pl-4">
-                        Key
-                      </TableHead>
-                      <TableHead scope="col">Value</TableHead>
-                      <TableHead scope="col" className="w-28">
-                        Scope
-                      </TableHead>
-                      <TableHead scope="col" className="w-16 pr-4 text-right">
-                        <span className="sr-only">Actions</span>
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody className="sm:[&_tr>*]:py-2.5 sm:[&_tr>:first-child]:pl-4 sm:[&_tr>:last-child]:pr-4 max-sm:block max-sm:[&_tr]:grid max-sm:[&_tr]:grid-cols-[minmax(0,1fr)_auto] max-sm:[&_tr]:items-center max-sm:[&_tr]:gap-2 max-sm:[&_tr]:p-3 max-sm:[&_tr>*]:p-0">
-                    {envVars.map((v) => (
-                      <TableRow key={v.id}>
-                        <th
-                          scope="row"
-                          className="px-2 text-left font-mono text-xs font-semibold wrap-anywhere max-sm:col-span-2"
-                        >
-                          {v.key}
-                        </th>
-                        <TableCell className="whitespace-pre-wrap font-mono text-xs text-muted-foreground wrap-anywhere max-sm:col-span-2">
-                          {v.value ?? (
-                            <span className="inline-flex items-center gap-2">
-                              <LockKeyholeIcon
-                                aria-hidden="true"
-                                className="size-3.5"
-                              />
-                              <span aria-hidden="true">••••••••</span>
-                              <span className="sr-only">Hidden value</span>
-                            </span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap gap-1">
-                            <Badge variant="outline">Runtime</Badge>
-                            {v.is_build_time && (
-                              <Badge variant="secondary">Build</Badge>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              disabled={busy}
-                              render={
-                                <Button
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  aria-label={`Actions for ${v.key}`}
-                                  title="Variable actions"
-                                />
-                              }
-                            >
-                              <MoreHorizontalIcon />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuGroup>
-                                <DropdownMenuItem
-                                  onClick={() => onOpenEnvEditor(v)}
-                                >
-                                  <PencilIcon />
-                                  Edit
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  variant="destructive"
-                                  onClick={() => onRequestDeleteEnv(v.key)}
-                                >
-                                  <Trash2Icon />
-                                  Delete
-                                </DropdownMenuItem>
-                              </DropdownMenuGroup>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </TableCell>
+              <Card>
+                <CardContent>
+                  <Table
+                    className="sm:table-fixed max-sm:block"
+                    aria-label="Saved environment variables"
+                  >
+                    <TableHeader className="max-sm:sr-only">
+                      <TableRow>
+                        <TableHead scope="col" className="w-[38%]">
+                          Key
+                        </TableHead>
+                        <TableHead scope="col">Value</TableHead>
+                        <TableHead scope="col" className="w-28">
+                          Scope
+                        </TableHead>
+                        <TableHead scope="col" className="w-16 text-right">
+                          <span className="sr-only">Actions</span>
+                        </TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                    </TableHeader>
+                    <TableBody className="max-sm:block max-sm:[&_tr]:grid max-sm:[&_tr]:grid-cols-[minmax(0,1fr)_auto] max-sm:[&_tr]:items-center max-sm:[&_tr]:gap-2 max-sm:[&_tr]:py-3 max-sm:[&_tr>*]:p-0">
+                      {envVars.map((v) => (
+                        <TableRow key={v.id}>
+                          <th
+                            scope="row"
+                            className="px-2 text-left font-mono text-xs font-semibold wrap-anywhere max-sm:col-span-2"
+                          >
+                            {v.key}
+                          </th>
+                          <TableCell className="whitespace-pre-wrap font-mono text-xs text-muted-foreground wrap-anywhere max-sm:col-span-2">
+                            {v.value ?? (
+                              <span className="inline-flex items-center gap-2">
+                                <LockKeyholeIcon
+                                  aria-hidden="true"
+                                  className="size-3.5"
+                                />
+                                <span aria-hidden="true">••••••••</span>
+                                <span className="sr-only">Hidden value</span>
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-wrap gap-1">
+                              <Badge variant="outline">Runtime</Badge>
+                              {v.is_build_time && (
+                                <Badge variant="secondary">Build</Badge>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <DropdownMenu>
+                              <DropdownMenuTrigger
+                                disabled={busy}
+                                render={
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    aria-label={`Actions for ${v.key}`}
+                                    title="Variable actions"
+                                  />
+                                }
+                              >
+                                <MoreHorizontalIcon />
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuGroup>
+                                  <DropdownMenuItem
+                                    onClick={() => onOpenEnvEditor(v)}
+                                  >
+                                    <PencilIcon />
+                                    Edit
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    variant="destructive"
+                                    onClick={() => onRequestDeleteEnv(v.key)}
+                                  >
+                                    <Trash2Icon />
+                                    Delete
+                                  </DropdownMenuItem>
+                                </DropdownMenuGroup>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
             </div>
           ) : (
             missingSuggestions.length === 0 &&
             (!canDetectEnv || (envSuggestions && !envSuggestions.error)) && (
-              <Empty className="border bg-card py-10">
+              <Empty className="min-h-80 border md:max-h-[600px]">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
                     <KeyRoundIcon />
                   </EmptyMedia>
                   <EmptyTitle>No environment variables</EmptyTitle>
                   <EmptyDescription>
-                    Add a variable or import a .env snippet to configure this application.
+                    Add a variable or import a .env snippet to configure this
+                    application.
                   </EmptyDescription>
                 </EmptyHeader>
                 <EmptyContent className="flex-row flex-wrap justify-center gap-2">
                   <Button
-                    size="sm"
                     variant="outline"
                     onClick={() => setImportOpen(true)}
                   >
@@ -818,7 +810,6 @@ export function AppEnvPanel({
                     Import .env
                   </Button>
                   <Button
-                    size="sm"
                     variant="outline"
                     onClick={() => onOpenEnvEditor()}
                   >

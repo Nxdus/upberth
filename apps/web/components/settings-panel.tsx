@@ -8,11 +8,11 @@ import {
   GitBranchIcon,
   GlobeIcon,
   KeyRoundIcon,
+  type LucideIcon,
   PackageIcon,
   PlusIcon,
   SearchIcon,
   ShieldIcon,
-  TerminalIcon,
   Trash2Icon,
   UserPlusIcon,
   UsersIcon,
@@ -45,6 +45,13 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { PageHeader } from "@/components/layout/page-header"
 import { Button } from "@/components/ui/button"
 import {
+  Card,
+  CardAction,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -62,12 +69,18 @@ import {
 import {
   Empty,
   EmptyContent,
+  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
 import {
   Select,
   SelectContent,
@@ -88,6 +101,11 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import type {
   ApiKeyPublic,
   AuditLogRecord,
@@ -95,7 +113,6 @@ import type {
   SystemVersionInfo,
   WorkspaceMemberRecord,
 } from "@/lib/api-types"
-import { cn } from "@/lib/utils"
 
 export type SettingsSection =
   | "team"
@@ -162,7 +179,7 @@ function formatAuditMetadata(meta: Record<string, unknown>): string {
 const NAV_ITEMS: Array<{
   id: SettingsSection
   label: string
-  icon: React.ComponentType<{ className?: string }>
+  icon: LucideIcon
 }> = [
   { id: "team", label: SETTINGS_SECTION_LABELS.team, icon: UsersIcon },
   { id: "security", label: SETTINGS_SECTION_LABELS.security, icon: ShieldIcon },
@@ -463,8 +480,6 @@ export function SettingsPanel({
     )
   }, [auditLogs, auditFilter])
 
-  const cliExample = "UPBERTH_API_KEY=<your-api-key> upberth apps"
-
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
@@ -513,21 +528,17 @@ export function SettingsPanel({
               const Icon = item.icon
               const isActive = activeSection === item.id
               return (
-                <button
+                <Button
                   key={item.id}
                   type="button"
+                  variant={isActive ? "secondary" : "ghost"}
                   aria-current={isActive ? "page" : undefined}
                   onClick={() => selectSection(item.id)}
-                  className={cn(
-                    "flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
-                    isActive
-                      ? "bg-accent font-medium text-accent-foreground md:border-l-2 md:border-primary"
-                      : "text-muted-foreground"
-                  )}
+                  className="w-full justify-start"
                 >
-                  <Icon className="size-4 shrink-0" />
+                  <Icon data-icon="inline-start" />
                   <span className="truncate">{item.label}</span>
-                </button>
+                </Button>
               )
             })}
           </nav>
@@ -551,136 +562,174 @@ export function SettingsPanel({
           {/* TEAM & RBAC */}
           {activeSection === "team" && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="inline-flex items-center gap-2 font-heading text-sm font-medium">
-                  <span>Members</span>
-                  {loading && members.length === 0 ? (
-                    <Skeleton className="h-4 w-7" />
-                  ) : (
-                    <span>({members.length})</span>
-                  )}
-                </h2>
-                <Button
-                  size="sm"
-                  disabled={!canManageTeam}
-                  onClick={() => setInviteOpen(true)}
-                >
-                  <UserPlusIcon data-icon="inline-start" />
-                  Invite Member
-                </Button>
-              </div>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="inline-flex items-center gap-2">
+                    <span>Members</span>
+                    {loading && members.length === 0 ? (
+                      <Skeleton className="h-4 w-7" />
+                    ) : (
+                      <span className="text-muted-foreground">
+                        ({members.length})
+                      </span>
+                    )}
+                  </CardTitle>
+                  <CardAction>
+                    <Button
+                      size="sm"
+                      disabled={!canManageTeam}
+                      onClick={() => setInviteOpen(true)}
+                    >
+                      <UserPlusIcon data-icon="inline-start" />
+                      Invite Member
+                    </Button>
+                  </CardAction>
+                </CardHeader>
 
-              {!loading && members.length === 0 ? (
-                <div className="border bg-card px-4 py-10 text-center">
-                  <p className="text-sm font-medium text-foreground">
-                    No members yet
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Invite teammates to collaborate in this workspace.
-                  </p>
-                </div>
-              ) : (
-                <div className="overflow-x-auto border bg-card">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Member</TableHead>
-                        <TableHead>Role</TableHead>
-                        <TableHead>Joined</TableHead>
-                        <TableHead className="w-12" />
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {loading && members.length === 0 ? (
-                        <TableRowsSkeleton
-                          columns={["avatar", "badge", "mono", "action"]}
-                          rows={3}
-                        />
-                      ) : (
-                        members.map((m) => (
-                          <TableRow key={m.user_id}>
-                            <TableCell>
-                              <div className="flex items-center gap-2.5">
-                                <Avatar className="size-7">
-                                  <AvatarFallback className="text-xs font-medium">
-                                    {initialsFrom(m.display_name, m.email)}
-                                  </AvatarFallback>
-                                </Avatar>
-                                <div className="flex min-w-0 flex-col">
-                                  <span className="truncate font-medium">
-                                    {m.display_name}
-                                  </span>
-                                  <span className="truncate font-mono text-xs text-muted-foreground">
-                                    {m.email}
-                                  </span>
+                <CardContent>
+                  {!loading && members.length === 0 ? (
+                    <Empty>
+                      <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <UsersIcon />
+                        </EmptyMedia>
+                        <EmptyTitle>No members yet</EmptyTitle>
+                        <EmptyDescription>
+                          Invite teammates to collaborate in this workspace.
+                        </EmptyDescription>
+                      </EmptyHeader>
+                    </Empty>
+                  ) : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Member</TableHead>
+                          <TableHead>Role</TableHead>
+                          <TableHead>Joined</TableHead>
+                          <TableHead className="w-12" />
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {loading && members.length === 0 ? (
+                          <TableRowsSkeleton
+                            columns={["avatar", "badge", "mono", "action"]}
+                            rows={3}
+                          />
+                        ) : (
+                          members.map((m) => (
+                            <TableRow key={m.user_id}>
+                              <TableCell>
+                                <div className="flex items-center gap-2.5">
+                                  <Avatar className="size-7">
+                                    <AvatarFallback className="text-xs font-medium">
+                                      {initialsFrom(m.display_name, m.email)}
+                                    </AvatarFallback>
+                                  </Avatar>
+                                  <div className="flex min-w-0 flex-col">
+                                    <span className="truncate font-medium">
+                                      {m.display_name}
+                                    </span>
+                                    <span className="truncate font-mono text-xs text-muted-foreground">
+                                      {m.email}
+                                    </span>
+                                  </div>
                                 </div>
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              {m.role === "owner" || !canManageTeam ? (
-                                <Badge variant="outline">
-                                  {roleLabel(m.role)}
-                                </Badge>
-                              ) : (
-                                <Select
-                                  value={m.role}
-                                  onValueChange={(nextRole) => {
-                                    if (nextRole && nextRole !== m.role) {
-                                      void handleUpdateRole(m, nextRole)
-                                    }
-                                  }}
-                                >
-                                  <SelectTrigger size="sm" className="w-32">
-                                    <SelectValue>
-                                      {roleLabel(m.role)}
-                                    </SelectValue>
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectGroup>
-                                      <SelectItem value="admin">
-                                        Admin
-                                      </SelectItem>
-                                      <SelectItem value="developer">
-                                        Developer
-                                      </SelectItem>
-                                      <SelectItem value="viewer">
-                                        Viewer
-                                      </SelectItem>
-                                    </SelectGroup>
-                                  </SelectContent>
-                                </Select>
-                              )}
-                            </TableCell>
-                            <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                              {formatShortDate(m.joined_at)}
-                            </TableCell>
-                            <TableCell className="text-right">
-                              {m.role !== "owner" && (
-                                <Button
-                                  size="icon-xs"
-                                  variant="ghost"
-                                  aria-label={`Remove ${m.display_name}`}
-                                  disabled={!canManageTeam}
-                                  onClick={() => setRemoveMemberTarget(m)}
-                                >
-                                  <Trash2Icon />
-                                </Button>
-                              )}
-                            </TableCell>
-                          </TableRow>
-                        ))
-                      )}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
+                              </TableCell>
+                              <TableCell>
+                                {(() => {
+                                  const locked =
+                                    m.role === "owner" || !canManageTeam
+                                  const select = (
+                                    <Select
+                                      value={m.role}
+                                      disabled={locked}
+                                      onValueChange={(nextRole) => {
+                                        if (
+                                          !locked &&
+                                          nextRole &&
+                                          nextRole !== m.role
+                                        ) {
+                                          void handleUpdateRole(m, nextRole)
+                                        }
+                                      }}
+                                    >
+                                      <SelectTrigger
+                                        size="sm"
+                                        className="w-32"
+                                        aria-label={`Role for ${m.display_name}`}
+                                      >
+                                        <SelectValue>
+                                          {roleLabel(m.role)}
+                                        </SelectValue>
+                                      </SelectTrigger>
+                                      <SelectContent>
+                                        <SelectGroup>
+                                          {m.role === "owner" && (
+                                            <SelectItem value="owner">
+                                              Owner
+                                            </SelectItem>
+                                          )}
+                                          <SelectItem value="admin">
+                                            Admin
+                                          </SelectItem>
+                                          <SelectItem value="developer">
+                                            Developer
+                                          </SelectItem>
+                                          <SelectItem value="viewer">
+                                            Viewer
+                                          </SelectItem>
+                                        </SelectGroup>
+                                      </SelectContent>
+                                    </Select>
+                                  )
+                                  if (m.role !== "owner") return select
+                                  return (
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <span className="inline-flex cursor-not-allowed">
+                                            {select}
+                                          </span>
+                                        }
+                                      />
+                                      <TooltipContent>
+                                        Workspace owner role cannot be changed
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  )
+                                })()}
+                              </TableCell>
+                              <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                                {formatShortDate(m.joined_at)}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                {m.role !== "owner" && (
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    aria-label={`Remove ${m.display_name}`}
+                                    disabled={!canManageTeam}
+                                    onClick={() => setRemoveMemberTarget(m)}
+                                  >
+                                    <Trash2Icon />
+                                  </Button>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          ))
+                        )}
+                      </TableBody>
+                    </Table>
+                  )}
+                </CardContent>
+              </Card>
 
               {invitations.length > 0 && (
-                <section className="flex flex-col gap-3">
-                  <h3 className="font-heading text-xs font-medium text-muted-foreground">
-                    Invitations ({invitations.length})
-                  </h3>
-                  <div className="border bg-card">
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Invitations ({invitations.length})</CardTitle>
+                  </CardHeader>
+                  <CardContent>
                     <Table>
                       <TableHeader>
                         <TableRow>
@@ -715,8 +764,8 @@ export function SettingsPanel({
                         ))}
                       </TableBody>
                     </Table>
-                  </div>
-                </section>
+                  </CardContent>
+                </Card>
               )}
             </>
           )}
@@ -724,208 +773,198 @@ export function SettingsPanel({
           {/* API KEYS & CLI */}
           {activeSection === "keys" && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-heading text-sm font-medium">
-                  API Keys &amp; CLI
-                </h2>
-                <Button
-                  size="sm"
-                  disabled={!canCreateKeys}
-                  onClick={() => setKeyOpen(true)}
-                >
-                  <PlusIcon data-icon="inline-start" />
-                  Create API Key
-                </Button>
-              </div>
-
-              {loading && apiKeys.length === 0 ? (
-                <TableCardSkeleton
-                  headers={[
-                    "Name",
-                    "Prefix",
-                    "Role",
-                    "Last Used",
-                    "Status",
-                    "",
-                  ]}
-                  columns={[
-                    "text",
-                    "mono",
-                    "badge",
-                    "mono",
-                    "status",
-                    "action",
-                  ]}
-                  rows={2}
-                  label="Loading API keys…"
-                />
-              ) : apiKeys.length === 0 ? (
-                <Empty className="border bg-card py-10">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <KeyRoundIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>No API keys created yet</EmptyTitle>
-                  </EmptyHeader>
-                  <EmptyContent>
+              <Card>
+                <CardHeader>
+                  <CardTitle>API Keys &amp; CLI</CardTitle>
+                  <CardAction>
                     <Button
                       size="sm"
-                      variant="outline"
                       disabled={!canCreateKeys}
                       onClick={() => setKeyOpen(true)}
                     >
                       <PlusIcon data-icon="inline-start" />
                       Create API Key
                     </Button>
-                  </EmptyContent>
-                </Empty>
-              ) : (
-                <div className="border bg-card">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Name</TableHead>
-                        <TableHead>Prefix</TableHead>
-                        <TableHead>Role</TableHead>
-                        <TableHead>Last Used</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead className="w-12" />
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {apiKeys.map((k) => (
-                        <TableRow key={k.id}>
-                          <TableCell className="font-medium">
-                            {k.name}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">
-                            {k.key_prefix}…
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant="outline">{roleLabel(k.role)}</Badge>
-                          </TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                            {formatShortDate(k.last_used_at)}
-                          </TableCell>
-                          <TableCell>
-                            <StatusIndicator
-                              status={k.revoked_at ? "revoked" : "active"}
-                            />
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {!k.revoked_at && (
-                              <Button
-                                size="icon-xs"
-                                variant="ghost"
-                                aria-label={`Revoke ${k.name}`}
-                                disabled={!canManageTeam}
-                                onClick={() => setRevokeKeyTarget(k)}
-                              >
-                                <Trash2Icon />
-                              </Button>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
+                  </CardAction>
+                </CardHeader>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border bg-card px-4 py-3 text-xs">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <code className="truncate font-mono text-muted-foreground">
-                    {cliExample}
-                  </code>
-                </div>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => copyText(cliExample, "CLI command")}
-                >
-                  <CopyIcon data-icon="inline-start" />
-                  Copy
-                </Button>
-              </div>
+                <CardContent>
+                  {loading && apiKeys.length === 0 ? (
+                    <TableCardSkeleton
+                      headers={[
+                        "Name",
+                        "Prefix",
+                        "Role",
+                        "Last Used",
+                        "Status",
+                        "",
+                      ]}
+                      columns={[
+                        "text",
+                        "mono",
+                        "badge",
+                        "mono",
+                        "status",
+                        "action",
+                      ]}
+                      rows={2}
+                      label="Loading API keys…"
+                    />
+                  ) : apiKeys.length === 0 ? (
+                    <Empty>
+                      <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <KeyRoundIcon />
+                        </EmptyMedia>
+                        <EmptyTitle>No API keys created yet</EmptyTitle>
+                      </EmptyHeader>
+                      <EmptyContent>
+                        <Button
+                          variant="outline"
+                          disabled={!canCreateKeys}
+                          onClick={() => setKeyOpen(true)}
+                        >
+                          <PlusIcon data-icon="inline-start" />
+                          Create API Key
+                        </Button>
+                      </EmptyContent>
+                    </Empty>
+                  ) : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Name</TableHead>
+                          <TableHead>Prefix</TableHead>
+                          <TableHead>Role</TableHead>
+                          <TableHead>Last Used</TableHead>
+                          <TableHead>Status</TableHead>
+                          <TableHead className="w-12" />
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {apiKeys.map((k) => (
+                          <TableRow key={k.id}>
+                            <TableCell className="font-medium">
+                              {k.name}
+                            </TableCell>
+                            <TableCell className="font-mono text-xs text-muted-foreground">
+                              {k.key_prefix}…
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant="outline">
+                                {roleLabel(k.role)}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                              {formatShortDate(k.last_used_at)}
+                            </TableCell>
+                            <TableCell>
+                              <StatusIndicator
+                                status={k.revoked_at ? "revoked" : "active"}
+                              />
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {!k.revoked_at && (
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  aria-label={`Revoke ${k.name}`}
+                                  disabled={!canManageTeam}
+                                  onClick={() => setRevokeKeyTarget(k)}
+                                >
+                                  <Trash2Icon />
+                                </Button>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                </CardContent>
+              </Card>
             </>
           )}
 
           {/* AUDIT LOGS */}
           {activeSection === "audit" && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-heading text-sm font-medium">Audit Logs</h2>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative">
-                    <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      value={auditFilter}
-                      onChange={(e) => setAuditFilter(e.target.value)}
-                      placeholder="Filter action or target..."
-                      className="h-7 w-56 pl-8 text-xs"
-                    />
+            <Card>
+              <CardHeader>
+                <CardTitle>Audit Logs</CardTitle>
+                <CardAction>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <InputGroup className="h-8 w-56">
+                      <InputGroupAddon>
+                        <SearchIcon />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        value={auditFilter}
+                        onChange={(e) => setAuditFilter(e.target.value)}
+                        placeholder="Filter action or target..."
+                        className="text-xs"
+                      />
+                    </InputGroup>
+
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={<Button size="sm" variant="outline" />}
+                      >
+                        <DownloadIcon data-icon="inline-start" />
+                        Export
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuGroup>
+                          <DropdownMenuItem
+                            onClick={() =>
+                              window.open(
+                                "/api/upberth/audit-logs/export?format=json",
+                                "_blank"
+                              )
+                            }
+                          >
+                            <DownloadIcon />
+                            <span>Export JSON</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() =>
+                              window.open(
+                                "/api/upberth/audit-logs/export?format=csv",
+                                "_blank"
+                              )
+                            }
+                          >
+                            <DownloadIcon />
+                            <span>Export CSV</span>
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
+                </CardAction>
+              </CardHeader>
 
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={<Button size="sm" variant="outline" />}
-                    >
-                      <DownloadIcon data-icon="inline-start" />
-                      Export
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuGroup>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            window.open(
-                              "/api/upberth/audit-logs/export?format=json",
-                              "_blank"
-                            )
-                          }
-                        >
-                          <DownloadIcon />
-                          <span>Export JSON</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            window.open(
-                              "/api/upberth/audit-logs/export?format=csv",
-                              "_blank"
-                            )
-                          }
-                        >
-                          <DownloadIcon />
-                          <span>Export CSV</span>
-                        </DropdownMenuItem>
-                      </DropdownMenuGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              </div>
-
-              {loading && auditLogs.length === 0 ? (
-                <TableCardSkeleton
-                  headers={["Time", "Action", "Target", "Details"]}
-                  columns={["mono", "badge", "mono", "text"]}
-                  rows={5}
-                  label="Loading audit logs…"
-                />
-              ) : filteredAuditLogs.length === 0 ? (
-                <Empty className="border bg-card py-10">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <ShieldIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>
-                      {auditLogs.length === 0
-                        ? "No audit events recorded yet"
-                        : "No matching audit events"}
-                    </EmptyTitle>
-                  </EmptyHeader>
-                </Empty>
-              ) : (
-                <div className="overflow-x-auto border bg-card">
+              <CardContent>
+                {loading && auditLogs.length === 0 ? (
+                  <TableCardSkeleton
+                    headers={["Time", "Action", "Target", "Details"]}
+                    columns={["mono", "badge", "mono", "text"]}
+                    rows={5}
+                    label="Loading audit logs…"
+                  />
+                ) : filteredAuditLogs.length === 0 ? (
+                  <Empty>
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon">
+                        <ShieldIcon />
+                      </EmptyMedia>
+                      <EmptyTitle>
+                        {auditLogs.length === 0
+                          ? "No audit events recorded yet"
+                          : "No matching audit events"}
+                      </EmptyTitle>
+                    </EmptyHeader>
+                  </Empty>
+                ) : (
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -956,9 +995,9 @@ export function SettingsPanel({
                       ))}
                     </TableBody>
                   </Table>
-                </div>
-              )}
-            </>
+                )}
+              </CardContent>
+            </Card>
           )}
 
           {/* SECURITY & 2FA */}
@@ -1034,13 +1073,12 @@ export function SettingsPanel({
             <DialogFooter>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onClick={() => setInviteOpen(false)}
               >
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={inviting}>
+              <Button type="submit" disabled={inviting}>
                 {inviting ? (
                   <Spinner data-icon="inline-start" />
                 ) : (
@@ -1128,13 +1166,12 @@ export function SettingsPanel({
             <DialogFooter>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onClick={() => setKeyOpen(false)}
               >
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={creatingKey}>
+              <Button type="submit" disabled={creatingKey}>
                 {creatingKey ? (
                   <Spinner data-icon="inline-start" />
                 ) : (
@@ -1163,14 +1200,13 @@ export function SettingsPanel({
             </DialogDescription>
           </DialogHeader>
           {createdInviteToken && (
-            <pre className="overflow-x-auto bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap">
+            <pre className="overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap">
               {createdInviteToken}
             </pre>
           )}
           <DialogFooter>
             {createdInviteToken && (
               <Button
-                size="sm"
                 variant="outline"
                 onClick={() => copyText(createdInviteToken, "Invitation token")}
               >
@@ -1178,9 +1214,7 @@ export function SettingsPanel({
                 Copy Token
               </Button>
             )}
-            <Button size="sm" onClick={() => setCreatedInviteToken(null)}>
-              Done
-            </Button>
+            <Button onClick={() => setCreatedInviteToken(null)}>Done</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1202,10 +1236,10 @@ export function SettingsPanel({
           </DialogHeader>
           {createdKeySecret && (
             <div className="flex flex-col gap-2">
-              <pre className="overflow-x-auto bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap">
+              <pre className="overflow-x-auto rounded-lg bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap">
                 {createdKeySecret}
               </pre>
-              <pre className="overflow-x-auto border p-2.5 font-mono text-xs break-all whitespace-pre-wrap text-muted-foreground">
+              <pre className="overflow-x-auto rounded-lg bg-muted/60 p-2.5 font-mono text-xs break-all whitespace-pre-wrap text-muted-foreground">
                 UPBERTH_API_KEY={createdKeySecret} upberth apps
               </pre>
             </div>
@@ -1213,7 +1247,6 @@ export function SettingsPanel({
           <DialogFooter>
             {createdKeySecret && (
               <Button
-                size="sm"
                 variant="outline"
                 onClick={() => copyText(createdKeySecret, "API key")}
               >
@@ -1221,9 +1254,7 @@ export function SettingsPanel({
                 Copy Key
               </Button>
             )}
-            <Button size="sm" onClick={() => setCreatedKeySecret(null)}>
-              Done
-            </Button>
+            <Button onClick={() => setCreatedKeySecret(null)}>Done</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1245,11 +1276,10 @@ export function SettingsPanel({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel size="sm" disabled={removingMember}>
+            <AlertDialogCancel disabled={removingMember}>
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
-              size="sm"
               variant="destructive"
               disabled={removingMember}
               onClick={() => void handleRemoveMember()}
@@ -1279,11 +1309,8 @@ export function SettingsPanel({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel size="sm" disabled={revokingKey}>
-              Cancel
-            </AlertDialogCancel>
+            <AlertDialogCancel disabled={revokingKey}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              size="sm"
               variant="destructive"
               disabled={revokingKey}
               onClick={() => void handleRevokeKey()}

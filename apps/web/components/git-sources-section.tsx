@@ -6,7 +6,6 @@ import {
   CheckCircle2Icon,
   ExternalLinkIcon,
   GitBranchIcon,
-  KeyRoundIcon,
   PlusIcon,
   RefreshCwIcon,
   Trash2Icon,
@@ -28,6 +27,14 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -56,6 +63,11 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/toast"
 import type {
   CreateGitHubManifestResponse,
@@ -361,195 +373,230 @@ export function GitSourcesSection({
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-col gap-0.5">
-          <h2 className="font-heading text-sm font-medium">
-            GitHub Connections
-          </h2>
-          <p className="text-xs text-muted-foreground">
+      <Card>
+        <CardHeader>
+          <CardTitle>GitHub Connections</CardTitle>
+          <CardDescription>
             Connect GitHub to browse repositories, select branches, and clone
             private repos directly when creating applications.
-          </p>
-        </div>
-        <Button size="sm" onClick={() => setConnectOpen(true)}>
-          <PlusIcon data-icon="inline-start" />
-          Connect GitHub
-        </Button>
-      </div>
-
-      {callbackStatus && (
-        <Alert>
-          <Spinner />
-          <AlertTitle>Connecting GitHub…</AlertTitle>
-          <AlertDescription>{callbackStatus}</AlertDescription>
-        </Alert>
-      )}
-
-      {pendingInstallConn && pendingInstallConn.install_url && (
-        <Alert>
-          <CheckCircle2Icon className="size-4" />
-          <AlertTitle>
-            Finish setup: Install {pendingInstallConn.name} on GitHub
-          </AlertTitle>
-          <AlertDescription className="mt-2 flex flex-wrap items-center gap-2">
-            <span>
-              Choose which repositories this GitHub App can read and deploy.
-            </span>
-            <Button
-              size="xs"
-              render={
-                <a
-                  href={pendingInstallConn.install_url}
-                  target="_self"
-                  rel="noreferrer"
-                />
-              }
-            >
-              Install on GitHub
-              <ExternalLinkIcon data-icon="inline-end" />
-            </Button>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {!loading && connections.length === 0 ? (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <GitBranchIcon />
-            </EmptyMedia>
-            <EmptyTitle>No GitHub account connected</EmptyTitle>
-            <EmptyDescription>
-              Link a GitHub App or Personal Access Token to import
-              repositories like Vercel.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
+          </CardDescription>
+          <CardAction>
             <Button size="sm" onClick={() => setConnectOpen(true)}>
               <PlusIcon data-icon="inline-start" />
               Connect GitHub
             </Button>
-          </EmptyContent>
-        </Empty>
-      ) : (
-        <div className="border bg-card">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Account</TableHead>
-                <TableHead>Method</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Added</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {loading && connections.length === 0 ? (
-                <TableRowsSkeleton
-                  columns={["avatar", "badge", "status", "mono", "action"]}
-                  rows={2}
-                />
-              ) : (
-              connections.map((conn) => (
-                <TableRow key={conn.id}>
-                  <TableCell>
-                    <div className="flex items-center gap-2.5">
-                      <Avatar className="size-7">
-                        {conn.account_avatar_url && (
-                          <AvatarImage
-                            src={conn.account_avatar_url}
-                            alt={conn.account_login}
-                          />
-                        )}
-                        <AvatarFallback className="text-xs font-medium">
-                          {conn.account_login.slice(0, 2).toUpperCase()}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="flex min-w-0 flex-col">
-                        <span className="truncate font-medium">
-                          {conn.name}
-                        </span>
-                        <span className="truncate font-mono text-xs text-muted-foreground">
-                          @{conn.account_login}
-                        </span>
-                      </div>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline">
-                      {conn.kind === "github_app" ? "GitHub App" : "PAT"}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <StatusIndicator
-                      status={conn.status === "ready" ? "online" : "queued"}
-                      label={
-                        conn.status === "ready" ? "Ready" : "Pending Install"
-                      }
+          </CardAction>
+        </CardHeader>
+
+        <CardContent className="gap-4">
+          {callbackStatus && (
+            <Alert>
+              <Spinner />
+              <AlertTitle>Connecting GitHub…</AlertTitle>
+              <AlertDescription>{callbackStatus}</AlertDescription>
+            </Alert>
+          )}
+
+          {pendingInstallConn && pendingInstallConn.install_url && (
+            <Alert>
+              <CheckCircle2Icon />
+              <AlertTitle>
+                Finish setup: Install {pendingInstallConn.name} on GitHub
+              </AlertTitle>
+              <AlertDescription className="mt-2 flex flex-wrap items-center gap-2">
+                <span>
+                  Choose which repositories this GitHub App can read and deploy.
+                </span>
+                <Button
+                  size="sm"
+                  render={
+                    <a
+                      href={pendingInstallConn.install_url}
+                      target="_self"
+                      rel="noreferrer"
                     />
-                  </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
-                    {formatShortDate(conn.created_at)}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1.5">
-                      {conn.kind === "github_app" && conn.install_url && (
-                        <Button
-                          size="xs"
-                          variant={
-                            conn.status === "pending_install"
-                              ? "default"
-                              : "outline"
-                          }
-                          render={
-                            <a
-                              href={conn.install_url}
-                              target="_self"
-                              rel="noreferrer"
-                            />
-                          }
-                        >
-                          {conn.status === "pending_install"
-                            ? "Install on GitHub"
-                            : "Manage Repos"}
-                          <ExternalLinkIcon data-icon="inline-end" />
-                        </Button>
-                      )}
-                      {conn.kind === "github_app" && (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={syncingId === conn.id}
-                          onClick={() => void handleSyncInstallation(conn)}
-                          title="Sync installation from GitHub"
-                        >
-                          <RefreshCwIcon
-                            data-icon="inline-start"
-                            className={
-                              syncingId === conn.id ? "animate-spin" : ""
-                            }
-                          />
-                          Sync
-                        </Button>
-                      )}
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        title="Disconnect"
-                        onClick={() => setDeleteTarget(conn)}
-                      >
-                        <Trash2Icon className="text-destructive" />
-                        <span className="sr-only">Disconnect</span>
-                      </Button>
-                    </div>
-                  </TableCell>
+                  }
+                >
+                  Install on GitHub
+                  <ExternalLinkIcon data-icon="inline-end" />
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {!loading && connections.length === 0 ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <GitBranchIcon />
+                </EmptyMedia>
+                <EmptyTitle>No GitHub account connected</EmptyTitle>
+                <EmptyDescription>
+                  Link a GitHub App or Personal Access Token to import
+                  repositories like Vercel.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button onClick={() => setConnectOpen(true)}>
+                  <PlusIcon data-icon="inline-start" />
+                  Connect GitHub
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Account</TableHead>
+                  <TableHead>Method</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Added</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
-              ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+              </TableHeader>
+              <TableBody>
+                {loading && connections.length === 0 ? (
+                  <TableRowsSkeleton
+                    columns={["avatar", "badge", "status", "mono", "action"]}
+                    rows={2}
+                  />
+                ) : (
+                  connections.map((conn) => (
+                    <TableRow key={conn.id}>
+                      <TableCell>
+                        <div className="flex items-center gap-2.5">
+                          <Avatar className="size-7">
+                            {conn.account_avatar_url && (
+                              <AvatarImage
+                                src={conn.account_avatar_url}
+                                alt={conn.account_login}
+                              />
+                            )}
+                            <AvatarFallback className="text-xs font-medium">
+                              {conn.account_login.slice(0, 2).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="flex min-w-0 flex-col">
+                            <span className="truncate font-medium">
+                              {conn.name}
+                            </span>
+                            <span className="truncate font-mono text-xs text-muted-foreground">
+                              @{conn.account_login}
+                            </span>
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline">
+                          {conn.kind === "github_app" ? "GitHub App" : "PAT"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <StatusIndicator
+                          status={conn.status === "ready" ? "online" : "queued"}
+                          label={
+                            conn.status === "ready"
+                              ? "Ready"
+                              : "Pending Install"
+                          }
+                        />
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {formatShortDate(conn.created_at)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {conn.kind === "github_app" &&
+                            conn.install_url &&
+                            (conn.status === "pending_install" ? (
+                              <Button
+                                size="sm"
+                                variant="default"
+                                render={
+                                  <a
+                                    href={conn.install_url}
+                                    target="_self"
+                                    rel="noreferrer"
+                                  />
+                                }
+                              >
+                                Install on GitHub
+                                <ExternalLinkIcon data-icon="inline-end" />
+                              </Button>
+                            ) : (
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <Button
+                                      size="icon-sm"
+                                      variant="ghost"
+                                      aria-label="Manage Repos"
+                                      render={
+                                        <a
+                                          href={conn.install_url}
+                                          target="_self"
+                                          rel="noreferrer"
+                                        />
+                                      }
+                                    />
+                                  }
+                                >
+                                  <ExternalLinkIcon />
+                                </TooltipTrigger>
+                                <TooltipContent>Manage Repos</TooltipContent>
+                              </Tooltip>
+                            ))}
+                          {conn.kind === "github_app" && (
+                            <Tooltip>
+                              <TooltipTrigger
+                                render={
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    aria-label="Sync installation from GitHub"
+                                    disabled={syncingId === conn.id}
+                                    onClick={() =>
+                                      void handleSyncInstallation(conn)
+                                    }
+                                  />
+                                }
+                              >
+                                <RefreshCwIcon
+                                  className={
+                                    syncingId === conn.id ? "animate-spin" : ""
+                                  }
+                                />
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                Sync installation from GitHub
+                              </TooltipContent>
+                            </Tooltip>
+                          )}
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  aria-label="Disconnect"
+                                  onClick={() => setDeleteTarget(conn)}
+                                />
+                              }
+                            >
+                              <Trash2Icon className="text-destructive" />
+                            </TooltipTrigger>
+                            <TooltipContent>Disconnect</TooltipContent>
+                          </Tooltip>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Connect GitHub Dialog */}
       <Dialog
@@ -573,14 +620,8 @@ export function GitSourcesSection({
             onValueChange={(v) => setConnectTab((v as "app" | "pat") ?? "app")}
           >
             <TabsList variant="line" className="w-full justify-start border-b">
-              <TabsTrigger value="app">
-                <GitBranchIcon data-icon="inline-start" />
-                GitHub App
-              </TabsTrigger>
-              <TabsTrigger value="pat">
-                <KeyRoundIcon data-icon="inline-start" />
-                Personal Access Token
-              </TabsTrigger>
+              <TabsTrigger value="app">GitHub App</TabsTrigger>
+              <TabsTrigger value="pat">Personal Access Token</TabsTrigger>
             </TabsList>
 
             <TabsContent value="app" className="pt-4">
@@ -625,13 +666,12 @@ export function GitSourcesSection({
                 <DialogFooter>
                   <Button
                     type="button"
-                    size="sm"
                     variant="outline"
                     onClick={() => setConnectOpen(false)}
                   >
                     Cancel
                   </Button>
-                  <Button type="submit" size="sm" disabled={creatingApp}>
+                  <Button type="submit" disabled={creatingApp}>
                     {creatingApp && <Spinner data-icon="inline-start" />}
                     {creatingApp
                       ? "Redirecting…"
@@ -698,13 +738,12 @@ export function GitSourcesSection({
                 <DialogFooter>
                   <Button
                     type="button"
-                    size="sm"
                     variant="outline"
                     onClick={() => setConnectOpen(false)}
                   >
                     Cancel
                   </Button>
-                  <Button type="submit" size="sm" disabled={connectingPat}>
+                  <Button type="submit" disabled={connectingPat}>
                     {connectingPat && <Spinner data-icon="inline-start" />}
                     {connectingPat ? "Verifying…" : "Verify & Connect"}
                   </Button>

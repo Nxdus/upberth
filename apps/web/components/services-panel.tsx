@@ -9,11 +9,12 @@ import {
   ServerIcon,
 } from "lucide-react"
 
-import { TableCardSkeleton } from "@/components/loading-states"
 import { PageHeader } from "@/components/layout/page-header"
+import { TableCardSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -25,6 +26,7 @@ import {
 import {
   Empty,
   EmptyContent,
+  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
@@ -171,7 +173,6 @@ export function ServicesPanel({
   onSelectService?: (serviceId: string) => void
   onServicesChanged?: () => void
 }) {
-  // Provision modal state
   const [provisionOpen, setProvisionOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
   const [projectId, setProjectId] = React.useState("none")
@@ -185,8 +186,9 @@ export function ServicesPanel({
     () => new Map(nodes.map((n) => [n.node_id, n.node_name])),
     [nodes]
   )
-  const projectNameById = new Map(
-    projects.map((project) => [project.id, project.name])
+  const projectNameById = React.useMemo(
+    () => new Map(projects.map((project) => [project.id, project.name])),
+    [projects]
   )
   const term = query.trim().toLowerCase()
   const visibleServices = services.filter((service) =>
@@ -263,18 +265,20 @@ export function ServicesPanel({
       : (nodeNameById.get(nodeId) ?? "Unassigned")
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-1 flex-col gap-6">
       <PageHeader
         title="Managed Services"
+        description="Provision and manage databases, caches, and object storage."
         actions={
           canManage && (
-            <Button size="sm" onClick={() => openProvisionModal("postgres")}>
+            <Button onClick={() => openProvisionModal("postgres")}>
               <PlusIcon data-icon="inline-start" />
               New Service
             </Button>
           )
         }
       />
+
       {services.length > 0 && (
         <Input
           aria-label="Search services"
@@ -293,43 +297,46 @@ export function ServicesPanel({
           label="Loading managed services…"
         />
       ) : servicesStatus === "error" ? (
-        <Empty className="border bg-card py-12">
+        <Empty className="min-h-80 border md:max-h-[600px]">
           <EmptyHeader>
             <EmptyTitle>Unable to load services</EmptyTitle>
+            <EmptyDescription>
+              Could not load managed services from the control plane.
+            </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={refreshing}
-              onClick={onRetry}
-            >
+            <Button variant="outline" disabled={refreshing} onClick={onRetry}>
               {refreshing && <Spinner data-icon="inline-start" />}
               Retry
             </Button>
           </EmptyContent>
         </Empty>
       ) : services.length === 0 ? (
-        <Empty className="border bg-card py-12">
+        <Empty className="min-h-80 border md:max-h-[600px]">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <DatabaseIcon />
             </EmptyMedia>
             <EmptyTitle>No managed services yet</EmptyTitle>
+            <EmptyDescription>
+              Choose an engine below to provision a database, cache, or S3
+              storage container.
+            </EmptyDescription>
           </EmptyHeader>
           {canManage && (
-            <EmptyContent className="max-w-xl">
-              <div className="grid w-full grid-cols-1 gap-px border bg-border sm:grid-cols-3">
+            <EmptyContent className="max-w-2xl">
+              <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {SERVICE_ENGINES.map((engine) => {
                   const Icon = engine.icon
                   return (
-                    <button
+                    <Button
                       key={engine.kind}
                       type="button"
+                      variant="outline"
                       onClick={() => openProvisionModal(engine.kind)}
-                      className="flex flex-col items-start gap-2 bg-background p-3.5 text-left transition-colors hover:bg-muted/50"
+                      className="h-auto flex-col items-start gap-2 rounded-lg border bg-card p-3.5 text-left font-normal whitespace-normal hover:border-foreground/25 hover:bg-muted/40"
                     >
-                      <Icon className="size-4 text-muted-foreground" />
+                      <Icon className="text-muted-foreground" />
                       <div className="flex flex-col gap-0.5">
                         <span className="font-medium text-foreground">
                           {engine.label}
@@ -338,7 +345,7 @@ export function ServicesPanel({
                           {engine.tagline}
                         </span>
                       </div>
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
@@ -346,9 +353,12 @@ export function ServicesPanel({
           )}
         </Empty>
       ) : visibleServices.length === 0 ? (
-        <Empty className="border">
+        <Empty className="min-h-80 border md:max-h-[600px]">
           <EmptyHeader>
             <EmptyTitle>No matching services</EmptyTitle>
+            <EmptyDescription>
+              Try a different name, engine, or project filter.
+            </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
             <Button variant="outline" onClick={() => setQuery("")}>
@@ -357,91 +367,95 @@ export function ServicesPanel({
           </EmptyContent>
         </Empty>
       ) : (
-        <div className="border bg-card">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Service</TableHead>
-                <TableHead className="hidden sm:table-cell">Engine</TableHead>
-                <TableHead className="hidden sm:table-cell">Node</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="hidden md:table-cell">Port</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visibleServices.map((svc) => {
-                const engine = ENGINE_BY_KIND[svc.kind]
-                const Icon = engine.icon
-                return (
-                  <TableRow
-                    key={svc.id}
-                    className={cn(onSelectService && "cursor-pointer")}
-                    onClick={() => onSelectService?.(svc.id)}
-                  >
-                    <TableCell>
-                      <div className="flex items-center gap-2.5">
-                        <Icon className="size-4 shrink-0 text-muted-foreground" />
-                        <div className="flex min-w-0 flex-col">
-                          {onSelectService ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                onSelectService(svc.id)
-                              }}
-                              className="truncate rounded-none text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-                            >
-                              {svc.name}
-                            </button>
-                          ) : (
-                            <span className="truncate font-medium">
-                              {svc.name}
+        <Card>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Service</TableHead>
+                  <TableHead className="hidden sm:table-cell">Engine</TableHead>
+                  <TableHead className="hidden sm:table-cell">Node</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="hidden md:table-cell">Port</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visibleServices.map((svc) => {
+                  const engine = ENGINE_BY_KIND[svc.kind]
+                  const Icon = engine.icon
+                  return (
+                    <TableRow
+                      key={svc.id}
+                      className={cn(onSelectService && "cursor-pointer")}
+                      onClick={() => onSelectService?.(svc.id)}
+                    >
+                      <TableCell>
+                        <div className="flex items-center gap-2.5">
+                          <Icon className="size-4 shrink-0 text-muted-foreground" />
+                          <div className="flex min-w-0 flex-col">
+                            {onSelectService ? (
+                              <Button
+                                type="button"
+                                variant="link"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  onSelectService(svc.id)
+                                }}
+                                className="h-auto justify-start truncate p-0 font-medium text-foreground"
+                              >
+                                {svc.name}
+                              </Button>
+                            ) : (
+                              <span className="truncate font-medium">
+                                {svc.name}
+                              </span>
+                            )}
+                            <span className="truncate font-mono text-xs text-muted-foreground">
+                              {svc.container_name}
+                              <span className="md:hidden">
+                                {" "}
+                                (:{svc.host_port})
+                              </span>
                             </span>
-                          )}
-                          <span className="truncate font-mono text-xs text-muted-foreground">
-                            {svc.container_name}
-                            <span className="md:hidden">
-                              {" "}
-                              (:{svc.host_port})
+                            <span className="text-xs text-muted-foreground sm:hidden">
+                              {formatServiceEngineLabel(svc.kind, svc.image)}
                             </span>
-                          </span>
-                          <span className="text-xs text-muted-foreground sm:hidden">
-                            {formatServiceEngineLabel(svc.kind, svc.image)}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {svc.project_id
-                              ? (projectNameById.get(svc.project_id) ??
-                                "Assigned project")
-                              : "Workspace service"}
-                          </span>
+                            <span className="text-xs text-muted-foreground">
+                              {svc.project_id
+                                ? (projectNameById.get(svc.project_id) ??
+                                  "Assigned project")
+                                : "Workspace service"}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden sm:table-cell">
-                      <Badge variant="outline">
-                        {formatServiceEngineLabel(svc.kind, svc.image)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="hidden text-muted-foreground sm:table-cell">
-                      <span className="inline-flex items-center gap-1.5 font-mono text-xs">
-                        <ServerIcon className="size-3.5 shrink-0" />
-                        {svc.node_id
-                          ? (nodeNameById.get(svc.node_id) ?? "Assigned")
-                          : "Unassigned"}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <StatusIndicator status={svc.status} />
-                    </TableCell>
-                    <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums md:table-cell">
-                      :{svc.host_port}
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </div>
+                      </TableCell>
+                      <TableCell className="hidden sm:table-cell">
+                        <Badge variant="outline">
+                          {formatServiceEngineLabel(svc.kind, svc.image)}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="hidden text-muted-foreground sm:table-cell">
+                        <span className="inline-flex items-center gap-1.5 font-mono text-xs">
+                          <ServerIcon className="size-3.5 shrink-0" />
+                          {svc.node_id
+                            ? (nodeNameById.get(svc.node_id) ?? "Assigned")
+                            : "Unassigned"}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <StatusIndicator status={svc.status} />
+                      </TableCell>
+                      <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums md:table-cell">
+                        :{svc.host_port}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       )}
 
       {/* Provision Service Modal */}
@@ -456,27 +470,31 @@ export function ServicesPanel({
           </DialogHeader>
 
           <form onSubmit={handleCreateService} className="flex flex-col gap-4">
-            <div className="grid grid-cols-3 gap-px border bg-border">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {SERVICE_ENGINES.map((engine) => {
                 const Icon = engine.icon
                 const active = kind === engine.kind
                 return (
-                  <button
+                  <Button
                     key={engine.kind}
                     type="button"
+                    variant="outline"
+                    aria-pressed={active}
                     onClick={() => selectEngine(engine.kind)}
                     className={cn(
-                      "flex flex-col items-start gap-1.5 bg-card p-3 text-left text-xs transition-colors hover:bg-muted/50",
+                      "h-auto flex-col items-start gap-1.5 rounded-lg border bg-card p-3 text-left text-xs font-normal whitespace-normal hover:border-foreground/25 hover:bg-muted/40",
                       active &&
-                        "bg-accent text-accent-foreground ring-1 ring-primary ring-inset"
+                        "border-primary bg-accent text-accent-foreground hover:border-primary"
                     )}
                   >
-                    <Icon className="size-4 text-muted-foreground" />
-                    <span className="font-medium">{engine.label}</span>
+                    <Icon className="text-muted-foreground" />
+                    <span className="font-medium text-foreground">
+                      {engine.label}
+                    </span>
                     <span className="font-mono text-muted-foreground tabular-nums">
                       :{engine.defaultPort}
                     </span>
-                  </button>
+                  </Button>
                 )
               })}
             </div>
@@ -557,13 +575,12 @@ export function ServicesPanel({
             <DialogFooter>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onClick={() => setProvisionOpen(false)}
               >
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={submitting}>
+              <Button type="submit" disabled={submitting}>
                 {submitting ? (
                   <Spinner data-icon="inline-start" />
                 ) : (

@@ -3,28 +3,29 @@
 import * as React from "react"
 import Link from "next/link"
 import {
-  ActivityIcon,
   AlertTriangleIcon,
-  ArrowRightIcon,
-  BoxIcon,
   ClockIcon,
   CpuIcon,
-  DatabaseIcon,
   FolderPlusIcon,
-  HardDriveIcon,
-  LayersIcon,
   MemoryStickIcon,
+  MoreHorizontalIcon,
   PlusIcon,
-  RocketIcon,
-  ServerIcon,
+  ScrollTextIcon,
 } from "lucide-react"
 
+import { DeploymentSheet } from "@/components/deployment-sheet"
+import { PageHeader } from "@/components/layout/page-header"
 import {
   KpiStripSkeleton,
   TableCardSkeleton,
 } from "@/components/loading-states"
-import { PageHeader } from "@/components/layout/page-header"
 import { StatusIndicator } from "@/components/status-indicator"
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -34,6 +35,13 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   Empty,
   EmptyContent,
@@ -57,11 +65,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { DOMAIN_ICONS, getServiceKindIcon } from "@/lib/icons"
 import type {
   AlertEventRecord,
   ApplicationRecord,
   DeploymentRecord,
-  ManagedServiceKind,
   ManagedServiceRecord,
   ProjectRecord,
 } from "@/lib/api-types"
@@ -106,16 +114,6 @@ function formatDuration(
   return `${Math.floor(secs / 60)}m ${secs % 60}s`
 }
 
-function ServiceKindIcon({ kind }: { kind: ManagedServiceKind }) {
-  if (kind === "postgres") {
-    return <DatabaseIcon className="size-3.5 shrink-0 text-muted-foreground" />
-  }
-  if (kind === "redis") {
-    return <LayersIcon className="size-3.5 shrink-0 text-muted-foreground" />
-  }
-  return <HardDriveIcon className="size-3.5 shrink-0 text-muted-foreground" />
-}
-
 export function OverviewPanel({
   nodes,
   projects,
@@ -147,6 +145,10 @@ export function OverviewPanel({
   onOpenEnrollNode: () => void
   onOpenNewApp: () => void
 }) {
+  const [inspectDeploymentId, setInspectDeploymentId] = React.useState<
+    string | null
+  >(null)
+
   const referenceMs = React.useMemo(() => {
     const parsed = Date.parse(fetchedAt)
     return Number.isNaN(parsed) ? 0 : parsed
@@ -204,6 +206,12 @@ export function OverviewPanel({
           ? { status: "degraded", label: `${offlineNodes.length} offline` }
           : { status: "healthy", label: "All nodes online" }
 
+  const NodesIcon = DOMAIN_ICONS.nodes
+  const AppsIcon = DOMAIN_ICONS.applications
+  const ServicesIcon = DOMAIN_ICONS.services
+  const ObservabilityIcon = DOMAIN_ICONS.observability
+  const DeploymentsIcon = DOMAIN_ICONS.deployments
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -216,196 +224,236 @@ export function OverviewPanel({
         }
         actions={
           <>
-            <Button
-              size="sm"
-              variant={hasProjects ? "outline" : "default"}
-              onClick={onOpenNewProject}
-            >
-              <FolderPlusIcon data-icon="inline-start" />
-              New Project
+            <Button onClick={hasProjects ? onOpenNewApp : onOpenNewProject}>
+              {hasProjects ? (
+                <>
+                  <PlusIcon data-icon="inline-start" />
+                  New Application
+                </>
+              ) : (
+                <>
+                  <FolderPlusIcon data-icon="inline-start" />
+                  New Project
+                </>
+              )}
             </Button>
-            <Button size="sm" variant="outline" onClick={onOpenEnrollNode}>
-              <ServerIcon data-icon="inline-start" />
-              Enroll Node
-            </Button>
-            {hasProjects && (
-              <Button
-                size="sm"
-                className="order-first sm:order-none"
-                onClick={onOpenNewApp}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    aria-label="More workspace actions"
+                  />
+                }
               >
-                <PlusIcon data-icon="inline-start" />
-                New Application
-              </Button>
-            )}
+                <MoreHorizontalIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuGroup>
+                  {hasProjects && (
+                    <DropdownMenuItem onClick={onOpenNewProject}>
+                      <FolderPlusIcon />
+                      <span>New Project</span>
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onClick={onOpenEnrollNode}>
+                    <NodesIcon />
+                    <span>Enroll Node</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </>
         }
       />
 
       {offlineNodes.length > 0 && (
-        <section aria-labelledby="needs-attention" className="border">
-          <h2
-            id="needs-attention"
-            className="border-b px-4 py-3 font-heading text-sm font-semibold"
-          >
-            Needs attention
-          </h2>
-          <ul className="divide-y">
-            {offlineNodes.map((node) => (
-              <li
-                key={node.node_id}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-medium break-words">
-                    {node.node_name}
-                  </p>
-                  <p className="text-xs text-muted-foreground">Node offline</p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  render={<Link href={`/nodes/${node.node_id}`} />}
-                >
-                  View node
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <Alert variant="destructive">
+          <AlertTriangleIcon />
+          <AlertTitle>
+            {offlineNodes.length === 1
+              ? `${offlineNodes[0].node_name} is offline`
+              : `${offlineNodes.length} nodes are offline`}
+          </AlertTitle>
+          <AlertDescription>
+            Check node connectivity and agent health to restore deployments.
+          </AlertDescription>
+          <AlertAction>
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-foreground"
+              render={
+                <Link
+                  href={
+                    offlineNodes.length === 1
+                      ? `/nodes/${offlineNodes[0].node_id}`
+                      : "/nodes"
+                  }
+                />
+              }
+            >
+              {offlineNodes.length === 1 ? "View node" : "View nodes"}
+            </Button>
+          </AlertAction>
+        </Alert>
       )}
 
       {workspaceLoading ? (
         <KpiStripSkeleton count={4} />
       ) : (
-        <section className="grid grid-cols-2 gap-px border bg-border lg:grid-cols-4">
-          <Link
-            href="/nodes"
-            className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
-          >
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Nodes</span>
-              <ServerIcon className="size-3.5" />
-            </div>
-            <div className="flex flex-col gap-1">
-              <div className="font-heading text-2xl font-semibold tabular-nums">
-                {onlineNodes.length}
-                <span className="ml-1 font-sans text-xs font-normal text-muted-foreground">
-                  / {nodes.length} online
-                </span>
-              </div>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {totalContainers} running container
-                {totalContainers === 1 ? "" : "s"}
-              </span>
-            </div>
+        <section
+          aria-label="Workspace summary"
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          <Link href="/nodes" className="group block rounded-xl outline-none">
+            <Card className="h-full transition-colors group-hover:border-foreground/25 group-focus-visible:ring-2 group-focus-visible:ring-ring">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-sm font-medium text-muted-foreground">
+                  Nodes
+                </CardTitle>
+                <NodesIcon className="size-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent className="flex flex-col gap-1">
+                <div className="text-2xl font-semibold tracking-tight tabular-nums">
+                  {onlineNodes.length}
+                  <span className="ml-1.5 text-sm font-normal text-muted-foreground">
+                    / {nodes.length} online
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {totalContainers} running container
+                  {totalContainers === 1 ? "" : "s"}
+                </p>
+              </CardContent>
+            </Card>
           </Link>
 
           <Link
             href="/applications"
-            className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
+            className="group block rounded-xl outline-none"
           >
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Applications</span>
-              <BoxIcon className="size-3.5" />
-            </div>
-            <div className="flex flex-col gap-1">
-              <div className="font-heading text-2xl font-semibold tabular-nums">
-                {apps.length}
-              </div>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {projects.length} project{projects.length === 1 ? "" : "s"}
-              </span>
-            </div>
+            <Card className="h-full transition-colors group-hover:border-foreground/25 group-focus-visible:ring-2 group-focus-visible:ring-ring">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-sm font-medium text-muted-foreground">
+                  Applications
+                </CardTitle>
+                <AppsIcon className="size-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent className="flex flex-col gap-1">
+                <div className="text-2xl font-semibold tracking-tight tabular-nums">
+                  {apps.length}
+                </div>
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {projects.length} project{projects.length === 1 ? "" : "s"}
+                </p>
+              </CardContent>
+            </Card>
           </Link>
 
           <Link
             href="/services"
-            className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
+            className="group block rounded-xl outline-none"
           >
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Services</span>
-              <DatabaseIcon className="size-3.5" />
-            </div>
-            <div className="flex flex-col gap-1">
-              {servicesStatus === "loading" ? (
-                <div
-                  className="flex flex-col gap-1.5"
-                  role="status"
-                  aria-label="Loading services…"
-                >
-                  <Skeleton className="h-7 w-16" />
-                  <Skeleton className="h-3.5 w-24" />
-                </div>
-              ) : (
-                <>
-                  <div className="font-heading text-2xl font-semibold tabular-nums">
-                    {servicesStatus === "ready" ? runningServices : "—"}
-                    {servicesStatus === "ready" && (
-                      <span className="ml-1 font-sans text-xs font-normal text-muted-foreground">
-                        / {services.length}
-                      </span>
-                    )}
+            <Card className="h-full transition-colors group-hover:border-foreground/25 group-focus-visible:ring-2 group-focus-visible:ring-ring">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-sm font-medium text-muted-foreground">
+                  Services
+                </CardTitle>
+                <ServicesIcon className="size-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent className="flex flex-col gap-1">
+                {servicesStatus === "loading" ? (
+                  <div
+                    className="flex flex-col gap-1.5"
+                    role="status"
+                    aria-label="Loading services…"
+                  >
+                    <Skeleton className="h-7 w-16" />
+                    <Skeleton className="h-3.5 w-24" />
                   </div>
-                  <span className="text-xs text-muted-foreground">
-                    {servicesStatus === "error"
-                      ? "services unavailable"
-                      : services.length === 0
-                        ? "none provisioned"
-                        : "managed instances"}
-                  </span>
-                </>
-              )}
-            </div>
+                ) : (
+                  <>
+                    <div className="text-2xl font-semibold tracking-tight tabular-nums">
+                      {servicesStatus === "ready" ? runningServices : "—"}
+                      {servicesStatus === "ready" && (
+                        <span className="ml-1.5 text-sm font-normal text-muted-foreground">
+                          / {services.length}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {servicesStatus === "error"
+                        ? "Services unavailable"
+                        : services.length === 0
+                          ? "None provisioned"
+                          : "Managed instances"}
+                    </p>
+                  </>
+                )}
+              </CardContent>
+            </Card>
           </Link>
 
           <Link
             href="/observability"
-            className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
+            className="group block rounded-xl outline-none"
           >
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Cluster Load</span>
-              <ActivityIcon className="size-3.5" />
-            </div>
-            <div className="flex flex-col gap-2">
-              {avgCpu !== null && memPercent !== null ? (
-                <>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-heading text-2xl font-semibold tabular-nums">
-                      {avgCpu.toFixed(1)}%
-                    </span>
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      RAM {memPercent.toFixed(0)}%
-                    </span>
-                  </div>
-                  <Progress
-                    value={Math.round(memPercent)}
-                    aria-label="Cluster memory utilization"
-                    className="gap-0"
-                  />
-                </>
-              ) : (
-                <>
-                  <div className="font-heading text-2xl font-semibold text-muted-foreground">
-                    N/A
-                  </div>
-                  <span className="text-xs text-muted-foreground">
-                    awaiting telemetry
-                  </span>
-                </>
-              )}
-            </div>
+            <Card className="h-full transition-colors group-hover:border-foreground/25 group-focus-visible:ring-2 group-focus-visible:ring-ring">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-sm font-medium text-muted-foreground">
+                  Cluster Load
+                </CardTitle>
+                <ObservabilityIcon className="size-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent className="flex flex-col gap-2">
+                {avgCpu !== null && memPercent !== null ? (
+                  <>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-2xl font-semibold tracking-tight tabular-nums">
+                        {avgCpu.toFixed(1)}%
+                      </span>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        RAM {memPercent.toFixed(0)}%
+                      </span>
+                    </div>
+                    <Progress
+                      value={Math.round(memPercent)}
+                      aria-label="Cluster memory utilization"
+                      className="gap-0"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <div className="text-2xl font-semibold tracking-tight text-muted-foreground">
+                      N/A
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Awaiting telemetry
+                    </p>
+                  </>
+                )}
+              </CardContent>
+            </Card>
           </Link>
         </section>
       )}
 
-      {/* Main asymmetric operational workspace */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Primary left column: Deployments + Applications */}
         <div className="flex flex-col gap-6 xl:col-span-8">
           <Card>
             <CardHeader>
               <CardTitle>Recent Deployments</CardTitle>
+              <CardAction>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  render={<Link href="/deployments" />}
+                >
+                  View all
+                </Button>
+              </CardAction>
             </CardHeader>
             <CardContent>
               {workspaceLoading ? (
@@ -419,13 +467,12 @@ export function OverviewPanel({
                 <Empty className="py-8">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
-                      <RocketIcon />
+                      <DeploymentsIcon />
                     </EmptyMedia>
                     <EmptyTitle>No deployments yet</EmptyTitle>
                   </EmptyHeader>
                   <EmptyContent>
                     <Button
-                      size="sm"
                       variant="outline"
                       onClick={hasProjects ? onOpenNewApp : onOpenNewProject}
                     >
@@ -455,7 +502,7 @@ export function OverviewPanel({
                       <TableHead className="hidden sm:table-cell">
                         Time
                       </TableHead>
-                      <TableHead className="w-10" />
+                      <TableHead className="w-12 text-right">Logs</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -529,20 +576,25 @@ export function OverviewPanel({
                             </Tooltip>
                           </TableCell>
                           <TableCell className="text-right">
-                            {app && (
-                              <Button
-                                size="icon-xs"
-                                variant="ghost"
-                                aria-label={`Open ${app.name}`}
+                            <Tooltip>
+                              <TooltipTrigger
                                 render={
-                                  <Link
-                                    href={`/applications/${app.project_id}/${app.id}?tab=deployments&deployment=${encodeURIComponent(dep.id)}`}
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    aria-label={`Inspect build logs for ${app?.name ?? dep.id}`}
+                                    onClick={() =>
+                                      setInspectDeploymentId(dep.id)
+                                    }
                                   />
                                 }
                               >
-                                <ArrowRightIcon />
-                              </Button>
-                            )}
+                                <ScrollTextIcon />
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                Inspect build logs
+                              </TooltipContent>
+                            </Tooltip>
                           </TableCell>
                         </TableRow>
                       )
@@ -554,14 +606,13 @@ export function OverviewPanel({
           </Card>
         </div>
 
-        {/* Right rail: Nodes telemetry + Managed Services + Alerts */}
         <div className="flex flex-col gap-6 xl:col-span-4">
           <Card>
             <CardHeader>
               <CardTitle>Nodes</CardTitle>
               <CardAction>
                 <Button
-                  size="xs"
+                  size="sm"
                   variant="ghost"
                   render={<Link href="/nodes" />}
                 >
@@ -581,7 +632,7 @@ export function OverviewPanel({
                       <Skeleton className="h-4 w-28" />
                       <Skeleton className="h-3 w-36" />
                     </div>
-                    <Skeleton className="h-3.5 w-14" />
+                    <Skeleton className="h-5 w-16 rounded-full" />
                   </div>
                   <Skeleton className="h-2 w-full" />
                   <Skeleton className="h-2 w-full" />
@@ -590,17 +641,13 @@ export function OverviewPanel({
                 <Empty className="py-6">
                   <EmptyHeader>
                     <EmptyMedia variant="icon">
-                      <ServerIcon />
+                      <NodesIcon />
                     </EmptyMedia>
                     <EmptyTitle>No nodes enrolled</EmptyTitle>
                   </EmptyHeader>
                   <EmptyContent>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={onOpenEnrollNode}
-                    >
-                      <ServerIcon data-icon="inline-start" />
+                    <Button variant="outline" onClick={onOpenEnrollNode}>
+                      <NodesIcon data-icon="inline-start" />
                       Enroll Node
                     </Button>
                   </EmptyContent>
@@ -626,10 +673,10 @@ export function OverviewPanel({
                       {index > 0 && <Separator />}
                       <div className="flex flex-col gap-2.5">
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex min-w-0 flex-col">
+                          <div className="flex min-w-0 flex-col gap-0.5">
                             <Link
                               href={`/nodes/${node.node_id}`}
-                              className="truncate font-medium hover:underline"
+                              className="truncate text-sm font-medium hover:underline"
                             >
                               {node.node_name}
                             </Link>
@@ -639,7 +686,7 @@ export function OverviewPanel({
                               </span>
                               {metrics && (
                                 <span className="inline-flex items-center gap-1 tabular-nums">
-                                  <ClockIcon className="size-3" />
+                                  <ClockIcon className="size-3.5" />
                                   {formatUptime(metrics.uptime_secs)}
                                 </span>
                               )}
@@ -656,7 +703,7 @@ export function OverviewPanel({
                             >
                               <div className="flex w-full items-center justify-between text-xs">
                                 <ProgressLabel className="inline-flex items-center gap-1.5 text-muted-foreground">
-                                  <CpuIcon className="size-3" />
+                                  <CpuIcon className="size-3.5" />
                                   CPU
                                 </ProgressLabel>
                                 <span className="font-mono text-muted-foreground tabular-nums">
@@ -671,7 +718,7 @@ export function OverviewPanel({
                             >
                               <div className="flex w-full items-center justify-between text-xs">
                                 <ProgressLabel className="inline-flex items-center gap-1.5 text-muted-foreground">
-                                  <MemoryStickIcon className="size-3" />
+                                  <MemoryStickIcon className="size-3.5" />
                                   Memory
                                 </ProgressLabel>
                                 <span className="font-mono text-muted-foreground tabular-nums">
@@ -695,7 +742,7 @@ export function OverviewPanel({
               <CardTitle>Managed Services</CardTitle>
               <CardAction>
                 <Button
-                  size="xs"
+                  size="sm"
                   variant="ghost"
                   render={<Link href="/services" />}
                 >
@@ -712,32 +759,36 @@ export function OverviewPanel({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <Skeleton className="size-3.5 shrink-0" />
+                      <Skeleton className="size-4 shrink-0" />
                       <Skeleton className="h-3.5 w-28" />
                     </div>
-                    <Skeleton className="h-3.5 w-14" />
+                    <Skeleton className="h-5 w-16 rounded-full" />
                   </div>
                   <Separator />
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <Skeleton className="size-3.5 shrink-0" />
+                      <Skeleton className="size-4 shrink-0" />
                       <Skeleton className="h-3.5 w-24" />
                     </div>
-                    <Skeleton className="h-3.5 w-14" />
+                    <Skeleton className="h-5 w-16 rounded-full" />
                   </div>
                 </div>
               ) : servicesStatus === "error" ? (
-                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
                   <span>Unable to load services</span>
-                  <Button size="xs" variant="outline" onClick={onRetryServices}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={onRetryServices}
+                  >
                     Retry
                   </Button>
                 </div>
               ) : services.length === 0 ? (
-                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
                   <span>No services provisioned</span>
                   <Button
-                    size="xs"
+                    size="sm"
                     variant="outline"
                     render={<Link href="/services" />}
                   >
@@ -745,27 +796,30 @@ export function OverviewPanel({
                   </Button>
                 </div>
               ) : (
-                <div className="flex flex-col gap-2.5">
-                  {services.slice(0, 4).map((svc, index) => (
-                    <React.Fragment key={svc.id}>
-                      {index > 0 && <Separator />}
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <ServiceKindIcon kind={svc.kind} />
-                          <Link
-                            href={`/services/${svc.id}`}
-                            className="truncate font-medium hover:underline"
-                          >
-                            {svc.name}
-                          </Link>
-                          <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
-                            :{svc.host_port}
-                          </span>
+                <div className="flex flex-col gap-3">
+                  {services.slice(0, 4).map((svc, index) => {
+                    const KindIcon = getServiceKindIcon(svc.kind)
+                    return (
+                      <React.Fragment key={svc.id}>
+                        {index > 0 && <Separator />}
+                        <div className="flex items-center justify-between gap-2 text-sm">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <KindIcon className="size-4 shrink-0 text-muted-foreground" />
+                            <Link
+                              href={`/services/${svc.id}`}
+                              className="truncate font-medium hover:underline"
+                            >
+                              {svc.name}
+                            </Link>
+                            <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                              :{svc.host_port}
+                            </span>
+                          </div>
+                          <StatusIndicator status={svc.status} />
                         </div>
-                        <StatusIndicator status={svc.status} />
-                      </div>
-                    </React.Fragment>
-                  ))}
+                      </React.Fragment>
+                    )
+                  })}
                 </div>
               )}
             </CardContent>
@@ -777,29 +831,29 @@ export function OverviewPanel({
                 <CardTitle>Recent Alerts</CardTitle>
                 <CardAction>
                   <Button
-                    size="xs"
+                    size="sm"
                     variant="ghost"
-                    render={<Link href="/alerts?tab=events" />}
+                    render={<Link href="/alerts" />}
                   >
-                    View alert history
+                    View all
                   </Button>
                 </CardAction>
               </CardHeader>
-              <CardContent className="flex flex-col gap-2.5">
+              <CardContent className="flex flex-col gap-3">
                 {alertEvents.slice(0, 3).map((ev, index) => (
                   <React.Fragment key={ev.id}>
                     {index > 0 && <Separator />}
-                    <div className="flex flex-col gap-1 text-xs">
+                    <div className="flex flex-col gap-1 text-sm">
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-destructive">
-                          <AlertTriangleIcon className="size-3.5 shrink-0" />
+                          <AlertTriangleIcon className="size-4 shrink-0" />
                           <span className="truncate">{ev.node_name}</span>
                         </span>
-                        <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                        <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
                           {formatRelativeTime(ev.created_at, referenceMs)}
                         </span>
                       </div>
-                      <span className="truncate text-muted-foreground">
+                      <span className="truncate text-xs text-muted-foreground">
                         {ev.message}
                       </span>
                     </div>
@@ -810,6 +864,13 @@ export function OverviewPanel({
           )}
         </div>
       </div>
+
+      <DeploymentSheet
+        deploymentId={inspectDeploymentId}
+        onOpenChange={(open) => {
+          if (!open) setInspectDeploymentId(null)
+        }}
+      />
     </div>
   )
 }

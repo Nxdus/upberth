@@ -4,25 +4,20 @@ import * as React from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import {
-  BoxIcon,
-  FolderIcon,
-  FolderOpenIcon,
   FolderPlusIcon,
   LayersIcon,
   LayoutTemplateIcon,
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
-  ServerIcon,
   Trash2Icon,
 } from "lucide-react"
 
 import { AppDetailPanel } from "@/components/app-detail-panel"
 import { AppTemplatesDialog } from "@/components/app-templates-dialog"
-import { ProjectEnvironmentsDialog } from "@/components/project-environments-dialog"
-import { ProjectCanvas } from "@/components/project-canvas"
-import { StatusSkeleton, TableCardSkeleton } from "@/components/loading-states"
 import { PageHeader } from "@/components/layout/page-header"
+import { StatusSkeleton, TableCardSkeleton } from "@/components/loading-states"
+import { ProjectEnvironmentsDialog } from "@/components/project-environments-dialog"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -37,7 +32,15 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -72,7 +75,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import {
@@ -83,16 +85,18 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { toast } from "@/components/ui/toast"
+import { DOMAIN_ICONS, getServiceKindIcon } from "@/lib/icons"
 import type {
   ApplicationRecord,
+  ApplicationServiceLinkRecord,
   DeploymentRecord,
   EnvironmentRecord,
   ManagedServiceRecord,
   ProjectRecord,
 } from "@/lib/api-types"
 import type { NodeSnapshot } from "@/lib/control-plane"
-import { cn } from "@/lib/utils"
 
 interface ComposeServiceSummary {
   name: string
@@ -361,6 +365,65 @@ function useProjectAppTelemetry(apps: ApplicationRecord[], enabled: boolean) {
   return telemetryById
 }
 
+function useProjectServiceLinks(
+  apps: ApplicationRecord[],
+  workspaceId: string | null,
+  enabled: boolean
+) {
+  const [linksByApp, setLinksByApp] = React.useState<
+    Record<string, ApplicationServiceLinkRecord[]>
+  >({})
+  const appIds = apps.map((a) => a.id).join(",")
+
+  React.useEffect(() => {
+    if (!enabled || !appIds || !workspaceId) return
+    const controller = new AbortController()
+    const ids = appIds.split(",")
+
+    async function load() {
+      const next: Record<string, ApplicationServiceLinkRecord[]> = {}
+      for (let i = 0; i < ids.length && !controller.signal.aborted; i += 4) {
+        await Promise.all(
+          ids.slice(i, i + 4).map(async (id) => {
+            try {
+              const res = await fetch(
+                `/api/upberth/applications/${encodeURIComponent(id)}/service-links`,
+                { signal: controller.signal }
+              )
+              if (!res.ok) return
+              const data = (await res.json()) as {
+                links: ApplicationServiceLinkRecord[]
+              }
+              const unique = [
+                ...new Map(
+                  data.links
+                    .filter(
+                      (link) =>
+                        link.application_id === id &&
+                        link.workspace_id === workspaceId
+                    )
+                    .map((link) => [link.service_id, link])
+                ).values(),
+              ]
+              next[id] = unique
+            } catch {
+              // Non-blocking enrichment
+            }
+          })
+        )
+      }
+      if (!controller.signal.aborted) {
+        setLinksByApp(next)
+      }
+    }
+
+    void load()
+    return () => controller.abort()
+  }, [appIds, workspaceId, enabled])
+
+  return linksByApp
+}
+
 export function ApplicationsWorkspace({
   canDeploy,
   projects,
@@ -419,9 +482,9 @@ export function ApplicationsWorkspace({
   const [envByProject, setEnvByProject] = React.useState<
     Record<string, string>
   >({})
+
   const selectedApp = apps.find((a) => a.id === selectedAppId) ?? null
-  const effectiveProjectId =
-    selectedApp?.project_id ?? selectedProjectId ?? projects[0]?.id ?? null
+  const effectiveProjectId = selectedApp?.project_id ?? selectedProjectId
   const selectedProject =
     projects.find((p) => p.id === effectiveProjectId) ?? null
 
@@ -439,13 +502,14 @@ export function ApplicationsWorkspace({
   const query = search.get("q") ?? ""
   const term = query.trim().toLowerCase()
   const reverse = search.get("sort") === "desc"
-  const canvasView = search.get("view") === "canvas"
+
   function setFilter(name: string, value: string) {
     const url = new URL(window.location.href)
     if (value) url.searchParams.set(name, value)
     else url.searchParams.delete(name)
     window.history.replaceState(null, "", url)
   }
+
   function setEnvFilter(value: string) {
     if (!effectiveProjectId) return
     setEnvByProject((previous) => ({
@@ -454,8 +518,10 @@ export function ApplicationsWorkspace({
     }))
     setFilter("environment", value)
   }
+
   const byName = (a: { name: string }, b: { name: string }) =>
     (reverse ? -1 : 1) * a.name.localeCompare(b.name)
+
   const projectApps = selectedProject
     ? apps
         .filter(
@@ -466,6 +532,7 @@ export function ApplicationsWorkspace({
         )
         .sort(byName)
     : []
+
   const projectServices = selectedProject
     ? services
         .filter(
@@ -504,7 +571,13 @@ export function ApplicationsWorkspace({
 
   const telemetryById = useProjectAppTelemetry(
     projectApps,
-    !selectedApp && projectApps.length > 0
+    !selectedApp && Boolean(selectedProject) && projectApps.length > 0
+  )
+
+  const linksByApp = useProjectServiceLinks(
+    projectApps,
+    selectedProject?.workspace_id ?? null,
+    !selectedApp && Boolean(selectedProject) && projectApps.length > 0
   )
 
   const nodeNameById = React.useMemo(() => {
@@ -591,619 +664,618 @@ export function ApplicationsWorkspace({
     }
   }
 
-  return (
-    <div
-      className={cn(
-        "flex flex-col gap-5",
-        selectedApp && "md:min-h-0 md:flex-1"
-      )}
-    >
-      {!selectedApp && (
-        <PageHeader
-          title="Projects"
-          actions={
-            projects.length > 0 && canDeploy ? (
-              <>
-                <Button size="sm" variant="outline" onClick={onOpenNewProject}>
-                  <FolderPlusIcon data-icon="inline-start" />
-                  New Project
-                </Button>
-                {selectedProject && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setEnvironmentsOpen(true)}
-                  >
-                    <LayersIcon data-icon="inline-start" />
-                    Environments
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setTemplatesOpen(true)}
-                >
-                  <LayoutTemplateIcon data-icon="inline-start" />
-                  Templates
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => onOpenNewApp(selectedProject?.id)}
-                >
-                  <PlusIcon data-icon="inline-start" />
-                  New Application
-                </Button>
-              </>
-            ) : null
+  const ProjectsIcon = DOMAIN_ICONS.projects
+  const AppsIcon = DOMAIN_ICONS.applications
+  const NodesIcon = DOMAIN_ICONS.nodes
+  const ServicesIcon = DOMAIN_ICONS.services
+
+  if (selectedApp) {
+    return (
+      <div className="flex min-w-0 flex-1 flex-col gap-6 md:min-h-0">
+        <AppDetailPanel
+          key={selectedApp.id}
+          app={selectedApp}
+          canDeploy={canDeploy}
+          environmentName={envNameById.get(selectedApp.environment_id)}
+          node={
+            selectedApp.node_id
+              ? (nodes.find((n) => n.node_id === selectedApp.node_id) ?? null)
+              : null
           }
+          nodes={nodes}
+          nodeName={
+            selectedApp.node_id
+              ? (nodeNameById.get(selectedApp.node_id) ?? null)
+              : null
+          }
+          onAppDeleted={onAppDeleted}
+          onRefreshApps={onRefreshApps}
         />
-      )}
+      </div>
+    )
+  }
 
-      {!selectedApp && <Separator />}
+  return (
+    <div className="flex flex-1 flex-col gap-6">
+      {!selectedProject ? (
+        <>
+          <PageHeader
+            title="Projects"
+            description="Group applications, environments, and linked services."
+            actions={
+              canDeploy ? (
+                <>
+                  <Button
+                    onClick={
+                      projects.length > 0
+                        ? () => onOpenNewApp()
+                        : onOpenNewProject
+                    }
+                  >
+                    {projects.length > 0 ? (
+                      <>
+                        <PlusIcon data-icon="inline-start" />
+                        New Application
+                      </>
+                    ) : (
+                      <>
+                        <FolderPlusIcon data-icon="inline-start" />
+                        New Project
+                      </>
+                    )}
+                  </Button>
+                  {projects.length > 0 && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            aria-label="More project actions"
+                          />
+                        }
+                      >
+                        <MoreHorizontalIcon />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuGroup>
+                          <DropdownMenuItem onClick={onOpenNewProject}>
+                            <FolderPlusIcon />
+                            <span>New Project</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => setTemplatesOpen(true)}
+                          >
+                            <LayoutTemplateIcon />
+                            <span>Deploy from Template</span>
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </>
+              ) : null
+            }
+          />
 
-      {workspaceLoading && projects.length === 0 ? (
-        <div
-          className="flex flex-col gap-6 md:flex-row md:items-start"
-          role="status"
-          aria-label="Loading applications…"
-        >
-          <aside className="flex w-full shrink-0 flex-col gap-2 md:w-60 md:border-r md:pr-4">
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="ml-3 h-7 w-4/5" />
-          </aside>
-          <div className="flex min-w-0 flex-1 flex-col gap-4">
-            <Skeleton className="h-5 w-32" />
+          {workspaceLoading && projects.length === 0 ? (
+            <div
+              className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+              role="status"
+              aria-label="Loading projects…"
+            >
+              {Array.from({ length: 3 }).map((_, idx) => (
+                <Card key={idx}>
+                  <CardHeader>
+                    <Skeleton className="h-5 w-32" />
+                    <Skeleton className="h-3.5 w-48" />
+                  </CardHeader>
+                  <CardContent>
+                    <Skeleton className="h-4 w-28" />
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          ) : projects.length === 0 ? (
+            <Empty className="min-h-80 border md:max-h-[600px]">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <ProjectsIcon />
+                </EmptyMedia>
+                <EmptyTitle>No projects yet</EmptyTitle>
+                <EmptyDescription>
+                  Create your first project to group applications, environments,
+                  and deployments.
+                </EmptyDescription>
+              </EmptyHeader>
+              {canDeploy && (
+                <EmptyContent>
+                  <Button onClick={onOpenNewProject}>
+                    <FolderPlusIcon data-icon="inline-start" />
+                    New Project
+                  </Button>
+                </EmptyContent>
+              )}
+            </Empty>
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {projects.map((project) => {
+                const countApps = apps.filter(
+                  (a) => a.project_id === project.id
+                ).length
+                const countServices = services.filter(
+                  (s) => s.project_id === project.id
+                ).length
+                return (
+                  <Card
+                    key={project.id}
+                    className="group relative h-full transition-colors hover:ring-foreground/25"
+                  >
+                    <Link
+                      href={`/applications/${project.id}`}
+                      aria-label={project.name}
+                      className="absolute inset-0 z-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    />
+                    <CardHeader className="pointer-events-none relative z-10">
+                      <CardTitle className="flex items-center gap-2 text-base">
+                        <ProjectsIcon className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="truncate underline-offset-4 group-hover:underline">
+                          {project.name}
+                        </span>
+                      </CardTitle>
+                      {project.description && (
+                        <CardDescription className="line-clamp-2">
+                          {project.description}
+                        </CardDescription>
+                      )}
+                      {canDeploy && (
+                        <CardAction className="pointer-events-auto relative z-20">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  aria-label={`Actions for ${project.name}`}
+                                />
+                              }
+                            >
+                              <MoreHorizontalIcon />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuGroup>
+                                <DropdownMenuItem
+                                  onClick={() => onSelectProject(project.id)}
+                                >
+                                  <ProjectsIcon />
+                                  <span>Open Project</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() => openEditDialog(project)}
+                                >
+                                  <PencilIcon />
+                                  <span>Edit Project</span>
+                                </DropdownMenuItem>
+                              </DropdownMenuGroup>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuGroup>
+                                <DropdownMenuItem
+                                  variant="destructive"
+                                  onClick={() => openDeleteDialog(project)}
+                                >
+                                  <Trash2Icon />
+                                  <span>Delete Project</span>
+                                </DropdownMenuItem>
+                              </DropdownMenuGroup>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </CardAction>
+                      )}
+                    </CardHeader>
+                    <CardFooter className="pointer-events-none relative z-10 mt-auto gap-3 text-xs text-muted-foreground">
+                      <span className="inline-flex items-center gap-1.5 tabular-nums">
+                        <AppsIcon className="size-3.5" />
+                        {countApps} app{countApps === 1 ? "" : "s"}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 tabular-nums">
+                        <ServicesIcon className="size-3.5" />
+                        {countServices} service
+                        {countServices === 1 ? "" : "s"}
+                      </span>
+                    </CardFooter>
+                  </Card>
+                )
+              })}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <PageHeader
+            title={selectedProject.name}
+            description={selectedProject.description || undefined}
+            actions={
+              canDeploy ? (
+                <>
+                  <Button onClick={() => onOpenNewApp(selectedProject.id)}>
+                    <PlusIcon data-icon="inline-start" />
+                    New Application
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          aria-label={`Actions for ${selectedProject.name}`}
+                        />
+                      }
+                    >
+                      <MoreHorizontalIcon />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          onClick={() => setTemplatesOpen(true)}
+                        >
+                          <LayoutTemplateIcon />
+                          <span>Deploy from Template</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => setEnvironmentsOpen(true)}
+                        >
+                          <LayersIcon />
+                          <span>Environments</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => openEditDialog(selectedProject)}
+                        >
+                          <PencilIcon />
+                          <span>Edit Project</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={onOpenNewProject}>
+                          <FolderPlusIcon />
+                          <span>New Project</span>
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onClick={() => openDeleteDialog(selectedProject)}
+                        >
+                          <Trash2Icon />
+                          <span>Delete Project</span>
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </>
+              ) : null
+            }
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-1 flex-wrap items-center gap-2">
+              <Input
+                aria-label="Search project resources"
+                placeholder="Search applications and services…"
+                value={query}
+                onChange={(event) => setFilter("q", event.target.value)}
+                className="w-full sm:max-w-xs"
+              />
+              <Select
+                value={reverse ? "desc" : "asc"}
+                onValueChange={(value) =>
+                  setFilter("sort", value === "desc" ? "desc" : "")
+                }
+              >
+                <SelectTrigger aria-label="Sort resources" className="w-36">
+                  <SelectValue>
+                    {reverse ? "Name Z–A" : "Name A–Z"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="asc">Name A–Z</SelectItem>
+                    <SelectItem value="desc">Name Z–A</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              {(query || envFilter !== "all") && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    const url = new URL(window.location.href)
+                    url.searchParams.delete("q")
+                    url.searchParams.set("environment", "all")
+                    if (effectiveProjectId)
+                      setEnvByProject((previous) => ({
+                        ...previous,
+                        [effectiveProjectId]: "all",
+                      }))
+                    window.history.replaceState(null, "", url)
+                  }}
+                >
+                  Clear filters
+                </Button>
+              )}
+            </div>
+
+            {projectEnvs.length > 1 && (
+              <ToggleGroup
+                variant="outline"
+                size="sm"
+                spacing={0}
+                value={[envFilter]}
+                onValueChange={(next) => {
+                  const picked = next[0]
+                  if (picked) setEnvFilter(picked)
+                }}
+              >
+                <ToggleGroupItem value="all">All</ToggleGroupItem>
+                {projectEnvs.map((env) => (
+                  <ToggleGroupItem key={env.id} value={env.id}>
+                    {env.name}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            )}
+          </div>
+
+          {workspaceLoading && projectApps.length === 0 ? (
             <TableCardSkeleton
               headers={[
                 "Application",
                 "Status",
+                "Linked Services",
                 "Metrics",
-                "Source",
                 "Node",
-                "Port",
               ]}
-              columns={["text", "status", "mono", "mono", "text", "short"]}
+              columns={["text", "status", "badge", "mono", "text"]}
               rows={3}
               label="Loading applications…"
             />
-          </div>
-        </div>
-      ) : projects.length === 0 ? (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <FolderPlusIcon />
-            </EmptyMedia>
-            <EmptyTitle>No projects yet</EmptyTitle>
-            <EmptyDescription>
-              Create your first project to group applications, environments, and
-              deployments.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button size="sm" onClick={onOpenNewProject}>
-              <FolderPlusIcon data-icon="inline-start" />
-              New Project
-            </Button>
-          </EmptyContent>
-        </Empty>
-      ) : (
-        <div
-          className={cn(
-            "flex flex-col gap-6 md:flex-row",
-            selectedApp ? "md:min-h-0 md:flex-1" : "md:items-start"
-          )}
-        >
-          <aside
-            className={cn(
-              "w-full shrink-0 md:w-60 md:border-r md:pr-4",
-              selectedApp && "hidden md:block md:overflow-y-auto"
-            )}
-          >
-            <div className="mb-2 flex items-center justify-between px-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                Projects ({projects.length})
-              </span>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                title="New Project"
-                onClick={onOpenNewProject}
-              >
-                <PlusIcon />
-                <span className="sr-only">New Project</span>
-              </Button>
-            </div>
-
-            <nav
-              aria-label="Projects and applications"
-              className="flex flex-col gap-1"
-            >
-              {projects.map((project) => {
-                const appsInProject = apps.filter(
-                  (a) => a.project_id === project.id
-                )
-                const isProjectSelected =
-                  selectedProject?.id === project.id && !selectedApp
-                const isProjectActiveBranch = selectedProject?.id === project.id
-
-                return (
-                  <div key={project.id} className="flex flex-col gap-0.5">
-                    <div
-                      className={cn(
-                        "flex w-full min-w-0 items-center justify-between gap-1 transition-colors hover:bg-muted hover:text-foreground",
-                        isProjectSelected
-                          ? "bg-accent font-medium text-accent-foreground md:border-l-2 md:border-primary"
-                          : isProjectActiveBranch
-                            ? "font-medium text-foreground"
-                            : "text-muted-foreground"
-                      )}
-                    >
-                      <button
-                        type="button"
-                        aria-current={isProjectSelected ? "page" : undefined}
-                        onClick={() => onSelectProject(project.id)}
-                        className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-2.5 text-left text-xs"
-                      >
-                        {isProjectActiveBranch ? (
-                          <FolderOpenIcon className="size-4 shrink-0" />
-                        ) : (
-                          <FolderIcon className="size-4 shrink-0" />
-                        )}
-                        <span className="truncate">{project.name}</span>
-                      </button>
-
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <Button
-                              size="icon-xs"
-                              variant="ghost"
-                              className="mr-1 shrink-0"
-                              aria-label={`Actions for ${project.name}`}
-                            />
-                          }
+          ) : projectApps.length === 0 ? (
+            <Empty className="min-h-64 border">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <AppsIcon />
+                </EmptyMedia>
+                <EmptyTitle>
+                  {query
+                    ? "No matching applications"
+                    : `No applications in ${selectedProject.name}`}
+                </EmptyTitle>
+                <EmptyDescription>
+                  {query
+                    ? "Try clearing your search or choosing another environment."
+                    : "Add an application to deploy via Dockerfile, Docker Compose, or a prebuilt container image."}
+                </EmptyDescription>
+              </EmptyHeader>
+              {canDeploy && !query && (
+                <EmptyContent>
+                  <Button
+                    variant="outline"
+                    onClick={() => onOpenNewApp(selectedProject.id)}
+                  >
+                    <PlusIcon data-icon="inline-start" />
+                    New Application
+                  </Button>
+                </EmptyContent>
+              )}
+            </Empty>
+          ) : (
+            <Card>
+              <CardHeader>
+                <CardTitle>Applications</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Application</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="hidden lg:table-cell">
+                        Linked Services
+                      </TableHead>
+                      <TableHead className="hidden xl:table-cell">
+                        Metrics
+                      </TableHead>
+                      <TableHead className="hidden md:table-cell">
+                        Source
+                      </TableHead>
+                      <TableHead className="hidden sm:table-cell">
+                        Node
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {projectApps.map((app) => {
+                      const telemetry = telemetryById[app.id]
+                      const linked = linksByApp[app.id] ?? []
+                      const hasMetrics =
+                        telemetry &&
+                        (telemetry.cpuPercent !== null ||
+                          telemetry.memoryLabel !== null)
+                      return (
+                        <TableRow
+                          key={app.id}
+                          className="cursor-pointer"
+                          onClick={() => onSelectApp(app)}
                         >
-                          <MoreHorizontalIcon />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="min-w-40">
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem
-                              onClick={() => openEditDialog(project)}
-                            >
-                              <PencilIcon />
-                              <span>Edit Project</span>
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuGroup>
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onClick={() => openDeleteDialog(project)}
-                            >
-                              <Trash2Icon />
-                              <span>Delete Project</span>
-                            </DropdownMenuItem>
-                          </DropdownMenuGroup>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-
-                    {appsInProject.length > 0 && (
-                      <div className="ml-3 flex flex-col gap-0.5 border-l pl-2.5">
-                        {appsInProject.map((app) => {
-                          const isAppSelected = selectedApp?.id === app.id
-                          return (
-                            <button
-                              key={app.id}
-                              type="button"
-                              aria-current={isAppSelected ? "page" : undefined}
-                              onClick={() => onSelectApp(app)}
-                              className={cn(
-                                "flex items-center justify-between gap-2 px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted hover:text-foreground",
-                                isAppSelected
-                                  ? "bg-accent font-medium text-accent-foreground"
-                                  : "text-muted-foreground"
-                              )}
-                            >
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                <BoxIcon className="size-3.5 shrink-0" />
-                                <span className="truncate">{app.name}</span>
+                          <TableCell className="font-medium">
+                            <div className="flex min-w-0 flex-col gap-0.5">
+                              <div className="flex items-center gap-2">
+                                <Link
+                                  href={`/applications/${app.project_id}/${app.id}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="w-fit font-medium underline-offset-4 hover:underline"
+                                >
+                                  {app.name}
+                                </Link>
+                                {projectEnvs.length > 1 &&
+                                  envNameById.get(app.environment_id) && (
+                                    <Badge variant="outline">
+                                      {envNameById.get(app.environment_id)}
+                                    </Badge>
+                                  )}
+                              </div>
+                              <span className="truncate font-mono text-xs font-normal text-muted-foreground">
+                                :{app.container_port}
                               </span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </nav>
-          </aside>
-
-          <div className="flex min-w-0 flex-1 flex-col gap-4">
-            {selectedApp ? (
-              <AppDetailPanel
-                key={selectedApp.id}
-                app={selectedApp}
-                canDeploy={canDeploy}
-                environmentName={envNameById.get(selectedApp.environment_id)}
-                node={
-                  selectedApp.node_id
-                    ? (nodes.find((n) => n.node_id === selectedApp.node_id) ??
-                      null)
-                    : null
-                }
-                nodes={nodes}
-                nodeName={
-                  selectedApp.node_id
-                    ? (nodeNameById.get(selectedApp.node_id) ?? null)
-                    : null
-                }
-                onAppDeleted={onAppDeleted}
-                onRefreshApps={onRefreshApps}
-              />
-            ) : selectedProject ? (
-              <>
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <h2 className="truncate font-heading text-base font-semibold tracking-tight">
-                      {selectedProject.name}
-                    </h2>
-                    {selectedProject.description && (
-                      <p className="text-xs text-muted-foreground">
-                        {selectedProject.description}
-                      </p>
-                    )}
-                  </div>
-                  {projectEnvs.length > 1 && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <Button
-                        size="xs"
-                        variant={envFilter === "all" ? "default" : "outline"}
-                        onClick={() => setEnvFilter("all")}
-                      >
-                        All
-                      </Button>
-                      {projectEnvs.map((env) => (
-                        <Button
-                          key={env.id}
-                          size="xs"
-                          variant={envFilter === env.id ? "default" : "outline"}
-                          onClick={() => setEnvFilter(env.id)}
-                        >
-                          {env.name}
-                        </Button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <div
-                    role="group"
-                    aria-label="Project view"
-                    className="flex gap-1"
-                  >
-                    <Button
-                      size="sm"
-                      aria-pressed={!canvasView}
-                      variant={canvasView ? "outline" : "default"}
-                      onClick={() => setFilter("view", "")}
-                    >
-                      Table
-                    </Button>
-                    <Button
-                      size="sm"
-                      aria-pressed={canvasView}
-                      variant={canvasView ? "default" : "outline"}
-                      onClick={() => setFilter("view", "canvas")}
-                    >
-                      Canvas
-                    </Button>
-                  </div>
-                  <Input
-                    aria-label="Search project resources"
-                    placeholder="Search resources"
-                    value={query}
-                    onChange={(event) => setFilter("q", event.target.value)}
-                    className="w-full sm:max-w-xs"
-                  />
-                  <Select
-                    value={reverse ? "desc" : "asc"}
-                    onValueChange={(value) =>
-                      setFilter("sort", value === "desc" ? "desc" : "")
-                    }
-                  >
-                    <SelectTrigger aria-label="Sort resources">
-                      <SelectValue>
-                        {reverse ? "Name Z–A" : "Name A–Z"}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        <SelectItem value="asc">Name A–Z</SelectItem>
-                        <SelectItem value="desc">Name Z–A</SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  {(query || envFilter !== "all") && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        const url = new URL(window.location.href)
-                        url.searchParams.delete("q")
-                        url.searchParams.set("environment", "all")
-                        if (effectiveProjectId)
-                          setEnvByProject((previous) => ({
-                            ...previous,
-                            [effectiveProjectId]: "all",
-                          }))
-                        window.history.replaceState(null, "", url)
-                      }}
-                    >
-                      Clear filters
-                    </Button>
-                  )}
-                </div>
-
-                {canvasView ? (
-                  <ProjectCanvas
-                    key={selectedProject.id}
-                    apps={projectApps}
-                    services={projectServices}
-                    project={selectedProject}
-                  />
-                ) : (
-                  <>
-                    {workspaceLoading && projectApps.length === 0 ? (
-                      <TableCardSkeleton
-                        headers={[
-                          "Application",
-                          "Status",
-                          "Metrics",
-                          "Source",
-                          "Node",
-                          "Port",
-                        ]}
-                        columns={[
-                          "text",
-                          "status",
-                          "mono",
-                          "mono",
-                          "text",
-                          "short",
-                        ]}
-                        rows={3}
-                        label="Loading applications…"
-                      />
-                    ) : projectApps.length === 0 ? (
-                      <Empty className="border">
-                        <EmptyHeader>
-                          <EmptyMedia variant="icon">
-                            <BoxIcon />
-                          </EmptyMedia>
-                          <EmptyTitle>
-                            No applications in {selectedProject.name}
-                          </EmptyTitle>
-                          <EmptyDescription>
-                            Add an application to deploy via Dockerfile, Docker
-                            Compose, or a prebuilt container image.
-                          </EmptyDescription>
-                        </EmptyHeader>
-                        <EmptyContent>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => onOpenNewApp(selectedProject.id)}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            {telemetry ? (
+                              <StatusIndicator
+                                status={telemetry.status}
+                                label={telemetry.statusLabel}
+                              />
+                            ) : (
+                              <StatusSkeleton label="Checking status…" />
+                            )}
+                          </TableCell>
+                          <TableCell
+                            className="hidden lg:table-cell"
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            <PlusIcon data-icon="inline-start" />
-                            Add Application
-                          </Button>
-                        </EmptyContent>
-                      </Empty>
-                    ) : (
-                      <Card>
-                        <CardContent className="pt-2">
-                          <Table>
-                            <TableHeader>
-                              <TableRow>
-                                <TableHead>Application</TableHead>
-                                <TableHead>Status</TableHead>
-                                <TableHead className="hidden lg:table-cell">
-                                  Metrics
-                                </TableHead>
-                                <TableHead className="hidden md:table-cell">
-                                  Source
-                                </TableHead>
-                                <TableHead className="hidden sm:table-cell">
-                                  Node
-                                </TableHead>
-                                <TableHead className="hidden sm:table-cell">
-                                  Port
-                                </TableHead>
-                              </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                              {projectApps.map((app) => {
-                                const telemetry = telemetryById[app.id]
-                                const hasMetrics =
-                                  telemetry &&
-                                  (telemetry.cpuPercent !== null ||
-                                    telemetry.memoryLabel !== null)
-                                return (
-                                  <TableRow
-                                    key={app.id}
-                                    className="cursor-pointer"
-                                    onClick={() => onSelectApp(app)}
-                                  >
-                                    <TableCell className="font-medium">
-                                      <div className="flex min-w-0 flex-col">
-                                        <div className="flex items-center gap-2">
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation()
-                                              onSelectApp(app)
-                                            }}
-                                            className="w-fit rounded-none text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-                                          >
-                                            {app.name}
-                                          </button>
-                                          {projectEnvs.length > 1 &&
-                                            envNameById.get(
-                                              app.environment_id
-                                            ) && (
-                                              <Badge
-                                                variant="outline"
-                                                className="text-[10px]"
-                                              >
-                                                {envNameById.get(
-                                                  app.environment_id
-                                                )}
-                                              </Badge>
-                                            )}
-                                        </div>
-                                        <span className="truncate font-mono text-xs font-normal text-muted-foreground sm:hidden">
-                                          :{app.container_port}
-                                        </span>
-                                      </div>
-                                    </TableCell>
-                                    <TableCell>
-                                      {telemetry ? (
-                                        <StatusIndicator
-                                          status={telemetry.status}
-                                          label={telemetry.statusLabel}
-                                        />
-                                      ) : (
-                                        <StatusSkeleton label="Checking status…" />
-                                      )}
-                                    </TableCell>
-                                    <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums lg:table-cell">
-                                      {hasMetrics ? (
-                                        <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                                          {telemetry.cpuPercent !== null && (
-                                            <span>
-                                              {telemetry.cpuPercent.toFixed(1)}%
-                                              CPU
-                                            </span>
-                                          )}
-                                          {telemetry.cpuPercent !== null &&
-                                            telemetry.memoryLabel !== null && (
-                                              <span aria-hidden="true">·</span>
-                                            )}
-                                          {telemetry.memoryLabel !== null && (
-                                            <span>{telemetry.memoryLabel}</span>
-                                          )}
-                                        </span>
-                                      ) : (
-                                        "—"
-                                      )}
-                                    </TableCell>
-                                    <TableCell className="hidden max-w-xs truncate font-mono text-xs text-muted-foreground md:table-cell">
-                                      {app.image ??
-                                        app.github_repo_full_name ??
-                                        app.git_repository ??
-                                        "—"}
-                                    </TableCell>
-                                    <TableCell className="hidden text-muted-foreground sm:table-cell">
-                                      <span className="inline-flex items-center gap-1.5">
-                                        <ServerIcon className="size-3.5 shrink-0" />
-                                        {app.node_id
-                                          ? (nodeNameById.get(app.node_id) ??
-                                            "Assigned")
-                                          : "Unassigned"}
-                                      </span>
-                                    </TableCell>
-                                    <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums sm:table-cell">
-                                      :{app.container_port}
-                                    </TableCell>
-                                  </TableRow>
-                                )
-                              })}
-                            </TableBody>
-                          </Table>
-                        </CardContent>
-                      </Card>
-                    )}
-                    <section
-                      aria-labelledby="project-services"
-                      className="border"
-                    >
-                      <div className="border-b px-4 py-3">
-                        <h3
-                          id="project-services"
-                          className="font-heading text-sm font-semibold"
-                        >
-                          Project services
-                        </h3>
-                        <p className="text-xs text-muted-foreground">
-                          Services belong to this project across environments.
-                        </p>
-                      </div>
-                      {servicesStatus === "loading" ? (
-                        <TableCardSkeleton
-                          headers={["Service", "Type", "Status", "Node"]}
-                          columns={["text", "text", "status", "text"]}
-                        />
-                      ) : servicesStatus === "error" ? (
-                        <p className="p-4 text-sm text-muted-foreground">
-                          Unable to load project services. Refresh the workspace
-                          to retry.
-                        </p>
-                      ) : projectServices.length === 0 ? (
-                        <p className="p-4 text-sm text-muted-foreground">
-                          {query
-                            ? "No services match your search."
-                            : "No services assigned to this project."}
-                        </p>
-                      ) : (
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>Service</TableHead>
-                              <TableHead>Type</TableHead>
-                              <TableHead>Status</TableHead>
-                              <TableHead className="hidden sm:table-cell">
-                                Node
-                              </TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {projectServices.map((service) => (
-                              <TableRow key={service.id}>
-                                <TableCell>
+                            {linked.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {linked.map((link) => (
                                   <Link
-                                    href={`/services/${service.id}`}
-                                    className="underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                                    key={link.service_id}
+                                    href={`/services/${link.service_id}`}
                                   >
-                                    {service.name}
+                                    <Badge
+                                      variant="secondary"
+                                      className="gap-1 hover:bg-secondary/80"
+                                    >
+                                      <ServicesIcon />
+                                      {link.service_name}
+                                    </Badge>
                                   </Link>
-                                </TableCell>
-                                <TableCell>{service.kind}</TableCell>
-                                <TableCell>
-                                  <StatusIndicator status={service.status} />
-                                </TableCell>
-                                <TableCell className="hidden sm:table-cell">
-                                  {service.node_id
-                                    ? (nodeNameById.get(service.node_id) ??
-                                      "Assigned")
-                                    : "Unassigned"}
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      )}
-                    </section>
-                  </>
-                )}
-              </>
-            ) : null}
-          </div>
-        </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                —
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums xl:table-cell">
+                            {hasMetrics ? (
+                              <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                                {telemetry.cpuPercent !== null && (
+                                  <span>
+                                    {telemetry.cpuPercent.toFixed(1)}% CPU
+                                  </span>
+                                )}
+                                {telemetry.memoryLabel !== null && (
+                                  <span>{telemetry.memoryLabel}</span>
+                                )}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </TableCell>
+                          <TableCell className="hidden max-w-xs truncate font-mono text-xs text-muted-foreground md:table-cell">
+                            {app.image ??
+                              app.github_repo_full_name ??
+                              app.git_repository ??
+                              "—"}
+                          </TableCell>
+                          <TableCell className="hidden text-sm text-muted-foreground sm:table-cell">
+                            <span className="inline-flex items-center gap-1.5">
+                              <NodesIcon className="size-3.5 shrink-0" />
+                              {app.node_id
+                                ? (nodeNameById.get(app.node_id) ?? "Assigned")
+                                : "Unassigned"}
+                            </span>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
+
+          <Card aria-labelledby="project-services">
+            <CardHeader>
+              <CardTitle id="project-services">Project services</CardTitle>
+              <CardDescription>
+                Managed databases and caches assigned to this project.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {servicesStatus === "loading" ? (
+                <TableCardSkeleton
+                  headers={["Service", "Type", "Status", "Node"]}
+                  columns={["text", "text", "status", "text"]}
+                />
+              ) : servicesStatus === "error" ? (
+                <p className="text-sm text-muted-foreground">
+                  Unable to load project services. Refresh the workspace to
+                  retry.
+                </p>
+              ) : projectServices.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  {query
+                    ? "No services match your search."
+                    : "No services assigned to this project."}
+                </p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Service</TableHead>
+                      <TableHead>Type</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="hidden sm:table-cell">
+                        Node
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {projectServices.map((service) => {
+                      const KindIcon = getServiceKindIcon(service.kind)
+                      return (
+                        <TableRow key={service.id}>
+                          <TableCell>
+                            <div className="flex items-center gap-2">
+                              <KindIcon className="size-4 shrink-0 text-muted-foreground" />
+                              <Link
+                                href={`/services/${service.id}`}
+                                className="font-medium underline-offset-4 hover:underline"
+                              >
+                                {service.name}
+                              </Link>
+                            </div>
+                          </TableCell>
+                          <TableCell className="capitalize">
+                            {service.kind}
+                          </TableCell>
+                          <TableCell>
+                            <StatusIndicator status={service.status} />
+                          </TableCell>
+                          <TableCell className="hidden text-muted-foreground sm:table-cell">
+                            {service.node_id
+                              ? (nodeNameById.get(service.node_id) ??
+                                "Assigned")
+                              : "Unassigned"}
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+        </>
       )}
 
       <Dialog
@@ -1248,7 +1320,7 @@ export function ApplicationsWorkspace({
               </Field>
             </FieldGroup>
             <DialogFooter>
-              <Button type="submit" size="sm" disabled={savingEdit}>
+              <Button type="submit" disabled={savingEdit}>
                 {savingEdit && <Spinner data-icon="inline-start" />}
                 {savingEdit ? "Saving…" : "Save Changes"}
               </Button>
@@ -1282,11 +1354,8 @@ export function ApplicationsWorkspace({
             </Alert>
           )}
           <AlertDialogFooter>
-            <AlertDialogCancel size="sm" disabled={deleting}>
-              Cancel
-            </AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              size="sm"
               variant="destructive"
               disabled={deleting || actionProjectAppsCount > 0}
               onClick={() => void handleDeleteProject()}

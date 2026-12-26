@@ -11,6 +11,7 @@ import {
 import { LogLinesSkeleton } from "@/components/loading-states"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
@@ -158,17 +159,17 @@ export function ContainerLogsConsole({
             <span className="break-all">
               {error} {rawOutput && "Showing the last logs loaded successfully."}
             </span>
-            <Button size="xs" variant="outline" className="w-fit" disabled={loading} onClick={() => void fetchLogs()}>Retry loading logs</Button>
+            <Button size="sm" variant="outline" className="w-fit" disabled={loading} onClick={() => void fetchLogs()}>Retry loading logs</Button>
           </AlertDescription>
         </Alert>
       )}
 
-      <div className={cn("flex flex-col bg-card", !embedded && "border", fillHeight && "md:min-h-0 md:flex-1")}>
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2">
+      <div className={cn("flex flex-col overflow-hidden bg-card", !embedded && "rounded-xl shadow-xs ring-1 ring-foreground/10", fillHeight && "md:min-h-0 md:flex-1")}>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             {!embedded && (
-              <span className="inline-flex items-center gap-1.5 font-heading text-xs font-medium">
-                <ScrollTextIcon className="size-3.5 text-muted-foreground" />
+              <span className="inline-flex items-center gap-1.5 text-sm font-medium">
+                <ScrollTextIcon className="size-4 text-muted-foreground" />
                 Runtime Logs
               </span>
             )}
@@ -184,21 +185,27 @@ export function ContainerLogsConsole({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2">
+            <Field orientation="horizontal" className="w-auto gap-1.5">
               <Switch
+                id="logs-auto-refresh"
                 checked={autoRefresh}
                 disabled={disabled}
                 onCheckedChange={setAutoRefresh}
               />
-              <span>Auto-refresh</span>
-            </label>
+              <FieldLabel
+                htmlFor="logs-auto-refresh"
+                className="text-xs font-normal whitespace-nowrap text-muted-foreground"
+              >
+                Auto-refresh
+              </FieldLabel>
+            </Field>
             <Tooltip>
               <TooltipTrigger
                 render={
                   <Button
                     aria-label="Refresh runtime logs"
-                    size="icon-xs"
+                    size="icon-sm"
                     variant="ghost"
                     disabled={disabled || loading}
                     onClick={() => void fetchLogs()}
@@ -218,7 +225,7 @@ export function ContainerLogsConsole({
                 render={
                   <Button
                     aria-label="Copy runtime logs"
-                    size="icon-xs"
+                    size="icon-sm"
                     variant="ghost"
                     disabled={!rawOutput}
                     onClick={handleCopy}
@@ -235,7 +242,7 @@ export function ContainerLogsConsole({
         <ScrollArea
           key={fetchUrl}
           className={cn(
-            "h-96 overflow-hidden bg-background/40",
+            "h-96 overflow-hidden",
             fillHeight && "md:h-auto md:min-h-0 md:flex-1",
             embedded && "[&_[data-slot=scroll-area-viewport]]:overscroll-y-contain"
           )}

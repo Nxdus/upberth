@@ -44,6 +44,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { toast } from "@/components/ui/toast"
 import type {
   ApplicationRecord,
@@ -51,7 +52,6 @@ import type {
   TailscaleProtocol,
 } from "@/lib/api-types"
 import type { NodeSnapshot } from "@/lib/control-plane"
-import { cn } from "@/lib/utils"
 
 type SidecarComposeService = { name: string; ports: number[] }
 
@@ -301,7 +301,7 @@ export function AppTailscaleSidecarCard({
               <>
                 <Button
                   type="button"
-                  size="icon-xs"
+                  size="icon-sm"
                   variant="ghost"
                   aria-label="Copy sidecar URL"
                   onClick={async () => {
@@ -324,20 +324,25 @@ export function AppTailscaleSidecarCard({
                       url={previewUrl}
                       label={`${hostname} (Tailscale)`}
                     />
-                    <a
-                      href={previewUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
                       aria-label="Open sidecar URL"
-                      className="inline-flex size-6 items-center justify-center text-muted-foreground hover:text-foreground"
+                      render={
+                        <a
+                          href={previewUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        />
+                      }
                     >
-                      <ExternalLinkIcon className="size-3.5" />
-                    </a>
+                      <ExternalLinkIcon />
+                    </Button>
                   </>
                 )}
                 <Button
                   type="button"
-                  size="icon-xs"
+                  size="icon-sm"
                   variant="ghost"
                   disabled={loading}
                   aria-label="Refresh sidecar status"
@@ -507,73 +512,48 @@ export function AppTailscaleSidecarCard({
             )}
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex border bg-muted/40 p-0.5">
-                <button
-                  type="button"
-                  aria-pressed={protocol === "https"}
-                  disabled={saving}
-                  onClick={() => setProtocol("https")}
-                  className={cn(
-                    "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
-                    protocol === "https"
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
+              <ToggleGroup
+                variant="outline"
+                size="sm"
+                spacing={0}
+                value={[protocol]}
+                onValueChange={(next) => {
+                  const picked = next[0] as TailscaleProtocol | undefined
+                  if (picked) setProtocol(picked)
+                }}
+              >
+                <ToggleGroupItem value="https" disabled={saving}>
                   HTTPS
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={protocol === "tcp"}
-                  disabled={saving}
-                  onClick={() => setProtocol("tcp")}
-                  className={cn(
-                    "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
-                    protocol === "tcp"
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
+                </ToggleGroupItem>
+                <ToggleGroupItem value="tcp" disabled={saving}>
                   TCP
-                </button>
-              </div>
-              <div className="inline-flex border bg-muted/40 p-0.5">
-                <button
-                  type="button"
-                  aria-pressed={!funnel}
-                  disabled={saving}
-                  onClick={() => setFunnel(false)}
-                  className={cn(
-                    "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
-                    !funnel
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
+                </ToggleGroupItem>
+              </ToggleGroup>
+              <ToggleGroup
+                variant="outline"
+                size="sm"
+                spacing={0}
+                value={[funnel ? "funnel" : "private"]}
+                onValueChange={(next) => {
+                  const picked = next[0]
+                  if (!picked) return
+                  const wantFunnel = picked === "funnel"
+                  setFunnel(wantFunnel)
+                  if (
+                    wantFunnel &&
+                    !(FUNNEL_PORTS as readonly number[]).includes(previewPort)
+                  ) {
+                    setListenPort("443")
+                  }
+                }}
+              >
+                <ToggleGroupItem value="private" disabled={saving}>
                   Tailnet Private
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={funnel}
-                  disabled={saving}
-                  onClick={() => {
-                    setFunnel(true)
-                    if (
-                      !(FUNNEL_PORTS as readonly number[]).includes(previewPort)
-                    ) {
-                      setListenPort("443")
-                    }
-                  }}
-                  className={cn(
-                    "px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
-                    funnel
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
+                </ToggleGroupItem>
+                <ToggleGroupItem value="funnel" disabled={saving}>
                   Public Funnel
-                </button>
-              </div>
+                </ToggleGroupItem>
+              </ToggleGroup>
             </div>
 
             <Field>
@@ -592,7 +572,7 @@ export function AppTailscaleSidecarCard({
             </Field>
 
             {previewUrl && (
-              <div className="border bg-muted/30 px-3 py-2 font-mono text-xs text-muted-foreground">
+              <div className="rounded-md bg-muted px-3 py-2 font-mono text-xs text-muted-foreground">
                 {previewUrl}
               </div>
             )}
@@ -601,7 +581,6 @@ export function AppTailscaleSidecarCard({
               {config ? (
                 <Button
                   type="button"
-                  size="sm"
                   variant="outline"
                   disabled={removing || saving}
                   onClick={() => setConfirmRemoveOpen(true)}
@@ -619,7 +598,6 @@ export function AppTailscaleSidecarCard({
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
-                  size="sm"
                   variant="outline"
                   onClick={() => setOpen(false)}
                 >
@@ -627,7 +605,6 @@ export function AppTailscaleSidecarCard({
                 </Button>
                 <Button
                   type="submit"
-                  size="sm"
                   disabled={
                     saving ||
                     !app.node_id ||
