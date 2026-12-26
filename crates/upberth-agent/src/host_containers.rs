@@ -17,8 +17,7 @@ const INSPECT_FORMAT: &str = concat!(
     "\"Name\":{{json .Name}},",
     "\"Created\":{{json .Created}},",
     "\"Config\":{\"Image\":{{json .Config.Image}},\"Labels\":{{json .Config.Labels}}},",
-    "\"State\":{\"Status\":{{json .State.Status}},\"Running\":{{json .State.Running}},",
-    "\"Health\":{{if .State.Health}}{\"Status\":{{json .State.Health.Status}}}{{else}}null{{end}}},",
+    "\"State\":{{json .State}},",
     "\"NetworkSettings\":{\"Ports\":{{json .NetworkSettings.Ports}}},",
     "\"Mounts\":{{json .Mounts}}}",
 );
@@ -702,6 +701,13 @@ mod tests {
         let (to_delete, skipped) = partition_named_volumes(&[a, b], &targets);
         assert_eq!(to_delete, vec!["vol-only".to_string()]);
         assert_eq!(skipped, vec!["vol-shared".to_string()]);
+    }
+
+    #[test]
+    fn inspect_format_avoids_missing_health_key_lookup() {
+        assert!(!INSPECT_FORMAT.contains(".State.Health"));
+        assert!(INSPECT_FORMAT.contains("\"State\":{{json .State}}"));
+        assert!(!INSPECT_FORMAT.contains(".Config.Env"));
     }
 
     #[test]
