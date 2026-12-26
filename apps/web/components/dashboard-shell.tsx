@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import {
   ActivityIcon,
   ClockIcon,
@@ -23,6 +23,7 @@ import {
 import { ApplicationsWorkspace } from "@/components/applications-workspace"
 import { AuthScreen } from "@/components/auth-screen"
 import { CreateApplicationDialog } from "@/components/create-application-dialog"
+import { DeploymentsPanel } from "@/components/deployments-panel"
 import { TableCardSkeleton } from "@/components/loading-states"
 import {
   NODE_SECTION_LABELS,
@@ -242,7 +243,7 @@ function parseDashboardRoute(pathname: string): {
   }
 
   return {
-    section: "overview",
+    section: first === "deployments" ? "deployments" : "overview",
     projectId: null,
     appId: null,
     nodeId: null,
@@ -293,8 +294,12 @@ function WorkspaceDashboard({
 }) {
   const pathname = usePathname()
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const createPage = pathname === "/applications/new"
   const route = parseDashboardRoute(pathname)
   const activeSection = route.section
+  const deploymentId =
+    activeSection === "deployments" ? pathname.split("/")[2] : undefined
   const settingsSection = route.settingsSection
   const routeProjectId = route.projectId
   const routeAppId = route.appId
@@ -682,7 +687,7 @@ function WorkspaceDashboard({
       if (!res.ok) throw new Error("Workspace switch failed")
       const nextAuth = (await res.json()) as AuthState
       setAuth(nextAuth)
-      if (routeProjectId || routeNodeId || routeServiceId) {
+      if (routeProjectId || routeNodeId || routeServiceId || deploymentId) {
         router.push(NAV_SECTION_HREFS[activeSection])
       }
       toast.add({
@@ -715,6 +720,28 @@ function WorkspaceDashboard({
     } else {
       toast.add({ type: "error", title: "Failed to create workspace" })
     }
+  }
+
+  function openCreateApplication(projectId?: string) {
+    router.push(
+      projectId
+        ? `/applications/new?project=${encodeURIComponent(projectId)}`
+        : "/applications/new"
+    )
+  }
+
+  function finishCreateApplication(
+    created: ApplicationRecord,
+    deployment?: string
+  ) {
+    setApps((previous) => [
+      ...previous.filter((app) => app.id !== created.id),
+      created,
+    ])
+    const query = deployment
+      ? `?tab=deployments&deployment=${encodeURIComponent(deployment)}`
+      : ""
+    router.push(`/applications/${created.project_id}/${created.id}${query}`)
   }
 
   async function handleCreateEnrollToken(e: React.FormEvent) {
@@ -1045,13 +1072,30 @@ function WorkspaceDashboard({
                 setEnrollResult(null)
                 setEnrollOpen(true)
               }}
-              onOpenNewApp={() => {
-                setAppOpen(true)
-              }}
+              onOpenNewApp={() => openCreateApplication()}
             />
           )}
 
-          {activeSection === "applications" && (
+          {createPage && (
+            <CreateApplicationDialog
+              page
+              open
+              onOpenChange={() => {}}
+              projects={projects}
+              nodes={nodes}
+              defaultProjectId={searchParams.get("project") ?? ""}
+              onCreated={finishCreateApplication}
+            />
+          )}
+          {activeSection === "deployments" && (
+            <DeploymentsPanel
+              key={deploymentId ?? "history"}
+              deploymentId={deploymentId}
+              projects={projects}
+              apps={apps}
+            />
+          )}
+          {activeSection === "applications" && !createPage && (
             <ApplicationsWorkspace
               projects={projects}
               apps={apps}
@@ -1071,10 +1115,11 @@ function WorkspaceDashboard({
                 setProjectError(null)
                 setProjectOpen(true)
               }}
-              onOpenNewApp={(projectId) => {
-                if (projectId) setAppProjectId(projectId)
-                setAppOpen(true)
-              }}
+              onOpenNewApp={(projectId) =>
+                openCreateApplication(
+                  projectId ?? selectedProjectId ?? undefined
+                )
+              }
               onProjectUpdated={(updated) => {
                 setProjects((prev) =>
                   prev.map((p) => (p.id === updated.id ? updated : p))
@@ -1534,10 +1579,7 @@ function WorkspaceDashboard({
         defaultProjectId={
           appProjectId || selectedProjectId || projects[0]?.id || ""
         }
-        onCreated={(created) => {
-          setApps((prev) => [created, ...prev])
-          router.push(`/applications/${created.project_id}/${created.id}`)
-        }}
+        onCreated={finishCreateApplication}
       />
 
       <Dialog

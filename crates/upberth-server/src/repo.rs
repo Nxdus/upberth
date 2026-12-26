@@ -36,6 +36,17 @@ pub struct Repository {
     backend: Backend,
 }
 
+pub struct DeploymentHistoryFilter {
+    pub limit: i64,
+    pub before: Option<(DateTime<Utc>, Uuid)>,
+    pub project_id: Option<Uuid>,
+    pub application_id: Option<Uuid>,
+    pub environment_id: Option<Uuid>,
+    pub status: Option<DeploymentPhase>,
+    pub from: Option<DateTime<Utc>>,
+    pub until: Option<DateTime<Utc>>,
+}
+
 #[derive(Clone)]
 enum Backend {
     Postgres(PgPool),
@@ -3466,6 +3477,71 @@ impl Repository {
                 list.sort_by_key(|b| std::cmp::Reverse(b.created_at));
                 list.truncate(clamped as usize);
                 Ok(list)
+            }
+        }
+    }
+
+    pub async fn list_deployment_history(
+        &self,
+        workspace_id: Uuid,
+        filter: &DeploymentHistoryFilter,
+    ) -> Result<Vec<DeploymentRecord>, String> {
+        let limit = filter.limit.clamp(1, 50) + 1;
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let (before_time, before_id) = filter.before.unzip();
+                let rows = sqlx::query(
+                    "SELECT d.* FROM deployments d
+                     JOIN applications a ON a.id = d.application_id AND a.workspace_id = d.workspace_id
+                     WHERE d.workspace_id = $1
+                       AND ($2::uuid IS NULL OR a.project_id = $2)
+                       AND ($3::uuid IS NULL OR d.application_id = $3)
+                       AND ($4::uuid IS NULL OR a.environment_id = $4)
+                       AND ($5::text IS NULL OR d.status = $5)
+                       AND ($6::timestamptz IS NULL OR d.created_at >= $6)
+                       AND ($7::timestamptz IS NULL OR d.created_at < $7)
+                       AND ($8::timestamptz IS NULL OR (d.created_at, d.id) < ($8, $9::uuid))
+                     ORDER BY d.created_at DESC, d.id DESC
+                     LIMIT $10",
+                )
+                .bind(workspace_id)
+                .bind(filter.project_id)
+                .bind(filter.application_id)
+                .bind(filter.environment_id)
+                .bind(filter.status.as_ref().map(DeploymentPhase::as_str))
+                .bind(filter.from)
+                .bind(filter.until)
+                .bind(before_time)
+                .bind(before_id)
+                .bind(limit)
+                .fetch_all(pool)
+                .await
+                .map_err(|error| error.to_string())?;
+                Ok(rows.into_iter().map(row_to_deployment).collect())
+            }
+            Backend::Memory(memory) => {
+                let store = memory.read().await;
+                let mut rows: Vec<_> = store
+                    .deployments
+                    .values()
+                    .filter(|dep| dep.workspace_id == workspace_id)
+                    .filter(|dep| {
+                        let Some(app) = store.applications.get(&dep.application_id) else {
+                            return false;
+                        };
+                        filter.project_id.is_none_or(|id| id == app.record.project_id)
+                            && filter.application_id.is_none_or(|id| id == dep.application_id)
+                            && filter.environment_id.is_none_or(|id| id == app.record.environment_id)
+                            && filter.status.as_ref().is_none_or(|status| status == &dep.status)
+                            && filter.from.is_none_or(|date| dep.created_at >= date)
+                            && filter.until.is_none_or(|date| dep.created_at < date)
+                            && filter.before.is_none_or(|key| (dep.created_at, dep.id) < key)
+                    })
+                    .cloned()
+                    .collect();
+                rows.sort_unstable_by_key(|dep| std::cmp::Reverse((dep.created_at, dep.id)));
+                rows.truncate(limit as usize);
+                Ok(rows)
             }
         }
     }

@@ -2,6 +2,8 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { AppTemplatesDialog } from "@/components/app-templates-dialog"
+import { PageHeader } from "@/components/layout/page-header"
 import {
   ContainerIcon,
   ExternalLinkIcon,
@@ -29,7 +31,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
@@ -46,6 +53,8 @@ import { toast } from "@/components/ui/toast"
 import type {
   ApplicationRecord,
   BuildStrategy,
+  DeploymentRecord,
+  EnvironmentRecord,
   CreateGitHubManifestResponse,
   GitHubConnectionPublic,
   GitHubRepoInspectResponse,
@@ -87,20 +96,36 @@ export function CreateApplicationDialog({
   nodes,
   defaultProjectId,
   onCreated,
+  page = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   projects: ProjectRecord[]
   nodes: NodeSnapshot[]
   defaultProjectId: string
-  onCreated: (app: ApplicationRecord) => void
+  page?: boolean
+  onCreated: (app: ApplicationRecord, deploymentId?: string) => void
 }) {
+  const [step, setStep] = React.useState(1)
+  const [showTemplates, setShowTemplates] = React.useState(false)
+  const [createdApp, setCreatedApp] = React.useState<ApplicationRecord | null>(
+    null
+  )
+  const [environmentChoice, setEnvironmentChoice] = React.useState<{
+    project: string
+    id: string
+  } | null>(null)
+  const [environmentData, setEnvironmentData] = React.useState<{
+    project: string
+    items: EnvironmentRecord[]
+  } | null>(null)
+  const submittingRequest = React.useRef(false)
   const [sourceTab, setSourceTab] = React.useState<SourceTab>("github")
 
   // GitHub connections & repo picker state
-  const [connections, setConnections] = React.useState<GitHubConnectionPublic[]>(
-    []
-  )
+  const [connections, setConnections] = React.useState<
+    GitHubConnectionPublic[]
+  >([])
   const [loadingConns, setLoadingConns] = React.useState(false)
   const [connsLoaded, setConnsLoaded] = React.useState(false)
   const [selectedConnId, setSelectedConnId] = React.useState<string>("")
@@ -243,9 +268,12 @@ export function CreateApplicationDialog({
     setLoadingRepos(true)
     setReposError(null)
     try {
-      const res = await fetch(`/api/upberth/github/connections/${connId}/repos`, {
-        cache: "no-store",
-      })
+      const res = await fetch(
+        `/api/upberth/github/connections/${connId}/repos`,
+        {
+          cache: "no-store",
+        }
+      )
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
         setReposError(
@@ -432,8 +460,57 @@ export function CreateApplicationDialog({
     }
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault()
+  const environments =
+    environmentData?.project === projectId ? environmentData.items : []
+  const chosenProject = projects.find((project) => project.id === projectId)
+  const environmentId =
+    environmentChoice?.project === projectId &&
+    environments.some((item) => item.id === environmentChoice.id)
+      ? environmentChoice.id
+      : chosenProject?.default_environment_id
+
+  React.useEffect(() => {
+    if (!open || !page || !projectId) return
+    const controller = new AbortController()
+    fetch(`/api/upberth/projects/${projectId}/environments`, {
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) return
+        const data = (await response.json()) as {
+          environments: EnvironmentRecord[]
+        }
+        if (!controller.signal.aborted)
+          setEnvironmentData({ project: projectId, items: data.environments })
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [open, page, projectId])
+
+  function handleSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    if (!page) {
+      void submitApplication(false)
+      return
+    }
+    if (
+      !projectId ||
+      !appName.trim() ||
+      (sourceTab === "image"
+        ? !image.trim()
+        : sourceTab === "git_url"
+          ? !gitUrl.trim()
+          : !selectedRepo)
+    ) {
+      setSubmitError("Complete the required configuration before continuing.")
+      return
+    }
+    setSubmitError(null)
+    setStep(3)
+  }
+
+  async function submitApplication(deploy: boolean) {
+    if (submittingRequest.current || createdApp) return
     setSubmitError(null)
 
     const effectiveStrategy: BuildStrategy =
@@ -448,6 +525,7 @@ export function CreateApplicationDialog({
       return
     }
 
+    submittingRequest.current = true
     setSubmitting(true)
     try {
       const res = await fetch("/api/upberth/applications", {
@@ -455,6 +533,7 @@ export function CreateApplicationDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           project_id: projectId,
+          environment_id: page ? environmentId : undefined,
           node_id: nodeId === "none" ? null : nodeId,
           name: appName.trim(),
           build_strategy: effectiveStrategy,
@@ -494,71 +573,99 @@ export function CreateApplicationDialog({
         return
       }
       const created = (await res.json()) as ApplicationRecord
+      let deploymentId: string | undefined
+      if (deploy) {
+        setCreatedApp(created)
+        try {
+          const response = await fetch(
+            `/api/upberth/applications/${created.id}/deploy`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: "{}",
+            }
+          )
+          if (!response.ok) {
+            const data = await response.json().catch(() => ({}))
+            setSubmitError(data.error ?? "The deployment could not be queued.")
+            return
+          }
+          deploymentId = ((await response.json()) as DeploymentRecord).id
+        } catch {
+          setSubmitError(
+            "The deploy result is unknown. Check the application's deployments before retrying."
+          )
+          return
+        }
+      }
       setAppName("")
       setGitUrl("")
       setImage("")
       setSelectedRepo(null)
       setRepoSearch("")
       onOpenChange(false)
-      onCreated(created)
+      onCreated(created, deploymentId)
       toast.add({
         type: "success",
-        title: "Application created",
+        title: deploymentId
+          ? "Application created and deployment queued"
+          : "Application created",
         description: created.name,
       })
+    } catch {
+      setSubmitError(
+        "The application request did not complete. Check the project before trying again."
+      )
     } finally {
+      submittingRequest.current = false
       setSubmitting(false)
     }
   }
 
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        onOpenChange(next)
-        if (!next) {
-          setSelectedRepo(null)
-          setSubmitError(null)
-          setPatError(null)
-          setReposError(null)
-          setLoadedReposForConnId(null)
-          setProjectIdOverride(null)
-          setNodeIdOverride(null)
-        }
+  const fields = (
+    <Tabs
+      value={sourceTab}
+      onValueChange={(v) => {
+        const next = (v as SourceTab) ?? "github"
+        setSourceTab(next)
+        setSubmitError(null)
       }}
     >
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Create Application</DialogTitle>
-          <DialogDescription>
-            Import a repository from GitHub, paste a Git URL, or deploy a
-            prebuilt container image.
-          </DialogDescription>
-        </DialogHeader>
-
-        <Tabs
-          value={sourceTab}
-          onValueChange={(v) => {
-            const next = (v as SourceTab) ?? "github"
-            setSourceTab(next)
-            setSubmitError(null)
-          }}
+      {(!page || step === 1) && (
+        <TabsList
+          variant="line"
+          className="h-auto w-full flex-wrap justify-start border-b"
         >
-          <TabsList variant="line" className="w-full justify-start border-b">
-            <TabsTrigger value="github">
-              <GitBranchIcon data-icon="inline-start" />
-              GitHub
-            </TabsTrigger>
-            <TabsTrigger value="git_url">
-              <LinkIcon data-icon="inline-start" />
-              Git URL
-            </TabsTrigger>
-            <TabsTrigger value="image">
-              <ContainerIcon data-icon="inline-start" />
-              Docker Image
-            </TabsTrigger>
-          </TabsList>
-
+          <TabsTrigger value="github">
+            <GitBranchIcon data-icon="inline-start" />
+            GitHub
+          </TabsTrigger>
+          <TabsTrigger value="git_url">
+            <LinkIcon data-icon="inline-start" />
+            Git URL
+          </TabsTrigger>
+          <TabsTrigger value="image">
+            <ContainerIcon data-icon="inline-start" />
+            Docker Image
+          </TabsTrigger>
+        </TabsList>
+      )}
+      {page && step === 1 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" onClick={() => setStep(2)}>
+            Continue
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setShowTemplates(true)}
+          >
+            Use template
+          </Button>
+        </div>
+      )}
+      {(!page || step === 2) && (
+        <>
           {/* GITHUB IMPORT TAB */}
           <TabsContent value="github" className="pt-4">
             {isConnsLoading ? (
@@ -975,11 +1082,13 @@ export function CreateApplicationDialog({
                       >
                         <SelectTrigger className="w-full">
                           <SelectValue>
-                            {STRATEGY_LABELS[
-                              strategy === "prebuilt_image"
-                                ? "dockerfile"
-                                : strategy
-                            ]}
+                            {
+                              STRATEGY_LABELS[
+                                strategy === "prebuilt_image"
+                                  ? "dockerfile"
+                                  : strategy
+                              ]
+                            }
                           </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
@@ -1074,7 +1183,11 @@ export function CreateApplicationDialog({
                   </Button>
                   <Button type="submit" size="sm" disabled={submitting}>
                     {submitting && <Spinner data-icon="inline-start" />}
-                    {submitting ? "Creating…" : "Create Application"}
+                    {page
+                      ? "Review application"
+                      : submitting
+                        ? "Creating"
+                        : "Create Application"}
                   </Button>
                 </DialogFooter>
               </form>
@@ -1163,11 +1276,13 @@ export function CreateApplicationDialog({
                     >
                       <SelectTrigger className="w-full">
                         <SelectValue>
-                          {STRATEGY_LABELS[
-                            strategy === "prebuilt_image"
-                              ? "dockerfile"
-                              : strategy
-                          ]}
+                          {
+                            STRATEGY_LABELS[
+                              strategy === "prebuilt_image"
+                                ? "dockerfile"
+                                : strategy
+                            ]
+                          }
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
@@ -1232,7 +1347,11 @@ export function CreateApplicationDialog({
               <DialogFooter>
                 <Button type="submit" size="sm" disabled={submitting}>
                   {submitting && <Spinner data-icon="inline-start" />}
-                  {submitting ? "Creating…" : "Create Application"}
+                  {page
+                    ? "Review application"
+                    : submitting
+                      ? "Creating"
+                      : "Create Application"}
                 </Button>
               </DialogFooter>
             </form>
@@ -1339,12 +1458,216 @@ export function CreateApplicationDialog({
               <DialogFooter>
                 <Button type="submit" size="sm" disabled={submitting}>
                   {submitting && <Spinner data-icon="inline-start" />}
-                  {submitting ? "Creating…" : "Create Application"}
+                  {page
+                    ? "Review application"
+                    : submitting
+                      ? "Creating"
+                      : "Create Application"}
                 </Button>
               </DialogFooter>
             </form>
           </TabsContent>
-        </Tabs>
+        </>
+      )}
+    </Tabs>
+  )
+
+  if (page)
+    return (
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+        <PageHeader
+          title="Create Application"
+          actions={
+            <Button
+              variant="outline"
+              render={
+                <Link
+                  href={
+                    defaultProjectId
+                      ? `/applications/${defaultProjectId}`
+                      : "/applications"
+                  }
+                />
+              }
+            >
+              Back to Projects
+            </Button>
+          }
+        />
+        <nav
+          aria-label="Creation progress"
+          className="flex flex-wrap items-center gap-3 border-b pb-3"
+        >
+          {["Select source", "Configure", "Review & deploy"].map(
+            (name, index) => (
+              <span
+                key={name}
+                aria-current={step === index + 1 ? "step" : undefined}
+                className={
+                  step === index + 1
+                    ? "text-sm font-semibold"
+                    : "text-sm text-muted-foreground"
+                }
+              >
+                {index + 1}. {name}
+              </span>
+            )
+          )}
+        </nav>
+        {step === 2 && (
+          <>
+            <Button
+              className="self-start"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setStep(1)
+                setSubmitError(null)
+              }}
+            >
+              Back to source
+            </Button>
+            {environments.length > 0 && (
+              <Field>
+                <FieldLabel>Environment</FieldLabel>
+                <Select
+                  value={environmentId ?? null}
+                  onValueChange={(id) => {
+                    if (id) setEnvironmentChoice({ project: projectId, id })
+                  }}
+                >
+                  <SelectTrigger aria-label="Environment">
+                    <SelectValue>
+                      {
+                        environments.find((env) => env.id === environmentId)
+                          ?.name
+                      }
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {environments.map((env) => (
+                        <SelectItem value={env.id} key={env.id}>
+                          {env.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
+          </>
+        )}
+        {step < 3 && fields}
+        {submitError && (
+          <Alert variant="destructive">
+            <AlertTitle>
+              {createdApp
+                ? "Application created"
+                : "Check application configuration"}
+            </AlertTitle>
+            <AlertDescription>{submitError}</AlertDescription>
+          </Alert>
+        )}
+        {step === 3 && (
+          <div className="flex flex-col gap-4">
+            <dl className="grid grid-cols-[max-content_1fr] gap-3 border p-4 text-sm [&_dd]:min-w-0 [&_dd]:break-words">
+              <dt>Application</dt>
+              <dd>{appName}</dd>
+              <dt>Source</dt>
+              <dd>
+                {sourceTab === "image"
+                  ? image
+                  : sourceTab === "git_url"
+                    ? gitUrl
+                    : selectedRepo?.full_name}
+              </dd>
+              <dt>Project</dt>
+              <dd>{chosenProject?.name}</dd>
+              <dt>Environment</dt>
+              <dd>
+                {environments.find((env) => env.id === environmentId)?.name ??
+                  "Project default"}
+              </dd>
+              <dt>Target node</dt>
+              <dd>{selectedNode?.node_name ?? "Unassigned"}</dd>
+            </dl>
+            <div className="flex flex-wrap gap-2">
+              {createdApp ? (
+                <Button onClick={() => onCreated(createdApp)}>
+                  Open application
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    variant="outline"
+                    disabled={submitting}
+                    onClick={() => setStep(2)}
+                  >
+                    Back to configuration
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={submitting}
+                    onClick={() => void submitApplication(false)}
+                  >
+                    Create only
+                  </Button>
+                  <Button
+                    disabled={submitting || selectedNode?.status !== "online"}
+                    onClick={() => void submitApplication(true)}
+                  >
+                    Create and deploy
+                  </Button>
+                </>
+              )}
+            </div>
+            {!createdApp && selectedNode?.status !== "online" && (
+              <p className="text-sm text-muted-foreground">
+                Select an online node to deploy immediately.
+              </p>
+            )}
+          </div>
+        )}
+        <AppTemplatesDialog
+          open={showTemplates}
+          onOpenChange={setShowTemplates}
+          projects={projects}
+          nodes={nodes}
+          defaultProjectId={defaultProjectId}
+          onDeployed={({ application, deployment }) =>
+            onCreated(application, deployment?.id)
+          }
+        />
+      </div>
+    )
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next)
+        if (!next) {
+          setSelectedRepo(null)
+          setSubmitError(null)
+          setPatError(null)
+          setReposError(null)
+          setLoadedReposForConnId(null)
+          setProjectIdOverride(null)
+          setNodeIdOverride(null)
+        }
+      }}
+    >
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Create Application</DialogTitle>
+          <DialogDescription>
+            Import a repository from GitHub, paste a Git URL, or deploy a
+            prebuilt container image.
+          </DialogDescription>
+        </DialogHeader>
+
+        {fields}
       </DialogContent>
     </Dialog>
   )

@@ -255,6 +255,8 @@ pub fn build_router(state: AppState) -> Router {
         )
         // Deployments & live SSE logs
         .route("/api/v1/deployments", get(routes::list_workspace_deployments))
+        .route("/api/v1/deployments/history", get(routes::deployment_history))
+        .route("/api/v1/deployments/{id}", get(routes::deployment_detail))
         .route("/api/v1/applications/{id}/deploy", post(routes::trigger_deploy))
         .route(
             "/api/v1/applications/{id}/deployments",
