@@ -87,6 +87,7 @@ pub struct AppState {
     pub nodes: Arc<RwLock<HashMap<Uuid, NodeSnapshot>>>,
     pub bootstrap_nodes: Arc<RwLock<std::collections::HashSet<Uuid>>>,
     pub agent_channels: Arc<RwLock<HashMap<Uuid, mpsc::UnboundedSender<ServerMessage>>>>,
+    pub agent_conn_ids: Arc<RwLock<HashMap<Uuid, Uuid>>>,
     pub log_streams: Arc<RwLock<HashMap<Uuid, broadcast::Sender<DeployLogChunk>>>>,
     pub pending_actions: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ContainerActionResponse>>>>,
     pub pending_prunes: Arc<RwLock<HashMap<Uuid, oneshot::Sender<DockerPruneResponse>>>>,
@@ -127,6 +128,7 @@ impl AppState {
             nodes: Arc::new(RwLock::new(HashMap::new())),
             bootstrap_nodes: Arc::new(RwLock::new(std::collections::HashSet::new())),
             agent_channels: Arc::new(RwLock::new(HashMap::new())),
+            agent_conn_ids: Arc::new(RwLock::new(HashMap::new())),
             log_streams: Arc::new(RwLock::new(HashMap::new())),
             pending_actions: Arc::new(RwLock::new(HashMap::new())),
             pending_prunes: Arc::new(RwLock::new(HashMap::new())),
@@ -147,38 +149,55 @@ impl AppState {
         &self,
         hello: AgentHello,
         tx: mpsc::UnboundedSender<ServerMessage>,
-    ) {
+    ) -> Uuid {
         let now = Utc::now();
-        let _ = self
-            .repo
-            .update_node_runtime_status(
-                hello.node_id,
-                "online",
-                Some(&hello.hostname),
-                Some(&hello.agent_version),
-                Some(&hello.os),
-                Some(&hello.arch),
-            )
-            .await;
+        let conn_id = Uuid::new_v4();
+        let node_id = hello.node_id;
+        let hostname = hello.hostname.clone();
+        let agent_version = hello.agent_version.clone();
+        let os = hello.os.clone();
+        let arch = hello.arch.clone();
 
-        self.agent_channels.write().await.insert(hello.node_id, tx);
-        self.nodes.write().await.insert(
-            hello.node_id,
-            NodeSnapshot {
-                node_id: hello.node_id,
-                node_name: hello.node_name,
-                hostname: hello.hostname,
-                status: NodeStatus::Online,
-                agent_version: hello.agent_version,
-                os: hello.os,
-                arch: hello.arch,
-                runtime_mode: hello.runtime_mode,
-                capabilities: hello.capabilities,
-                metrics: None,
-                connected_at: now,
-                last_heartbeat_at: Some(now),
-            },
-        );
+        {
+            let mut channels = self.agent_channels.write().await;
+            let mut conn_ids = self.agent_conn_ids.write().await;
+            let mut nodes = self.nodes.write().await;
+            channels.insert(node_id, tx);
+            conn_ids.insert(node_id, conn_id);
+            nodes.insert(
+                node_id,
+                NodeSnapshot {
+                    node_id,
+                    node_name: hello.node_name,
+                    hostname: hello.hostname,
+                    status: NodeStatus::Online,
+                    agent_version: hello.agent_version,
+                    os: hello.os,
+                    arch: hello.arch,
+                    runtime_mode: hello.runtime_mode,
+                    capabilities: hello.capabilities,
+                    metrics: None,
+                    connected_at: now,
+                    last_heartbeat_at: Some(now),
+                },
+            );
+        }
+
+        if self.agent_conn_ids.read().await.get(&node_id).copied() == Some(conn_id) {
+            let _ = self
+                .repo
+                .update_node_runtime_status(
+                    node_id,
+                    "online",
+                    Some(&hostname),
+                    Some(&agent_version),
+                    Some(&os),
+                    Some(&arch),
+                )
+                .await;
+        }
+
+        conn_id
     }
 
     pub async fn mark_bootstrap_node(&self, node_id: Uuid, is_bootstrap: bool) {
@@ -216,16 +235,28 @@ impl AppState {
         crate::phase3::evaluate_metrics_alerts(self, node_id, &node_name, &metrics).await;
     }
 
-    pub async fn mark_node_offline(&self, node_id: Uuid) {
-        self.agent_channels.write().await.remove(&node_id);
-        let _ = self
-            .repo
-            .update_node_runtime_status(node_id, "offline", None, None, None, None)
-            .await;
-        let mut nodes = self.nodes.write().await;
-        if let Some(node) = nodes.get_mut(&node_id) {
-            node.status = NodeStatus::Offline;
+    pub async fn mark_node_offline(&self, node_id: Uuid, conn_id: Uuid) -> bool {
+        {
+            let mut channels = self.agent_channels.write().await;
+            let mut conn_ids = self.agent_conn_ids.write().await;
+            if conn_ids.get(&node_id).copied() != Some(conn_id) {
+                return false;
+            }
+            channels.remove(&node_id);
+            conn_ids.remove(&node_id);
+            let mut nodes = self.nodes.write().await;
+            if let Some(node) = nodes.get_mut(&node_id) {
+                node.status = NodeStatus::Offline;
+            }
         }
+
+        if !self.agent_conn_ids.read().await.contains_key(&node_id) {
+            let _ = self
+                .repo
+                .update_node_runtime_status(node_id, "offline", None, None, None, None)
+                .await;
+        }
+        true
     }
 
     pub async fn send_to_node(&self, node_id: Uuid, msg: ServerMessage) -> Result<(), String> {
@@ -599,5 +630,76 @@ impl AppState {
                 created_at: Utc::now(),
             })
             .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use upberth_protocol::{HeartbeatAck, PROTOCOL_VERSION};
+
+    fn sample_hello(node_id: Uuid) -> AgentHello {
+        AgentHello {
+            protocol_version: PROTOCOL_VERSION,
+            node_id,
+            node_name: "nxdus-01".into(),
+            hostname: "nxdus-01".into(),
+            agent_version: env!("CARGO_PKG_VERSION").into(),
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            runtime_mode: Some("binary".into()),
+            capabilities: NodeCapabilities::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_disconnect_does_not_evict_newer_agent_channel() {
+        let state = AppState::new(ServerConfig::test_default(), Repository::in_memory());
+        let node_id = Uuid::new_v4();
+        let (tx1, _rx1) = mpsc::unbounded_channel();
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+
+        let conn1 = state.register_node(sample_hello(node_id), tx1).await;
+        let conn2 = state.register_node(sample_hello(node_id), tx2).await;
+        assert_ne!(conn1, conn2);
+
+        // Old socket closing after the new socket registered must not mark offline or drop tx2.
+        assert!(!state.mark_node_offline(node_id, conn1).await);
+        assert_eq!(
+            state.nodes.read().await.get(&node_id).unwrap().status,
+            NodeStatus::Online
+        );
+        state
+            .send_to_node(
+                node_id,
+                ServerMessage::HeartbeatAck(HeartbeatAck {
+                    received_at: Utc::now(),
+                }),
+            )
+            .await
+            .expect("newer channel must remain reachable after stale disconnect");
+        assert!(matches!(
+            rx2.try_recv(),
+            Ok(ServerMessage::HeartbeatAck(_))
+        ));
+
+        // Active socket closing must remove the channel and mark the node offline.
+        assert!(state.mark_node_offline(node_id, conn2).await);
+        assert_eq!(
+            state.nodes.read().await.get(&node_id).unwrap().status,
+            NodeStatus::Offline
+        );
+        assert_eq!(
+            state
+                .send_to_node(
+                    node_id,
+                    ServerMessage::HeartbeatAck(HeartbeatAck {
+                        received_at: Utc::now(),
+                    }),
+                )
+                .await
+                .unwrap_err(),
+            "Target node is currently offline"
+        );
     }
 }

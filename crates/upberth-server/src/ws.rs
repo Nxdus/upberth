@@ -86,6 +86,7 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
     });
 
     let mut connected_node_id: Option<Uuid> = None;
+    let mut connected_conn_id: Option<Uuid> = None;
 
     while let Some(incoming) = ws_rx.next().await {
         let msg = match incoming {
@@ -125,7 +126,8 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                         );
                         let node_id = hello.node_id;
                         connected_node_id = Some(node_id);
-                        state.register_node(hello, out_tx.clone()).await;
+                        let conn_id = state.register_node(hello, out_tx.clone()).await;
+                        connected_conn_id = Some(conn_id);
                         state
                             .mark_bootstrap_node(node_id, bound_node_id.is_none())
                             .await;
@@ -345,9 +347,16 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
     drop(out_tx);
     let _ = writer.await;
 
-    if let Some(node_id) = connected_node_id {
-        state.mark_node_offline(node_id).await;
-        info!(node_id = %node_id, "Agent disconnected");
+    if let (Some(node_id), Some(conn_id)) = (connected_node_id, connected_conn_id) {
+        if state.mark_node_offline(node_id, conn_id).await {
+            info!(node_id = %node_id, conn_id = %conn_id, "Agent disconnected");
+        } else {
+            info!(
+                node_id = %node_id,
+                conn_id = %conn_id,
+                "Stale agent connection closed; newer session remains active"
+            );
+        }
     }
 }
 
