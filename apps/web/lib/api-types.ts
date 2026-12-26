@@ -53,6 +53,79 @@ export interface ApplicationRecord {
   pr_previews_enabled: boolean
   preview_base_domain: string | null
   active_deployment_id: string | null
+  memory_limit_mb?: number | null
+  cpu_limit?: number | null
+  pids_limit?: number | null
+  base_dir?: string | null
+  watch_paths?: string[]
+  created_at: string
+}
+
+export interface TemplateVolumeSpec {
+  kind: VolumeMountKind
+  name: string
+  host_path: string | null
+  mount_path: string
+  read_only: boolean
+}
+
+export interface TemplateEnvSpec {
+  key: string
+  default_value: string | null
+  description: string
+  is_secret: boolean
+  auto_generate: boolean
+}
+
+export interface AppTemplate {
+  id: string
+  name: string
+  category: string
+  description: string
+  image: string
+  container_port: number
+  healthcheck_path: string
+  docs_url: string
+  volumes: TemplateVolumeSpec[]
+  env_vars: TemplateEnvSpec[]
+}
+
+export interface DeployTemplateResponse {
+  application: ApplicationRecord
+  deployment: DeploymentRecord | null
+  generated_secrets: Record<string, string>
+}
+
+export type VolumeMountKind = "volume" | "bind" | "file"
+
+export interface ApplicationVolumeRecord {
+  id: string
+  workspace_id: string
+  application_id: string
+  kind: VolumeMountKind
+  name: string
+  host_path: string | null
+  mount_path: string
+  file_content: string | null
+  read_only: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface ApplicationServiceLinkRecord {
+  id: string
+  workspace_id: string
+  application_id: string
+  service_id: string
+  env_var_key: string
+  service_name: string
+  service_slug: string
+  service_kind: ManagedServiceKind
+  service_status: string
+  service_project_id: string | null
+  service_node_id: string | null
+  container_name: string
+  host_port: number
   created_at: string
 }
 
@@ -106,6 +179,20 @@ export interface EnvVarPublic {
   is_build_time: boolean
   is_secret: boolean
   updated_at: string
+}
+
+export interface EnvSuggestion {
+  key: string
+  sources: string[]
+  suggested_value: string | null
+  hint: string | null
+  has_default: boolean
+  suggested_is_secret: boolean
+  suggested_is_build_time: boolean
+}
+
+export interface EnvSuggestionsResponse {
+  suggestions: EnvSuggestion[]
 }
 
 export type RouteExposureMode =

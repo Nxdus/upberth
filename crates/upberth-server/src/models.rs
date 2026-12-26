@@ -66,10 +66,53 @@ pub struct ApplicationRecord {
     pub pr_previews_enabled: bool,
     pub preview_base_domain: Option<String>,
     pub active_deployment_id: Option<Uuid>,
+    #[serde(default)]
+    pub memory_limit_mb: Option<i32>,
+    #[serde(default)]
+    pub cpu_limit: Option<f32>,
+    #[serde(default)]
+    pub pids_limit: Option<i32>,
+    #[serde(default)]
+    pub base_dir: Option<String>,
+    #[serde(default)]
+    pub watch_paths: Vec<String>,
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApplicationVolumeRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub application_id: Uuid,
+    pub kind: upberth_protocol::VolumeMountKind,
+    pub name: String,
+    pub host_path: Option<String>,
+    pub mount_path: String,
+    pub file_content: Option<String>,
+    pub read_only: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApplicationServiceLinkRecord {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub application_id: Uuid,
+    pub service_id: Uuid,
+    pub env_var_key: String,
+    pub service_name: String,
+    pub service_slug: String,
+    pub service_kind: upberth_protocol::ManagedServiceKind,
+    pub service_status: String,
+    pub service_project_id: Option<Uuid>,
+    pub service_node_id: Option<Uuid>,
+    pub container_name: String,
+    pub host_port: u16,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ReleaseConfigSnapshot {
     pub build_strategy: String,
     pub git_repository: Option<String>,
@@ -80,6 +123,18 @@ pub struct ReleaseConfigSnapshot {
     pub healthcheck_path: Option<String>,
     pub container_port: u16,
     pub domains: Vec<String>,
+    #[serde(default)]
+    pub memory_limit_mb: Option<i32>,
+    #[serde(default)]
+    pub cpu_limit: Option<f32>,
+    #[serde(default)]
+    pub pids_limit: Option<i32>,
+    #[serde(default)]
+    pub volumes: Vec<String>,
+    #[serde(default)]
+    pub base_dir: Option<String>,
+    #[serde(default)]
+    pub watch_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

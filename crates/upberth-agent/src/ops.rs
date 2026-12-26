@@ -8,9 +8,52 @@ use upberth_protocol::{
     ProvisionServiceResponse,
 };
 
+pub async fn ensure_docker_network(network_name: &str) -> Result<(), String> {
+    let trimmed = network_name.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let inspect = Command::new("docker")
+        .args(["network", "inspect", trimmed])
+        .output()
+        .await
+        .map_err(|e| format!("Failed to inspect docker network {trimmed}: {e}"))?;
+    if inspect.status.success() {
+        return Ok(());
+    }
+    let create = Command::new("docker")
+        .args(["network", "create", "--driver", "bridge", trimmed])
+        .output()
+        .await
+        .map_err(|e| format!("Failed to create docker network {trimmed}: {e}"))?;
+    if create.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&create.stderr);
+    if stderr.contains("already exists") {
+        return Ok(());
+    }
+    Err(format!(
+        "docker network create {trimmed} failed: {}",
+        stderr.trim()
+    ))
+}
+
 pub async fn provision_service(cmd: ProvisionServiceCommand) -> ProvisionServiceResponse {
     let container_name = format!("upberth-svc-{}", cmd.slug);
     let volume_name = format!("upberth_svc_{}", cmd.slug.replace('-', "_"));
+
+    if let Some(network) = cmd.docker_network.as_deref().filter(|n| !n.trim().is_empty()) {
+        if let Err(err) = ensure_docker_network(network).await {
+            return ProvisionServiceResponse {
+                request_id: cmd.request_id,
+                service_id: cmd.service_id,
+                success: false,
+                container_name,
+                error: Some(err),
+            };
+        }
+    }
 
     let mut args = vec![
         "run".to_string(),
@@ -22,6 +65,9 @@ pub async fn provision_service(cmd: ProvisionServiceCommand) -> ProvisionService
         "--label".to_string(),
         format!("upberth.service={}", cmd.service_id),
     ];
+    if let Some(network) = cmd.docker_network.as_deref().filter(|n| !n.trim().is_empty()) {
+        args.extend(["--network".to_string(), network.trim().to_string()]);
+    }
 
     match cmd.kind {
         ManagedServiceKind::Postgres => {
@@ -66,6 +112,12 @@ pub async fn provision_service(cmd: ProvisionServiceCommand) -> ProvisionService
             ]);
         }
     }
+
+    // If redeploying an existing container name, replace it gracefully (volumes stay intact).
+    let _ = Command::new("docker")
+        .args(["rm", "-f", &container_name])
+        .output()
+        .await;
 
     match Command::new("docker").args(&args).output().await {
         Ok(out) if out.status.success() => ProvisionServiceResponse {

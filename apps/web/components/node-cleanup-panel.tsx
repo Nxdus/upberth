@@ -357,7 +357,7 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
             </div>
           ) : (
             <span className="font-heading text-xl font-semibold text-muted-foreground">
-              —
+              N/A
             </span>
           )}
         </div>

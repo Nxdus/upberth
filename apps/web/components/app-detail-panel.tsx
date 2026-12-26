@@ -14,12 +14,11 @@ import {
   ContainerIcon,
   CopyIcon,
   ExternalLinkIcon,
-  EyeIcon,
-  EyeOffIcon,
   FileCodeIcon,
   GitBranchIcon,
   GitPullRequestIcon,
   GlobeIcon,
+  HardDriveIcon,
   HistoryIcon,
   InfoIcon,
   KeyRoundIcon,
@@ -32,7 +31,6 @@ import {
   RefreshCwIcon,
   RocketIcon,
   RotateCcwIcon,
-  SaveIcon,
   ScrollTextIcon,
   ServerIcon,
   ShieldIcon,
@@ -44,6 +42,8 @@ import {
 } from "lucide-react"
 
 import { ApplicationMetrics } from "@/components/application-metrics"
+import { AppEnvPanel, type EnvSuggestionsState } from "@/components/app-env-panel"
+import { AppRuntimePanel } from "@/components/app-runtime-panel"
 import { AppTailscaleSidecarCard } from "@/components/app-tailscale-sidecar-card"
 import { ContainerLogsConsole } from "@/components/container-logs-console"
 import {
@@ -127,6 +127,7 @@ import type {
   ContainerActionResponse,
   DeploymentLogRecord,
   DeploymentRecord,
+  EnvSuggestionsResponse,
   EnvVarPublic,
   NodeRouteItem,
   PreDeployDiffResponse,
@@ -365,7 +366,7 @@ function DockerPreview({
             />
           </pre>
         ) : error ? (
-          <div className="flex flex-col items-start gap-2">
+          <div className="flex flex-col items-start gap-2 font-sans">
             <p role="status" className="text-muted-foreground">
               {error}
             </p>
@@ -1451,7 +1452,7 @@ function DomainBindingForm({
                         Funnel:
                       </span>
                       <div className="flex items-start gap-2 border bg-muted/40 p-2">
-                        <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-[11px]">
+                        <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-xs">
                           {FUNNEL_ACL_SNIPPET}
                         </pre>
                         <Button
@@ -1497,11 +1498,11 @@ function DomainBindingForm({
                         : "border-border bg-card text-muted-foreground hover:border-foreground/40 hover:text-foreground"
                     )}
                   >
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap">
                       <LockKeyholeIcon className="size-3.5 shrink-0" />
                       Tailnet Private
                     </span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       Devices in your tailnet only
                     </span>
                   </button>
@@ -1519,11 +1520,11 @@ function DomainBindingForm({
                         : "border-border bg-card text-muted-foreground hover:border-foreground/40 hover:text-foreground"
                     )}
                   >
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap">
                       <GlobeIcon className="size-3.5 shrink-0" />
                       Public Funnel
                     </span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       Exposed to public internet
                     </span>
                   </button>
@@ -1673,13 +1674,13 @@ function DomainBindingForm({
                   )}
 
                   {usedTailscaleRoutes.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                       <span>Used on node:</span>
                       {usedTailscaleRoutes.map((item) => (
                         <Badge
                           key={item.id}
                           variant="outline"
-                          className="font-mono text-[10px]"
+                          className="font-mono text-xs"
                         >
                           :{item.port}
                           {item.protocol === "tcp" ? " TCP" : item.path} ·{" "}
@@ -1890,16 +1891,10 @@ export function AppDetailPanel({
     app.active_deployment_id ??
     deployments.find((d) => d.status.toLowerCase() === "running")?.id ??
     null
-  const [envSuggestions, setEnvSuggestions] = React.useState<{
-    keys: string[]
-    error?: string
-  } | null>(null)
+  const [envSuggestions, setEnvSuggestions] =
+    React.useState<EnvSuggestionsState | null>(null)
   const canDetectEnv =
     Boolean(app.git_repository) && app.build_strategy !== "prebuilt_image"
-  const missingEnvKeys =
-    envSuggestions?.keys.filter(
-      (key) => !envVars.some((variable) => variable.key === key)
-    ) ?? []
 
   React.useEffect(() => {
     if (activeTab !== "env" || !canDetectEnv) return
@@ -1915,12 +1910,14 @@ export function AppDetailPanel({
           const data = await response.json()
           throw new Error(data.error || "Could not detect environment variables")
         }
-        const keys: string[] = await response.json()
-        if (!controller.signal.aborted) setEnvSuggestions({ keys })
+        const data = (await response.json()) as EnvSuggestionsResponse
+        if (!controller.signal.aborted) {
+          setEnvSuggestions({ suggestions: data.suggestions ?? [] })
+        }
       } catch (error) {
         if (!controller.signal.aborted) {
           setEnvSuggestions({
-            keys: [],
+            suggestions: [],
             error:
               error instanceof Error
                 ? error.message
@@ -1938,6 +1935,7 @@ export function AppDetailPanel({
     app.git_branch,
     app.git_repository,
     app.compose_path,
+    app.dockerfile_path,
     canDetectEnv,
     envRetry,
   ])
@@ -2084,30 +2082,31 @@ export function AppDetailPanel({
         ])
 
       if (depRes.ok) {
-        const d = (await depRes.json()) as { deployments: DeploymentRecord[] }
-        setDeployments(d.deployments)
-        setSelectedDepId((prev) => prev ?? d.deployments[0]?.id ?? null)
+        const d = (await depRes.json()) as { deployments?: DeploymentRecord[] }
+        const list = Array.isArray(d?.deployments) ? d.deployments : []
+        setDeployments(list)
+        setSelectedDepId((prev) => prev ?? list[0]?.id ?? null)
       }
       if (envRes.ok) {
-        const e = (await envRes.json()) as { env_vars: EnvVarPublic[] }
-        setEnvVars(e.env_vars)
+        const e = (await envRes.json()) as { env_vars?: EnvVarPublic[] }
+        setEnvVars(Array.isArray(e?.env_vars) ? e.env_vars : [])
       }
       if (routeRes.ok) {
-        const r = (await routeRes.json()) as { routes: RouteRecord[] }
-        setRoutes(r.routes)
+        const r = (await routeRes.json()) as { routes?: RouteRecord[] }
+        setRoutes(Array.isArray(r?.routes) ? r.routes : [])
       }
       if (nodeRouteRes?.ok) {
-        const nr = (await nodeRouteRes.json()) as { routes: NodeRouteItem[] }
-        setNodeRoutes(nr.routes)
+        const nr = (await nodeRouteRes.json()) as { routes?: NodeRouteItem[] }
+        setNodeRoutes(Array.isArray(nr?.routes) ? nr.routes : [])
       }
       if (diffRes.ok) {
         setDiff((await diffRes.json()) as PreDeployDiffResponse)
       }
       if (prevRes.ok) {
         const p = (await prevRes.json()) as {
-          previews: PreviewDeploymentRecord[]
+          previews?: PreviewDeploymentRecord[]
         }
-        setPreviews(p.previews)
+        setPreviews(Array.isArray(p?.previews) ? p.previews : [])
       }
     } finally {
       setAppDataLoaded(true)
@@ -2181,10 +2180,11 @@ export function AppDetailPanel({
           { cache: "no-store", signal: controller.signal }
         )
         if (!res.ok) return
-        const d = (await res.json()) as { deployments: DeploymentRecord[] }
+        const d = (await res.json()) as { deployments?: DeploymentRecord[] }
         if (!controller.signal.aborted) {
-          setDeployments(d.deployments)
-          setSelectedDepId((prev) => prev ?? d.deployments[0]?.id ?? null)
+          const list = Array.isArray(d?.deployments) ? d.deployments : []
+          setDeployments(list)
+          setSelectedDepId((prev) => prev ?? list[0]?.id ?? null)
         }
       } catch {
         // Ignore transient network/abort errors during background polling
@@ -2966,6 +2966,10 @@ export function AppDetailPanel({
                 </span>
               )}
             </TabsTrigger>
+            <TabsTrigger value="runtime" className="px-2">
+              <HardDriveIcon data-icon="inline-start" />
+              Runtime
+            </TabsTrigger>
             <TabsTrigger value="domains" className="px-2">
               <GlobeIcon data-icon="inline-start" />
               Domains
@@ -3208,13 +3212,13 @@ export function AppDetailPanel({
                   </div>
                 </div>
 
-                <ScrollArea className="h-96 overflow-hidden bg-background/40 p-3.5 font-mono text-xs leading-relaxed lg:h-auto lg:min-h-0 lg:flex-1">
+                <ScrollArea className="h-96 overflow-hidden bg-background/40 p-3.5 text-xs leading-relaxed lg:h-auto lg:min-h-0 lg:flex-1">
                   {logs.length === 0 ? (
                     <div className="text-muted-foreground">
                       Waiting for log events…
                     </div>
                   ) : (
-                    <div className="flex flex-col gap-0.5">
+                    <div className="flex flex-col gap-0.5 font-mono">
                       {logs.map((entry, idx) => {
                         const line = stripLogColors(entry.line)
                         return (
@@ -3315,249 +3319,35 @@ export function AppDetailPanel({
 
         {/* ENVIRONMENT TAB */}
         <TabsContent value="env" className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h3 className="text-sm font-medium">Environment Variables</h3>
-              {appDataLoaded && envVars.length > 0 && (
-                <Badge variant="secondary" className="font-mono text-[10px]">
-                  {envVars.length}
-                </Badge>
-              )}
-              {appDataLoaded && missingEnvKeys.length > 0 && (
-                <Badge variant="outline" className="border-status-warning/60 text-xs text-foreground">
-                  {missingEnvKeys.length} missing
-                </Badge>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {envVars.some((variable) => variable.is_secret) && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setRevealSecrets((value) => !value)}
-                >
-                  {revealSecrets ? (
-                    <EyeOffIcon data-icon="inline-start" />
-                  ) : (
-                    <EyeIcon data-icon="inline-start" />
-                  )}
-                  {revealSecrets ? "Hide values" : "Reveal values"}
-                </Button>
-              )}
-              <Button size="sm" disabled={savingEnv} onClick={() => openEnvEditor()}>
-                <PlusIcon data-icon="inline-start" />
-                Add variable
-              </Button>
-            </div>
-          </div>
-
-          {appDataLoaded && canDetectEnv && (!envSuggestions || envSuggestions.error) && (
-            <div className="flex flex-wrap items-center gap-2">
-              {envSuggestions?.error ? (
-                <p className="text-xs text-muted-foreground" role="status">
-                  {envSuggestions.error}
-                </p>
-              ) : (
-                <p
-                  className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
-                  role="status"
-                >
-                  <Spinner className="size-3" />
-                  Checking the repository for variables…
-                </p>
-              )}
-              {envSuggestions?.error && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setEnvSuggestions(null)
-                    setEnvRetry((value) => value + 1)
-                  }}
-                >
-                  Retry
-                </Button>
-              )}
-            </div>
-          )}
-          {!appDataLoaded ? (
-            <TableCardSkeleton
-              headers={["Key", "Value", "Scope", ""]}
-              columns={["mono", "mono", "badge", "action"]}
-              rows={3}
-              label="Loading environment variables…"
-            />
-          ) : envVars.length > 0 || missingEnvKeys.length > 0 ? (
-            <>
-              {missingEnvKeys.length > 0 && (
-                <p className="text-xs text-muted-foreground">
-                  Detected in repository and not yet set. Enter a value and save to add each variable.
-                </p>
-              )}
-              <div className="min-w-0 overflow-x-auto border bg-card">
-                <Table
-                  className="sm:table-fixed max-sm:block"
-                  aria-label="Environment variables"
-                >
-                  <TableHeader className="bg-muted/40 max-sm:sr-only">
-                    <TableRow>
-                      <TableHead scope="col" className="w-[38%] pl-4">
-                        Key
-                      </TableHead>
-                      <TableHead scope="col">Value</TableHead>
-                      <TableHead scope="col" className="w-28">
-                        Scope
-                      </TableHead>
-                      <TableHead scope="col" className="w-16 pr-4 text-right">
-                        <span className="sr-only">Actions</span>
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody className="sm:[&_tr>*]:py-2.5 sm:[&_tr>:first-child]:pl-4 sm:[&_tr>:last-child]:pr-4 max-sm:block max-sm:[&_tr]:grid max-sm:[&_tr]:grid-cols-[minmax(0,1fr)_auto] max-sm:[&_tr]:items-center max-sm:[&_tr]:gap-2 max-sm:[&_tr]:p-3 max-sm:[&_tr>*]:p-0">
-                    {missingEnvKeys.map((key) => {
-                      const formId = `env-${app.id}-${key}`
-                      const isSavingThis = savingEnvKey === key
-                      return (
-                        <TableRow key={key} className="bg-muted/15">
-                          <th
-                            scope="row"
-                            className="px-2 text-left font-mono text-xs font-semibold wrap-anywhere max-sm:col-span-2"
-                          >
-                            {key}
-                          </th>
-                          <TableCell className="max-sm:col-span-2">
-                            <Input
-                              aria-label={`Value for ${key}`}
-                              placeholder="Enter value…"
-                              className="font-mono"
-                              form={formId}
-                              name="value"
-                              type="password"
-                              autoComplete="new-password"
-                              required
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant="outline"
-                              className="border-status-warning/60 text-xs"
-                            >
-                              Missing
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <form
-                              id={formId}
-                              onSubmit={(event) => {
-                                event.preventDefault()
-                                const value = new FormData(event.currentTarget).get(
-                                  "value"
-                                )
-                                if (typeof value === "string") {
-                                  void persistEnv(key, value, false, true)
-                                }
-                              }}
-                            >
-                              <Button
-                                type="submit"
-                                size="icon-sm"
-                                variant="outline"
-                                disabled={savingEnv}
-                                aria-label={`Save ${key}`}
-                                title="Save variable"
-                              >
-                                {isSavingThis ? <Spinner /> : <SaveIcon />}
-                              </Button>
-                            </form>
-                          </TableCell>
-                        </TableRow>
-                      )
-                    })}
-                    {envVars.map((v) => (
-                      <TableRow key={v.id}>
-                        <th
-                          scope="row"
-                          className="px-2 text-left font-mono text-xs font-semibold wrap-anywhere max-sm:col-span-2"
-                        >
-                          {v.key}
-                        </th>
-                        <TableCell className="whitespace-pre-wrap font-mono text-xs text-muted-foreground wrap-anywhere max-sm:col-span-2">
-                          {v.value ?? (
-                            <span className="inline-flex items-center gap-2">
-                              <LockKeyholeIcon
-                                aria-hidden="true"
-                                className="size-3.5"
-                              />
-                              <span aria-hidden="true">••••••••</span>
-                              <span className="sr-only">Hidden value</span>
-                            </span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap gap-1">
-                            <Badge variant="outline">Runtime</Badge>
-                            {v.is_build_time && (
-                              <Badge variant="secondary">Build</Badge>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              disabled={savingEnv}
-                              render={
-                                <Button
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  aria-label={`Actions for ${v.key}`}
-                                  title="Variable actions"
-                                />
-                              }
-                            >
-                              <MoreHorizontalIcon />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuGroup>
-                                <DropdownMenuItem onClick={() => openEnvEditor(v)}>
-                                  <PencilIcon />
-                                  Edit
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  variant="destructive"
-                                  onClick={() => setEnvToDelete(v.key)}
-                                >
-                                  <Trash2Icon />
-                                  Delete
-                                </DropdownMenuItem>
-                              </DropdownMenuGroup>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </>
-          ) : (
-            (!canDetectEnv || (envSuggestions && !envSuggestions.error)) && (
-              <Empty className="border bg-card py-10">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <KeyRoundIcon />
-                  </EmptyMedia>
-                  <EmptyTitle>No environment variables</EmptyTitle>
-                  <EmptyDescription>Add a variable to configure this application.</EmptyDescription>
-                </EmptyHeader>
-                <EmptyContent>
-                  <Button size="sm" variant="outline" onClick={() => openEnvEditor()}>
-                    <PlusIcon data-icon="inline-start" />
-                    Add variable
-                  </Button>
-                </EmptyContent>
-              </Empty>
-            )
-          )}
+          <AppEnvPanel
+            key={app.id}
+            appId={app.id}
+            appDataLoaded={appDataLoaded}
+            canDetectEnv={canDetectEnv}
+            envVars={envVars}
+            envSuggestions={envSuggestions}
+            onRetrySuggestions={() => {
+              setEnvSuggestions(null)
+              setEnvRetry((value) => value + 1)
+            }}
+            revealSecrets={revealSecrets}
+            onToggleRevealSecrets={() => setRevealSecrets((value) => !value)}
+            savingEnv={savingEnv}
+            savingEnvKey={savingEnvKey}
+            onPersistEnv={persistEnv}
+            onBulkSaved={async (saved) => {
+              const savedKeySet = new Set(saved.map((variable) => variable.key))
+              setEnvVars((vars) =>
+                [
+                  ...vars.filter((variable) => !savedKeySet.has(variable.key)),
+                  ...saved,
+                ].sort((a, b) => a.key.localeCompare(b.key))
+              )
+              await loadAppData()
+            }}
+            onOpenEnvEditor={(variable) => openEnvEditor(variable)}
+            onRequestDeleteEnv={(key) => setEnvToDelete(key)}
+          />
         </TabsContent>
 
         {/* DOMAINS TAB */}
@@ -3566,7 +3356,7 @@ export function AppDetailPanel({
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-medium">Domains &amp; Routes</h3>
               {appDataLoaded && routes.length > 0 && (
-                <Badge variant="secondary" className="font-mono text-[10px]">
+                <Badge variant="secondary" className="font-mono text-xs">
                   {routes.length}
                 </Badge>
               )}
@@ -4374,6 +4164,15 @@ export function AppDetailPanel({
               </Table>
             </div>
           )}
+        </TabsContent>
+
+        {/* RUNTIME TAB (Resource Limits, Volumes & Config Files, Linked Services) */}
+        <TabsContent value="runtime" className="flex flex-col gap-4">
+          <AppRuntimePanel
+            key={`${app.id}-${app.memory_limit_mb ?? ""}-${app.cpu_limit ?? ""}-${app.pids_limit ?? ""}-${app.base_dir ?? ""}-${(app.watch_paths ?? []).join(",")}`}
+            app={app}
+            onRefreshApps={onRefreshApps}
+          />
         </TabsContent>
       </Tabs>
 

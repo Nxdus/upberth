@@ -235,6 +235,8 @@ pub struct DeployCommand {
     pub image: Option<String>,
     pub dockerfile_path: Option<String>,
     pub compose_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_dir: Option<String>,
     pub healthcheck_path: Option<String>,
     pub container_port: u16,
     #[serde(default)]
@@ -253,6 +255,80 @@ pub struct DeployCommand {
     pub preview_pr_number: Option<u32>,
     #[serde(default)]
     pub no_cache: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volumes: Vec<VolumeMountSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_limits: Option<ResourceLimits>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_network: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_networks: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VolumeMountKind {
+    Volume,
+    Bind,
+    File,
+}
+
+impl VolumeMountKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Volume => "volume",
+            Self::Bind => "bind",
+            Self::File => "file",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "volume" => Some(Self::Volume),
+            "bind" => Some(Self::Bind),
+            "file" => Some(Self::File),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VolumeMountSpec {
+    pub id: Uuid,
+    pub kind: VolumeMountKind,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_path: Option<String>,
+    pub mount_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_content: Option<String>,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ResourceLimits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_limit_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_limit: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pids_limit: Option<u32>,
+}
+
+impl ResourceLimits {
+    pub fn is_empty(&self) -> bool {
+        self.memory_limit_mb.is_none() && self.cpu_limit.is_none() && self.pids_limit.is_none()
+    }
+}
+
+/// Deterministic Docker bridge network name shared by apps and managed services in a project
+/// (or workspace-wide when a service is not scoped to a project).
+pub fn docker_network_name(workspace_id: Uuid, project_id: Option<Uuid>) -> String {
+    match project_id {
+        Some(pid) => format!("upberth-proj-{}", &pid.simple().to_string()[..12]),
+        None => format!("upberth-ws-{}", &workspace_id.simple().to_string()[..12]),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -728,6 +804,8 @@ pub struct ProvisionServiceCommand {
     pub username: String,
     pub password: String,
     pub database_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_network: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -936,6 +1014,7 @@ mod tests {
             image: None,
             dockerfile_path: Some("Dockerfile".into()),
             compose_path: None,
+            base_dir: Some("apps/web".into()),
             healthcheck_path: Some("/health".into()),
             container_port: 3000,
             build_env: BTreeMap::new(),
@@ -957,6 +1036,10 @@ mod tests {
             previous_container_name: Some("upberth-web-app-old12345".into()),
             preview_pr_number: Some(42),
             no_cache: true,
+            volumes: vec![],
+            resource_limits: None,
+            docker_network: Some("upberth-proj-abcdef123456".into()),
+            extra_networks: vec![],
         }));
 
         let json = serde_json::to_string(&deploy).expect("serialize DeployCommand");
@@ -1019,6 +1102,7 @@ mod tests {
             username: "upberth".into(),
             password: "secret".into(),
             database_name: "appdb".into(),
+            docker_network: Some("upberth-proj-abcdef123456".into()),
         }));
         let parsed: ServerMessage =
             serde_json::from_str(&serde_json::to_string(&prov).unwrap()).unwrap();

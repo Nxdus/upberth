@@ -47,14 +47,14 @@ export function AuthScreen({
           <span>upberth-control-plane</span>
         </div>
 
-        <div className="relative flex flex-col gap-2">
-          <p className="max-w-md font-heading text-lg font-medium tracking-tight text-foreground">
+        <div className="relative flex flex-col gap-3">
+          <p className="max-w-md font-heading text-lg font-medium tracking-tight text-balance text-foreground">
             Self-hosted server orchestration built with Rust, WebSocket agents,
             and Caddy Auto-HTTPS.
           </p>
-          <p className="font-mono text-xs text-muted-foreground">
-            Zero-downtime blue/green deploys · Encrypted secrets · Managed
-            services
+          <p className="max-w-md text-xs text-muted-foreground">
+            Zero-downtime blue/green deploys, encrypted secrets, and managed
+            services.
           </p>
         </div>
       </div>

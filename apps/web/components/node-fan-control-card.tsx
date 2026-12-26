@@ -238,7 +238,7 @@ export function NodeFanControlCard({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="font-medium">{fan.label}</span>
-                      <span className="font-mono text-[11px] text-muted-foreground">
+                      <span className="font-mono text-xs text-muted-foreground">
                         {fan.id}
                       </span>
                     </div>
@@ -299,7 +299,7 @@ export function NodeFanControlCard({
                       </Button>
                     </div>
                   ) : (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       Read-only sensor (no writable PWM channel)
                     </p>
                   )}

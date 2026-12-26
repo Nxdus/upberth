@@ -184,7 +184,7 @@ export function ApplicationMetrics({
     <div className="@container flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-end gap-2">
         {latest && (
-          <p className="mr-auto font-mono text-xs text-muted-foreground tabular-nums">
+          <p className="mr-auto text-xs text-muted-foreground tabular-nums">
             Last sampled at {timeLabel(latest.time)}
           </p>
         )}

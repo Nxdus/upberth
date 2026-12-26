@@ -20,6 +20,7 @@ pub mod sso;
 pub mod state;
 pub mod tailscale_sidecar;
 pub mod team_store;
+pub mod templates;
 pub mod totp;
 pub mod updates;
 pub mod ws;
@@ -95,6 +96,12 @@ pub fn build_router(state: AppState) -> Router {
             get(github::preview_build_file),
         )
         .route("/api/v1/applications/{id}/compose-services", get(compose::detect_services))
+        // One-Click App Templates catalog & deploy
+        .route("/api/v1/templates", get(templates::list_templates))
+        .route(
+            "/api/v1/templates/{template_id}/deploy",
+            post(templates::deploy_template),
+        )
         // Phase 2: Pre-deploy diff, rollback, container controls, terminal, PR previews
         .route(
             "/api/v1/applications/{id}/diff",
@@ -120,6 +127,22 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/applications/{id}/previews",
             get(phase2::list_previews),
         )
+        .route(
+            "/api/v1/applications/{id}/volumes",
+            get(phase2::list_volumes).put(phase2::upsert_volume),
+        )
+        .route(
+            "/api/v1/applications/{id}/volumes/{volume_id}",
+            delete(phase2::delete_volume),
+        )
+        .route(
+            "/api/v1/applications/{id}/service-links",
+            get(phase2::list_service_links).post(phase2::create_service_link),
+        )
+        .route(
+            "/api/v1/applications/{id}/service-links/{service_id}",
+            delete(phase2::delete_service_link),
+        )
         // Encrypted env variables
         .route(
             "/api/v1/applications/{id}/env-suggestions",
@@ -128,6 +151,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/applications/{id}/env",
             get(routes::list_env_vars).put(routes::upsert_env_var),
+        )
+        .route(
+            "/api/v1/applications/{id}/env/bulk",
+            axum::routing::put(routes::upsert_env_vars_bulk),
         )
         .route(
             "/api/v1/applications/{id}/env/{key}",

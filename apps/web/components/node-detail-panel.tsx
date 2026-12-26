@@ -588,10 +588,10 @@ export function NodeDetailPanel({
 
       {/* Inner Sidebar + Section Content (matches Settings & Applications) */}
       <div className="flex flex-col gap-6 md:flex-row md:items-start">
-        <aside className="w-full shrink-0 md:w-52 md:border-r md:pr-4">
+        <aside className="relative w-full shrink-0 md:w-52 md:border-r md:pr-4">
           <nav
             aria-label="Node sections"
-            className="flex gap-1 overflow-x-auto pb-1 md:flex-col md:overflow-visible md:pb-0"
+            className="flex gap-1 overflow-x-auto pb-1 pr-6 md:flex-col md:overflow-visible md:pr-0 md:pb-0"
           >
             {NODE_NAV_ITEMS.map((item) => {
               const Icon = item.icon
@@ -629,6 +629,10 @@ export function NodeDetailPanel({
               )
             })}
           </nav>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-background to-transparent md:hidden"
+          />
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col gap-5">
@@ -950,7 +954,7 @@ export function NodeDetailPanel({
                               href="https://tailscale.com/download"
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/85 underline"
+                              className="inline-flex items-center gap-1 text-xs text-muted-foreground/85 underline"
                             >
                               Install Tailscale to enable *.ts.net routes
                               <ExternalLinkIcon className="size-3" />

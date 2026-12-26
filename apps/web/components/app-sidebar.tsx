@@ -144,7 +144,7 @@ export function AppSidebar({
                     {activeWorkspaceName}
                   </span>
                   <span className="truncate text-muted-foreground">
-                    Upberth · {activeRole}
+                    Upberth ({activeRole})
                   </span>
                 </div>
                 <ChevronsUpDownIcon className="ml-auto" />
@@ -167,14 +167,14 @@ export function AppSidebar({
                           }
                         }}
                       >
-                        <div className="flex size-5 shrink-0 items-center justify-center border font-heading text-[10px] font-medium">
+                        <div className="flex size-5 shrink-0 items-center justify-center border font-heading text-xs font-medium">
                           {getInitials(ws.name)}
                         </div>
                         <div className="flex flex-1 flex-col truncate">
                           <span className="truncate font-medium">
                             {ws.name}
                           </span>
-                          <span className="text-[11px] text-muted-foreground">
+                          <span className="text-xs text-muted-foreground">
                             {ws.role}
                           </span>
                         </div>
@@ -303,7 +303,7 @@ export function AppSidebar({
                   <SettingsIcon />
                   <span>Settings</span>
                   {hasUpdate && (
-                    <span className="ml-auto inline-flex items-center gap-1 bg-status-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-status-warning group-data-[collapsible=icon]:hidden">
+                    <span className="ml-auto inline-flex items-center gap-1 bg-status-warning/15 px-1.5 py-0.5 text-xs font-medium text-status-warning group-data-[collapsible=icon]:hidden">
                       Update
                     </span>
                   )}

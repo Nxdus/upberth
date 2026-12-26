@@ -8,7 +8,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use upberth_protocol::{
     BuildStrategy, ContainerActionCommand, ContainerActionKind, ContainerActionResponse,
-    ServerMessage,
+    ManagedServiceKind, ServerMessage, VolumeMountKind,
 };
 use uuid::Uuid;
 
@@ -16,8 +16,9 @@ use crate::{
     auth::AuthUser,
     crypto::generate_token,
     models::{
-        ApplicationRecord, DeploymentRecord, FieldDiff, PreDeployDiffResponse,
-        PreviewDeploymentRecord, ReleaseConfigSnapshot,
+        ApplicationRecord, ApplicationServiceLinkRecord, ApplicationVolumeRecord,
+        DeploymentRecord, FieldDiff, PreDeployDiffResponse, PreviewDeploymentRecord,
+        ReleaseConfigSnapshot,
     },
     routes::{dispatch_application_deploy, DeployDispatchOptions},
     state::AppState,
@@ -37,6 +38,11 @@ pub struct UpdateApplicationRequest {
     pub healthcheck_path: Option<String>,
     pub pr_previews_enabled: Option<bool>,
     pub preview_base_domain: Option<Option<String>>,
+    pub memory_limit_mb: Option<Option<i32>>,
+    pub cpu_limit: Option<Option<f32>>,
+    pub pids_limit: Option<Option<i32>>,
+    pub base_dir: Option<Option<String>>,
+    pub watch_paths: Option<Vec<String>>,
 }
 
 pub async fn update_application(
@@ -45,6 +51,66 @@ pub async fn update_application(
     State(state): State<AppState>,
     Json(body): Json<UpdateApplicationRequest>,
 ) -> Result<Json<ApplicationRecord>, ApiErr> {
+    if let Some(Some(mem)) = body.memory_limit_mb {
+        if mem <= 0 {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "memory_limit_mb must be greater than 0",
+            ));
+        }
+    }
+    if let Some(Some(cpu)) = body.cpu_limit {
+        if !cpu.is_finite() || cpu <= 0.0 {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "cpu_limit must be a positive number",
+            ));
+        }
+    }
+    if let Some(Some(pids)) = body.pids_limit {
+        if pids <= 0 {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "pids_limit must be greater than 0",
+            ));
+        }
+    }
+
+    let base_dir = match body.base_dir {
+        Some(Some(raw)) => {
+            let trimmed = raw.trim().trim_matches('/').replace('\\', "/");
+            if trimmed.is_empty() {
+                Some(None)
+            } else if raw.trim().starts_with('/')
+                || trimmed.split('/').any(|seg| seg == "..")
+                || trimmed.contains(':')
+            {
+                return Err(err_json(
+                    StatusCode::BAD_REQUEST,
+                    "base_dir must be a relative directory inside the repository without '..'",
+                ));
+            } else {
+                Some(Some(trimmed))
+            }
+        }
+        Some(None) => Some(None),
+        None => None,
+    };
+    let watch_paths = body.watch_paths.map(|paths| {
+        let mut out: Vec<String> = Vec::new();
+        for p in paths {
+            let cleaned = p
+                .trim()
+                .trim_start_matches("./")
+                .trim_start_matches('/')
+                .replace('\\', "/");
+            if !cleaned.is_empty() && !out.contains(&cleaned) {
+                out.push(cleaned);
+            }
+        }
+        out
+    });
+
     let updated = state
         .repo
         .update_application(
@@ -56,6 +122,11 @@ pub async fn update_application(
             body.healthcheck_path,
             body.pr_previews_enabled,
             body.preview_base_domain,
+            body.memory_limit_mb,
+            body.cpu_limit,
+            body.pids_limit,
+            base_dir,
+            watch_paths,
         )
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
@@ -76,6 +147,15 @@ pub async fn build_config_snapshot(
     let mut env_keys: Vec<String> = env_vars.into_iter().map(|v| v.key).collect();
     env_keys.sort();
 
+    let mut volumes: Vec<String> = state
+        .repo
+        .list_application_volumes(app.workspace_id, app.id)
+        .await?
+        .into_iter()
+        .map(|v| format!("{}:{}", v.kind.as_str(), v.mount_path))
+        .collect();
+    volumes.sort();
+
     Ok((
         ReleaseConfigSnapshot {
             build_strategy: app.build_strategy.as_str().into(),
@@ -87,6 +167,12 @@ pub async fn build_config_snapshot(
             healthcheck_path: app.healthcheck_path.clone(),
             container_port: app.container_port,
             domains,
+            memory_limit_mb: app.memory_limit_mb,
+            cpu_limit: app.cpu_limit,
+            pids_limit: app.pids_limit,
+            volumes,
+            base_dir: app.base_dir.clone(),
+            watch_paths: app.watch_paths.clone(),
         },
         env_keys,
     ))
@@ -183,6 +269,42 @@ pub async fn pre_deploy_diff(
             Some(prev.domains.join(", ")),
             Some(current_snap.domains.join(", ")),
         );
+        compare_field(
+            &mut changed_fields,
+            "memory_limit_mb",
+            prev.memory_limit_mb.map(|v| v.to_string()),
+            current_snap.memory_limit_mb.map(|v| v.to_string()),
+        );
+        compare_field(
+            &mut changed_fields,
+            "cpu_limit",
+            prev.cpu_limit.map(|v| v.to_string()),
+            current_snap.cpu_limit.map(|v| v.to_string()),
+        );
+        compare_field(
+            &mut changed_fields,
+            "pids_limit",
+            prev.pids_limit.map(|v| v.to_string()),
+            current_snap.pids_limit.map(|v| v.to_string()),
+        );
+        compare_field(
+            &mut changed_fields,
+            "volumes",
+            Some(prev.volumes.join(", ")),
+            Some(current_snap.volumes.join(", ")),
+        );
+        compare_field(
+            &mut changed_fields,
+            "base_dir",
+            prev.base_dir,
+            current_snap.base_dir,
+        );
+        compare_field(
+            &mut changed_fields,
+            "watch_paths",
+            Some(prev.watch_paths.join(", ")),
+            Some(current_snap.watch_paths.join(", ")),
+        );
     }
 
     let prev_set: BTreeSet<String> = active.env_keys.into_iter().collect();
@@ -216,6 +338,231 @@ fn compare_field(
             current,
         });
     }
+}
+
+#[derive(Debug, Serialize)]
+pub struct ApplicationVolumesResponse {
+    pub volumes: Vec<ApplicationVolumeRecord>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpsertVolumeRequest {
+    pub kind: VolumeMountKind,
+    pub name: String,
+    pub host_path: Option<String>,
+    pub mount_path: String,
+    pub file_content: Option<String>,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+pub async fn list_volumes(
+    AuthUser(sess): AuthUser,
+    Path(app_id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<Json<ApplicationVolumesResponse>, ApiErr> {
+    let _app = state
+        .repo
+        .get_application(sess.workspace.id, app_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
+    let volumes = state
+        .repo
+        .list_application_volumes(sess.workspace.id, app_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(ApplicationVolumesResponse { volumes }))
+}
+
+pub async fn upsert_volume(
+    AuthUser(sess): AuthUser,
+    Path(app_id): Path<Uuid>,
+    State(state): State<AppState>,
+    Json(body): Json<UpsertVolumeRequest>,
+) -> Result<Json<ApplicationVolumeRecord>, ApiErr> {
+    let _app = state
+        .repo
+        .get_application(sess.workspace.id, app_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
+
+    let name = body.name.trim().to_string();
+    if name.is_empty() {
+        return Err(err_json(StatusCode::BAD_REQUEST, "Volume name is required"));
+    }
+    let mount_path = body.mount_path.trim().to_string();
+    if !mount_path.starts_with('/') || mount_path.contains("..") {
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            "mount_path must be an absolute path inside the container without '..'",
+        ));
+    }
+
+    let host_path = match body.kind {
+        VolumeMountKind::Bind => {
+            let hp = body
+                .host_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    err_json(
+                        StatusCode::BAD_REQUEST,
+                        "host_path is required for bind mounts",
+                    )
+                })?;
+            if !hp.starts_with('/') && !hp.contains(':') {
+                return Err(err_json(
+                    StatusCode::BAD_REQUEST,
+                    "host_path must be an absolute path on the host",
+                ));
+            }
+            Some(hp.to_string())
+        }
+        _ => None,
+    };
+
+    let file_content = match body.kind {
+        VolumeMountKind::File => Some(body.file_content.unwrap_or_default()),
+        _ => None,
+    };
+
+    let saved = state
+        .repo
+        .upsert_application_volume(
+            sess.workspace.id,
+            app_id,
+            body.kind,
+            name,
+            host_path,
+            mount_path,
+            file_content,
+            body.read_only,
+        )
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    Ok(Json(saved))
+}
+
+pub async fn delete_volume(
+    AuthUser(sess): AuthUser,
+    Path((app_id, volume_id)): Path<(Uuid, Uuid)>,
+    State(state): State<AppState>,
+) -> Result<StatusCode, ApiErr> {
+    let deleted = state
+        .repo
+        .delete_application_volume(sess.workspace.id, app_id, volume_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    if !deleted {
+        return Err(err_json(StatusCode::NOT_FOUND, "Volume mount not found"));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize)]
+pub struct ServiceLinksResponse {
+    pub links: Vec<ApplicationServiceLinkRecord>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateServiceLinkRequest {
+    pub service_id: Uuid,
+    pub env_var_key: Option<String>,
+}
+
+fn default_env_key_for_service(kind: ManagedServiceKind) -> &'static str {
+    match kind {
+        ManagedServiceKind::Postgres => "DATABASE_URL",
+        ManagedServiceKind::Redis => "REDIS_URL",
+        ManagedServiceKind::Seaweedfs => "S3_ENDPOINT",
+    }
+}
+
+pub async fn list_service_links(
+    AuthUser(sess): AuthUser,
+    Path(app_id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<Json<ServiceLinksResponse>, ApiErr> {
+    let _app = state
+        .repo
+        .get_application(sess.workspace.id, app_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
+    let links = state
+        .ops
+        .list_service_links(sess.workspace.id, app_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(ServiceLinksResponse { links }))
+}
+
+pub async fn create_service_link(
+    AuthUser(sess): AuthUser,
+    Path(app_id): Path<Uuid>,
+    State(state): State<AppState>,
+    Json(body): Json<CreateServiceLinkRequest>,
+) -> Result<Json<ApplicationServiceLinkRecord>, ApiErr> {
+    let _app = state
+        .repo
+        .get_application(sess.workspace.id, app_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
+
+    let svc = state
+        .ops
+        .get_service_with_secrets(sess.workspace.id, body.service_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Managed service not found"))?;
+
+    let env_key = body
+        .env_var_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| default_env_key_for_service(svc.record.kind).to_string());
+
+    if !env_key
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            "env_var_key must contain only ASCII letters, digits, or underscores",
+        ));
+    }
+
+    let link = state
+        .ops
+        .upsert_service_link(sess.workspace.id, app_id, body.service_id, env_key)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Managed service not found"))?;
+
+    Ok(Json(link))
+}
+
+pub async fn delete_service_link(
+    AuthUser(sess): AuthUser,
+    Path((app_id, service_id)): Path<(Uuid, Uuid)>,
+    State(state): State<AppState>,
+) -> Result<StatusCode, ApiErr> {
+    let deleted = state
+        .ops
+        .delete_service_link(sess.workspace.id, app_id, service_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    if !deleted {
+        return Err(err_json(StatusCode::NOT_FOUND, "Service link not found"));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn rollback_deployment(

@@ -368,7 +368,7 @@ export function LoginForm({
                     setNotice(null)
                     setMode("forgot")
                   }}
-                  className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                  className="-my-1 inline-flex min-h-8 items-center text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
                 >
                   Forgot password?
                 </button>
@@ -448,7 +448,7 @@ export function LoginForm({
                       setNotice(null)
                       setMode("invite")
                     }}
-                    className="underline underline-offset-4 hover:text-foreground"
+                    className="-my-1 inline-flex min-h-8 items-center underline underline-offset-4 hover:text-foreground"
                   >
                     Sign up
                   </button>
@@ -463,7 +463,7 @@ export function LoginForm({
                       setNotice(null)
                       setMode("login")
                     }}
-                    className="underline underline-offset-4 hover:text-foreground"
+                    className="-my-1 inline-flex min-h-8 items-center underline underline-offset-4 hover:text-foreground"
                   >
                     Sign in
                   </button>

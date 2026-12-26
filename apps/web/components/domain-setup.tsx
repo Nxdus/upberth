@@ -155,21 +155,27 @@ function IpCell({
     <div className="flex items-center gap-1.5">
       <button
         type="button"
-        title="Click to copy · double-click to edit"
+        title="Click to copy server IP"
         onClick={() => {
           void navigator.clipboard.writeText(value)
           setCopied(true)
           window.setTimeout(() => setCopied(false), 1200)
         }}
-        onDoubleClick={startEdit}
         className="group inline-flex items-center gap-1.5 font-mono text-xs hover:text-foreground"
       >
         <span className={detecting ? "animate-pulse" : undefined}>{value}</span>
         {copied ? (
           <CheckIcon className="size-3 text-[var(--status-success)]" />
         ) : (
-          <CopyIcon className="size-3 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+          <CopyIcon className="size-3 text-muted-foreground opacity-60 transition-opacity group-hover:opacity-100" />
         )}
+      </button>
+      <button
+        type="button"
+        onClick={startEdit}
+        className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        Edit
       </button>
     </div>
   )
@@ -577,7 +583,7 @@ export function DomainSetup({
             <Field>
               <FieldLabel htmlFor="domain-panel">
                 Upberth panel{" "}
-                <Badge variant="outline" className="text-[10px] font-normal">
+                <Badge variant="outline" className="text-xs font-normal">
                   Recommended
                 </Badge>
               </FieldLabel>
@@ -638,7 +644,7 @@ export function DomainSetup({
                         <TableCell>
                           <Badge
                             variant="outline"
-                            className="font-mono text-[10px]"
+                            className="font-mono text-xs"
                           >
                             {recordType}
                           </Badge>
@@ -663,7 +669,7 @@ export function DomainSetup({
                 </Table>
               </div>
 
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Using Cloudflare? Use DNS only (grey cloud) for Auto-HTTPS, or
                 Proxied (orange cloud) with Full (strict) and an Origin CA
                 certificate below. Double-click the IP to change it.
@@ -715,12 +721,12 @@ export function DomainSetup({
             )}
           </div>
           {!connectEnabled ? (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
             Upberth&apos;s Domain Connect service is unavailable. You can set up
             DNS using a zone file.
             </p>
           ) : dnsRows.length === 0 || !ip || (!onboarding && dirty) ? (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {onboarding
                 ? "Enter a domain and server IP to connect to Cloudflare."
                 : "Save a domain and server IP before connecting to Cloudflare."}
@@ -737,7 +743,7 @@ export function DomainSetup({
                 </span>
                 <Badge
                   variant={originCertConfigured ? "default" : "outline"}
-                  className="text-[10px] font-normal"
+                  className="text-xs font-normal"
                 >
                   {originCertConfigured ? "Configured" : "Not configured"}
                 </Badge>
@@ -756,7 +762,7 @@ export function DomainSetup({
               )}
             </div>
 
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Create a 15-year cert in Cloudflare → SSL/TLS → Origin Server,
               set encryption mode to Full (strict), and keep DNS records Proxied
               (orange cloud). The private key is encrypted at rest and never
@@ -764,7 +770,7 @@ export function DomainSetup({
             </p>
 
             {originCertConfigured && originCertFingerprint && (
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span>SHA-256:</span>
                 <span className="font-mono text-foreground">
                   {originCertFingerprint.slice(0, 16)}…
@@ -810,7 +816,7 @@ export function DomainSetup({
                       ? "Paste new certificate PEM to replace…"
                       : "-----BEGIN CERTIFICATE-----"
                   }
-                  className="w-full rounded-none border border-input bg-transparent px-2.5 py-2 font-mono text-[11px] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50"
+                  className="w-full rounded-none border border-input bg-transparent px-2.5 py-2 font-mono text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
                   value={originCertPem}
                   onChange={(e) => {
                     setOriginCertPem(e.target.value)
@@ -832,7 +838,7 @@ export function DomainSetup({
                       ? "Paste new private key PEM to replace…"
                       : "-----BEGIN PRIVATE KEY-----"
                   }
-                  className="w-full rounded-none border border-input bg-transparent px-2.5 py-2 font-mono text-[11px] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50"
+                  className="w-full rounded-none border border-input bg-transparent px-2.5 py-2 font-mono text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
                   value={originKeyPem}
                   onChange={(e) => {
                     setOriginKeyPem(e.target.value)

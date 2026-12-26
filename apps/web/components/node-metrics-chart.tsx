@@ -746,7 +746,7 @@ export function NodeMetricsGrid({
 
           {latestSensors.length > 0 && (
             <div className="border-t pt-2.5">
-              <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
+              <div className="mb-1.5 text-xs font-medium text-muted-foreground">
                 Sensors ({latestSensors.length})
               </div>
               <div className="grid max-h-32 grid-cols-1 gap-1 overflow-y-auto pr-1 sm:grid-cols-2">

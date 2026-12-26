@@ -174,6 +174,10 @@ pub async fn create_service(
             username,
             password,
             database_name,
+            docker_network: Some(upberth_protocol::docker_network_name(
+                sess.workspace.id,
+                body.project_id,
+            )),
         }));
         if state.send_to_node(node_id, cmd).await.is_err() {
             let _ = state.ops.update_service_status(id, "failed").await;
@@ -194,7 +198,7 @@ pub struct ServiceConnectionResponse {
     pub host_port: u16,
 }
 
-fn build_service_uris(
+pub(crate) fn build_service_uris(
     kind: ManagedServiceKind,
     username: &str,
     password: &str,
@@ -393,6 +397,10 @@ pub async fn service_container_action(
             username: svc.record.username.clone(),
             password,
             database_name: svc.record.database_name.clone(),
+            docker_network: Some(upberth_protocol::docker_network_name(
+                sess.workspace.id,
+                svc.record.project_id,
+            )),
         }));
         state
             .send_to_node(node_id, cmd)

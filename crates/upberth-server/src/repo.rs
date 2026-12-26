@@ -3,13 +3,16 @@ use std::{collections::HashMap, sync::Arc};
 use chrono::{DateTime, Duration, Utc};
 use sqlx::{PgPool, Row};
 use tokio::sync::RwLock;
-use upberth_protocol::{BuildStrategy, DeploymentPhase, LogStream, RouteExposureMode};
+use upberth_protocol::{
+    BuildStrategy, DeploymentPhase, LogStream, RouteExposureMode, VolumeMountKind,
+};
 use uuid::Uuid;
 
 use crate::models::{
-    ApplicationRecord, AuthenticatedSession, DeploymentLogRecord, DeploymentRecord, EncryptedSecret,
-    EnrolledNode, EnvVarRow, PreviewDeploymentRecord, ProjectRecord, ReleaseConfigSnapshot,
-    RouteRecord, UserAuthRecord, UserSummary, WorkspaceSummary,
+    ApplicationRecord, ApplicationVolumeRecord, AuthenticatedSession, DeploymentLogRecord,
+    DeploymentRecord, EncryptedSecret, EnrolledNode, EnvVarRow, PreviewDeploymentRecord,
+    ProjectRecord, ReleaseConfigSnapshot, RouteRecord, UserAuthRecord, UserSummary,
+    WorkspaceSummary,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +45,7 @@ struct MemoryStore {
     nodes: HashMap<Uuid, MemoryNode>,
     projects: Vec<ProjectRecord>,
     applications: HashMap<Uuid, MemoryApplication>,
+    volumes: HashMap<Uuid, Vec<ApplicationVolumeRecord>>,
     env_vars: HashMap<Uuid, Vec<EnvVarRow>>,
     routes: HashMap<Uuid, RouteRecord>,
     deployments: HashMap<Uuid, DeploymentRecord>,
@@ -1799,7 +1803,8 @@ impl Repository {
                             a.image, a.dockerfile_path, a.compose_path, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
-                            a.active_deployment_id, a.created_at
+                            a.active_deployment_id, a.memory_limit_mb, a.cpu_limit, a.pids_limit,
+                            a.base_dir, a.watch_paths, a.created_at
                      FROM applications a
                      JOIN environments e ON e.id = a.environment_id
                      WHERE a.workspace_id = $1
@@ -1840,7 +1845,8 @@ impl Repository {
                             a.image, a.dockerfile_path, a.compose_path, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
-                            a.active_deployment_id, a.created_at
+                            a.active_deployment_id, a.memory_limit_mb, a.cpu_limit, a.pids_limit,
+                            a.base_dir, a.watch_paths, a.created_at
                      FROM applications a
                      JOIN environments e ON e.id = a.environment_id
                      WHERE a.workspace_id = $1 AND a.id = $2",
@@ -1878,7 +1884,8 @@ impl Repository {
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
                             a.webhook_secret_ciphertext, a.webhook_secret_nonce,
-                            a.active_deployment_id, a.created_at
+                            a.active_deployment_id, a.memory_limit_mb, a.cpu_limit, a.pids_limit,
+                            a.base_dir, a.watch_paths, a.created_at
                      FROM applications a
                      JOIN environments e ON e.id = a.environment_id
                      WHERE a.id = $1",
@@ -1968,6 +1975,11 @@ impl Repository {
                     pr_previews_enabled: false,
                     preview_base_domain: None,
                     active_deployment_id: None,
+                    memory_limit_mb: None,
+                    cpu_limit: None,
+                    pids_limit: None,
+                    base_dir: None,
+                    watch_paths: Vec::new(),
                     created_at: row.get("created_at"),
                 })
             }
@@ -1995,6 +2007,11 @@ impl Repository {
                     pr_previews_enabled: false,
                     preview_base_domain: None,
                     active_deployment_id: None,
+                    memory_limit_mb: None,
+                    cpu_limit: None,
+                    pids_limit: None,
+                    base_dir: None,
+                    watch_paths: Vec::new(),
                     created_at: Utc::now(),
                 };
                 mem.write().await.applications.insert(
@@ -2020,6 +2037,11 @@ impl Repository {
         healthcheck_path: Option<String>,
         pr_previews_enabled: Option<bool>,
         preview_base_domain: Option<Option<String>>,
+        memory_limit_mb: Option<Option<i32>>,
+        cpu_limit: Option<Option<f32>>,
+        pids_limit: Option<Option<i32>>,
+        base_dir: Option<Option<String>>,
+        watch_paths: Option<Vec<String>>,
     ) -> Result<Option<ApplicationRecord>, String> {
         match &self.backend {
             Backend::Postgres(pool) => {
@@ -2045,12 +2067,29 @@ impl Repository {
                 if let Some(dom) = preview_base_domain {
                     app.preview_base_domain = dom;
                 }
+                if let Some(mem) = memory_limit_mb {
+                    app.memory_limit_mb = mem;
+                }
+                if let Some(cpu) = cpu_limit {
+                    app.cpu_limit = cpu;
+                }
+                if let Some(pids) = pids_limit {
+                    app.pids_limit = pids;
+                }
+                if let Some(bd) = base_dir {
+                    app.base_dir = bd;
+                }
+                if let Some(wp) = watch_paths {
+                    app.watch_paths = wp;
+                }
 
                 sqlx::query(
                     "UPDATE applications
                      SET node_id = $3, git_branch = $4, container_port = $5,
                          healthcheck_path = $6, pr_previews_enabled = $7,
-                         preview_base_domain = $8, updated_at = now()
+                         preview_base_domain = $8, memory_limit_mb = $9,
+                         cpu_limit = $10, pids_limit = $11, base_dir = $12,
+                         watch_paths = $13, updated_at = now()
                      WHERE workspace_id = $1 AND id = $2",
                 )
                 .bind(workspace_id)
@@ -2061,6 +2100,11 @@ impl Repository {
                 .bind(&app.healthcheck_path)
                 .bind(app.pr_previews_enabled)
                 .bind(&app.preview_base_domain)
+                .bind(app.memory_limit_mb)
+                .bind(app.cpu_limit)
+                .bind(app.pids_limit)
+                .bind(&app.base_dir)
+                .bind(&app.watch_paths)
                 .execute(pool)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -2093,7 +2137,200 @@ impl Repository {
                 if let Some(dom) = preview_base_domain {
                     entry.record.preview_base_domain = dom;
                 }
+                if let Some(m) = memory_limit_mb {
+                    entry.record.memory_limit_mb = m;
+                }
+                if let Some(c) = cpu_limit {
+                    entry.record.cpu_limit = c;
+                }
+                if let Some(p) = pids_limit {
+                    entry.record.pids_limit = p;
+                }
+                if let Some(bd) = base_dir {
+                    entry.record.base_dir = bd;
+                }
+                if let Some(wp) = watch_paths {
+                    entry.record.watch_paths = wp;
+                }
                 Ok(Some(entry.record.clone()))
+            }
+        }
+    }
+
+    pub async fn list_application_volumes(
+        &self,
+        workspace_id: Uuid,
+        app_id: Uuid,
+    ) -> Result<Vec<ApplicationVolumeRecord>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, application_id, kind, name, host_path,
+                            mount_path, file_content, read_only, created_at, updated_at
+                     FROM application_volumes
+                     WHERE workspace_id = $1 AND application_id = $2
+                     ORDER BY mount_path ASC",
+                )
+                .bind(workspace_id)
+                .bind(app_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(rows
+                    .into_iter()
+                    .map(|r| {
+                        let kind_str: String = r.get("kind");
+                        ApplicationVolumeRecord {
+                            id: r.get("id"),
+                            workspace_id: r.get("workspace_id"),
+                            application_id: r.get("application_id"),
+                            kind: VolumeMountKind::parse(&kind_str)
+                                .unwrap_or(VolumeMountKind::Volume),
+                            name: r.get("name"),
+                            host_path: r.get("host_path"),
+                            mount_path: r.get("mount_path"),
+                            file_content: r.get("file_content"),
+                            read_only: r.get("read_only"),
+                            created_at: r.get("created_at"),
+                            updated_at: r.get("updated_at"),
+                        }
+                    })
+                    .collect())
+            }
+            Backend::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<ApplicationVolumeRecord> = guard
+                    .volumes
+                    .get(&app_id)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|v| v.workspace_id == workspace_id)
+                    .collect();
+                list.sort_by(|a, b| a.mount_path.cmp(&b.mount_path));
+                Ok(list)
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_application_volume(
+        &self,
+        workspace_id: Uuid,
+        app_id: Uuid,
+        kind: VolumeMountKind,
+        name: String,
+        host_path: Option<String>,
+        mount_path: String,
+        file_content: Option<String>,
+        read_only: bool,
+    ) -> Result<ApplicationVolumeRecord, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let r = sqlx::query(
+                    "INSERT INTO application_volumes
+                        (workspace_id, application_id, kind, name, host_path, mount_path, file_content, read_only)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                     ON CONFLICT (application_id, mount_path)
+                     DO UPDATE SET
+                        kind = EXCLUDED.kind,
+                        name = EXCLUDED.name,
+                        host_path = EXCLUDED.host_path,
+                        file_content = EXCLUDED.file_content,
+                        read_only = EXCLUDED.read_only,
+                        updated_at = now()
+                     RETURNING id, workspace_id, application_id, kind, name, host_path,
+                               mount_path, file_content, read_only, created_at, updated_at",
+                )
+                .bind(workspace_id)
+                .bind(app_id)
+                .bind(kind.as_str())
+                .bind(&name)
+                .bind(&host_path)
+                .bind(&mount_path)
+                .bind(&file_content)
+                .bind(read_only)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                let kind_str: String = r.get("kind");
+                Ok(ApplicationVolumeRecord {
+                    id: r.get("id"),
+                    workspace_id: r.get("workspace_id"),
+                    application_id: r.get("application_id"),
+                    kind: VolumeMountKind::parse(&kind_str).unwrap_or(kind),
+                    name: r.get("name"),
+                    host_path: r.get("host_path"),
+                    mount_path: r.get("mount_path"),
+                    file_content: r.get("file_content"),
+                    read_only: r.get("read_only"),
+                    created_at: r.get("created_at"),
+                    updated_at: r.get("updated_at"),
+                })
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let now = Utc::now();
+                let list = guard.volumes.entry(app_id).or_default();
+                if let Some(existing) = list
+                    .iter_mut()
+                    .find(|v| v.workspace_id == workspace_id && v.mount_path == mount_path)
+                {
+                    existing.kind = kind;
+                    existing.name = name;
+                    existing.host_path = host_path;
+                    existing.file_content = file_content;
+                    existing.read_only = read_only;
+                    existing.updated_at = now;
+                    return Ok(existing.clone());
+                }
+                let rec = ApplicationVolumeRecord {
+                    id: Uuid::new_v4(),
+                    workspace_id,
+                    application_id: app_id,
+                    kind,
+                    name,
+                    host_path,
+                    mount_path,
+                    file_content,
+                    read_only,
+                    created_at: now,
+                    updated_at: now,
+                };
+                list.push(rec.clone());
+                Ok(rec)
+            }
+        }
+    }
+
+    pub async fn delete_application_volume(
+        &self,
+        workspace_id: Uuid,
+        app_id: Uuid,
+        volume_id: Uuid,
+    ) -> Result<bool, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let res = sqlx::query(
+                    "DELETE FROM application_volumes
+                     WHERE workspace_id = $1 AND application_id = $2 AND id = $3",
+                )
+                .bind(workspace_id)
+                .bind(app_id)
+                .bind(volume_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                Ok(res.rows_affected() > 0)
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let Some(list) = guard.volumes.get_mut(&app_id) else {
+                    return Ok(false);
+                };
+                let before = list.len();
+                list.retain(|v| !(v.workspace_id == workspace_id && v.id == volume_id));
+                Ok(list.len() < before)
             }
         }
     }
@@ -2274,6 +2511,87 @@ impl Repository {
                 };
                 list.push(row.clone());
                 Ok(row)
+            }
+        }
+    }
+
+    pub async fn upsert_env_vars_bulk(
+        &self,
+        workspace_id: Uuid,
+        app_id: Uuid,
+        items: Vec<(String, EncryptedSecret, bool, bool)>,
+    ) -> Result<Vec<EnvVarRow>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+                let mut rows = Vec::with_capacity(items.len());
+                for (key, secret, is_build_time, is_secret) in items {
+                    let row = sqlx::query(
+                        "INSERT INTO env_variables
+                            (workspace_id, application_id, key, ciphertext, nonce, is_build_time, is_secret)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7)
+                         ON CONFLICT (application_id, key) DO UPDATE
+                         SET ciphertext = EXCLUDED.ciphertext,
+                             nonce = EXCLUDED.nonce,
+                             is_build_time = EXCLUDED.is_build_time,
+                             is_secret = EXCLUDED.is_secret,
+                             updated_at = now()
+                         RETURNING id, updated_at",
+                    )
+                    .bind(workspace_id)
+                    .bind(app_id)
+                    .bind(&key)
+                    .bind(&secret.ciphertext)
+                    .bind(&secret.nonce)
+                    .bind(is_build_time)
+                    .bind(is_secret)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+
+                    rows.push(EnvVarRow {
+                        id: row.get("id"),
+                        application_id: app_id,
+                        key,
+                        ciphertext: secret.ciphertext,
+                        nonce: secret.nonce,
+                        is_build_time,
+                        is_secret,
+                        updated_at: row.get("updated_at"),
+                    });
+                }
+                tx.commit().await.map_err(|e| e.to_string())?;
+                Ok(rows)
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let list = guard.env_vars.entry(app_id).or_default();
+                let now = Utc::now();
+                let mut rows = Vec::with_capacity(items.len());
+                for (key, secret, is_build_time, is_secret) in items {
+                    if let Some(existing) = list.iter_mut().find(|v| v.key == key) {
+                        existing.ciphertext = secret.ciphertext;
+                        existing.nonce = secret.nonce;
+                        existing.is_build_time = is_build_time;
+                        existing.is_secret = is_secret;
+                        existing.updated_at = now;
+                        rows.push(existing.clone());
+                    } else {
+                        let row = EnvVarRow {
+                            id: Uuid::new_v4(),
+                            application_id: app_id,
+                            key,
+                            ciphertext: secret.ciphertext,
+                            nonce: secret.nonce,
+                            is_build_time,
+                            is_secret,
+                            updated_at: now,
+                        };
+                        list.push(row.clone());
+                        rows.push(row);
+                    }
+                }
+                Ok(rows)
             }
         }
     }
@@ -3181,6 +3499,11 @@ fn row_to_application(r: sqlx::postgres::PgRow) -> ApplicationRecord {
         pr_previews_enabled: r.get("pr_previews_enabled"),
         preview_base_domain: r.get("preview_base_domain"),
         active_deployment_id: r.get("active_deployment_id"),
+        memory_limit_mb: r.get("memory_limit_mb"),
+        cpu_limit: r.get("cpu_limit"),
+        pids_limit: r.get("pids_limit"),
+        base_dir: r.get("base_dir"),
+        watch_paths: r.get("watch_paths"),
         created_at: r.get("created_at"),
     }
 }

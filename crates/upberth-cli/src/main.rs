@@ -1,7 +1,15 @@
-use std::{env, path::Path};
+use std::{
+    env,
+    io::{self, Write},
+    path::Path,
+    time::Duration,
+};
 
+use futures_util::{SinkExt, StreamExt};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
@@ -9,9 +17,33 @@ enum Command {
     Whoami,
     Nodes,
     Apps,
-    Deploy { app_id: String },
-    Rollback { app_id: String, deployment_id: String },
-    Logs { deployment_id: String },
+    Deploy {
+        app_id: String,
+        wait: bool,
+    },
+    Rollback {
+        app_id: String,
+        deployment_id: String,
+    },
+    Logs {
+        deployment_id: String,
+        follow: bool,
+    },
+    Exec {
+        app_id: String,
+        service: Option<String>,
+        shell: String,
+    },
+    EnvPull {
+        app_id: String,
+        out: Option<String>,
+    },
+    EnvPush {
+        app_id: String,
+        file: String,
+        build_time: bool,
+        is_secret: bool,
+    },
     SelfUpdate {
         check_only: bool,
         version: Option<String>,
@@ -19,8 +51,12 @@ enum Command {
     },
     UpdateCheck,
     UpdateStatus,
-    UpdateHead { version: Option<String> },
-    UpdateAgents { version: Option<String> },
+    UpdateHead {
+        version: Option<String>,
+    },
+    UpdateAgents {
+        version: Option<String>,
+    },
     Help,
 }
 
@@ -43,9 +79,11 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String
         Some("deploy") => {
             let app_id = items
                 .get(1)
+                .filter(|s| !s.starts_with('-'))
                 .cloned()
-                .ok_or_else(|| "Usage: upberth deploy <app_id>".to_string())?;
-            Ok(Command::Deploy { app_id })
+                .ok_or_else(|| "Usage: upberth deploy <app_id> [--wait]".to_string())?;
+            let wait = items.iter().any(|s| s == "--wait" || s == "-w");
+            Ok(Command::Deploy { app_id, wait })
         }
         Some("rollback") => {
             let app_id = items
@@ -64,10 +102,67 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Command, String
         Some("logs") => {
             let deployment_id = items
                 .get(1)
+                .filter(|s| !s.starts_with('-'))
                 .cloned()
-                .ok_or_else(|| "Usage: upberth logs <deployment_id>".to_string())?;
-            Ok(Command::Logs { deployment_id })
+                .ok_or_else(|| "Usage: upberth logs <deployment_id> [-f|--follow]".to_string())?;
+            let follow = items.iter().any(|s| s == "-f" || s == "--follow");
+            Ok(Command::Logs {
+                deployment_id,
+                follow,
+            })
         }
+        Some("exec") => {
+            let app_id = items
+                .get(1)
+                .filter(|s| !s.starts_with('-'))
+                .cloned()
+                .ok_or_else(|| {
+                    "Usage: upberth exec <app_id> [--service <name>] [--shell <sh>]".to_string()
+                })?;
+            let service = parse_flag_value(&items, "--service");
+            let shell =
+                parse_flag_value(&items, "--shell").unwrap_or_else(|| "/bin/sh".to_string());
+            Ok(Command::Exec {
+                app_id,
+                service,
+                shell,
+            })
+        }
+        Some("env") => match items.get(1).map(String::as_str) {
+            Some("pull") => {
+                let app_id = items
+                    .get(2)
+                    .filter(|s| !s.starts_with('-'))
+                    .cloned()
+                    .ok_or_else(|| "Usage: upberth env pull <app_id> [--out <file>]".to_string())?;
+                let out = parse_flag_value(&items, "--out");
+                Ok(Command::EnvPull { app_id, out })
+            }
+            Some("push") => {
+                let app_id = items
+                    .get(2)
+                    .filter(|s| !s.starts_with('-'))
+                    .cloned()
+                    .ok_or_else(|| {
+                        "Usage: upberth env push <app_id> [--file .env] [--build-time] [--plain]"
+                            .to_string()
+                    })?;
+                let file =
+                    parse_flag_value(&items, "--file").unwrap_or_else(|| ".env".to_string());
+                let build_time = items.iter().any(|s| s == "--build-time");
+                let is_secret = !items.iter().any(|s| s == "--plain");
+                Ok(Command::EnvPush {
+                    app_id,
+                    file,
+                    build_time,
+                    is_secret,
+                })
+            }
+            Some(other) => Err(format!(
+                "Unknown env subcommand `{other}`. Expected pull | push."
+            )),
+            None => Err("Usage: upberth env <pull|push> <app_id> [options]".to_string()),
+        },
         Some("self-update") => {
             let check_only = items.iter().any(|s| s == "--check");
             let version = parse_flag_value(&items, "--version");
@@ -110,9 +205,12 @@ fn print_help() {
          \twhoami                                 Show version and connected agents\n\
          \tnodes                                  List workspace nodes\n\
          \tapps                                   List workspace applications\n\
-         \tdeploy <app_id>                        Trigger a deployment\n\
+         \tdeploy <app_id> [--wait]               Trigger a deployment (and stream until done)\n\
          \trollback <app_id> <deployment_id>      Roll back to a retained release\n\
-         \tlogs <deployment_id>                   Fetch deployment logs\n\
+         \tlogs <deployment_id> [-f|--follow]     Fetch or stream deployment logs\n\
+         \texec <app_id> [--service S] [--shell]  Open an interactive shell inside a container\n\
+         \tenv pull <app_id> [--out .env]         Export decrypted env vars to stdout or file\n\
+         \tenv push <app_id> [--file .env] [...]  Bulk upload env vars (--build-time, --plain)\n\
          \tself-update [--check] [--version vX]   Update the `upberth` CLI binary\n\
          \tupdate status                          Show Head & Agent update status\n\
          \tupdate check                           Check GitHub Releases for a newer version\n\
@@ -293,6 +391,352 @@ async fn run_self_update(
     Ok(())
 }
 
+fn parse_dotenv(contents: &str) -> Result<Vec<(String, String)>, String> {
+    let mut items = Vec::new();
+    for (idx, raw_line) in contents.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").map(str::trim).unwrap_or(line);
+        let Some((key_raw, val_raw)) = line.split_once('=') else {
+            return Err(format!("Invalid .env line {}: expected KEY=value", idx + 1));
+        };
+        let key = key_raw.trim();
+        if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(format!("Invalid env key `{key}` on line {}", idx + 1));
+        }
+        let val_trimmed = val_raw.trim();
+        let value = if val_trimmed.len() >= 2
+            && ((val_trimmed.starts_with('"') && val_trimmed.ends_with('"'))
+                || (val_trimmed.starts_with('\'') && val_trimmed.ends_with('\'')))
+        {
+            val_trimmed[1..val_trimmed.len() - 1].to_string()
+        } else {
+            val_trimmed.to_string()
+        };
+        items.push((key.to_string(), value));
+    }
+    Ok(items)
+}
+
+fn format_dotenv_value(value: &str) -> String {
+    if value.is_empty()
+        || value
+            .chars()
+            .any(|c| c.is_whitespace() || c == '#' || c == '"' || c == '\'' || c == '=')
+    {
+        format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        value.to_string()
+    }
+}
+
+fn build_ws_url_for_base(base_url: &str, app_id: &str, ticket: &str, shell: &str) -> String {
+    let ws_base = base_url
+        .trim_end_matches('/')
+        .replace("https://", "wss://")
+        .replace("http://", "ws://");
+    let encoded_shell = shell.replace('/', "%2F");
+    format!("{ws_base}/api/v1/applications/{app_id}/terminal/ws?ticket={ticket}&shell={encoded_shell}")
+}
+
+fn apply_auth(req: reqwest::RequestBuilder, api_key: Option<&str>) -> reqwest::RequestBuilder {
+    match api_key {
+        Some(key) => req.bearer_auth(key),
+        None => req,
+    }
+}
+
+fn print_sse_log_line(data: &str) {
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
+        let stream = val
+            .get("stream")
+            .and_then(|v| v.as_str())
+            .unwrap_or("system");
+        let line = val.get("line").and_then(|v| v.as_str()).unwrap_or(data);
+        if stream == "stderr" {
+            eprintln!("[err] {line}");
+        } else {
+            println!("{line}");
+        }
+    } else {
+        println!("{data}");
+    }
+}
+
+async fn stream_deployment_logs(
+    client: &reqwest::Client,
+    base_url: &str,
+    api_key: Option<&str>,
+    deployment_id: &str,
+) -> Result<(), String> {
+    let url = format!("{base_url}/api/v1/deployments/{deployment_id}/logs/stream");
+    let mut resp = apply_auth(client.get(&url), api_key)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .map_err(|e| format!("Failed opening log stream: {e}"))?;
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Log stream failed: {body}"));
+    }
+
+    let mut buffer = String::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Log stream interrupted: {e}"))?
+    {
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = buffer.find('\n') {
+            let line = buffer[..pos].trim_end_matches('\r').to_string();
+            buffer.drain(..=pos);
+            if let Some(data) = line.strip_prefix("data:") {
+                let trimmed = data.trim();
+                if !trimmed.is_empty() && trimmed != "keep-alive" {
+                    print_sse_log_line(trimmed);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn run_deploy_wait(
+    client: &reqwest::Client,
+    base_url: &str,
+    api_key: Option<&str>,
+    app_id: &str,
+) -> Result<i32, String> {
+    let resp = apply_auth(
+        client.post(format!("{base_url}/api/v1/applications/{app_id}/deploy")),
+        api_key,
+    )
+    .send()
+    .await
+    .map_err(|e| format!("Failed to trigger deploy: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("Deploy request failed (HTTP {status}): {text}"));
+    }
+    let dep: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("Invalid deploy response: {e}"))?;
+    let dep_id = dep
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Deploy response missing `id`".to_string())?
+        .to_string();
+    eprintln!("Deployment {dep_id} started; streaming logs...");
+
+    let stream_client = client.clone();
+    let stream_base = base_url.to_string();
+    let stream_key = api_key.map(ToString::to_string);
+    let stream_dep_id = dep_id.clone();
+    let log_task = tokio::spawn(async move {
+        let _ = stream_deployment_logs(
+            &stream_client,
+            &stream_base,
+            stream_key.as_deref(),
+            &stream_dep_id,
+        )
+        .await;
+    });
+
+    let list_url = format!("{base_url}/api/v1/applications/{app_id}/deployments");
+    let final_phase = loop {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        let Ok(resp) = apply_auth(client.get(&list_url), api_key).send().await else {
+            continue;
+        };
+        let Ok(json) = resp.json::<serde_json::Value>().await else {
+            continue;
+        };
+        let Some(phase) = json
+            .get("deployments")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|d| d.get("id").and_then(|id| id.as_str()) == Some(dep_id.as_str()))
+            })
+            .and_then(|d| d.get("status"))
+            .and_then(|s| s.as_str())
+        else {
+            continue;
+        };
+        if matches!(phase, "running" | "failed" | "rolled_back") {
+            break phase.to_string();
+        }
+    };
+
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    log_task.abort();
+    eprintln!("Deployment {dep_id} finished with status: {final_phase}");
+    Ok(if final_phase == "running" { 0 } else { 1 })
+}
+
+async fn run_exec(
+    client: &reqwest::Client,
+    base_url: &str,
+    api_key: Option<&str>,
+    app_id: &str,
+    service: Option<&str>,
+    shell: &str,
+) -> Result<(), String> {
+    let mut url = format!("{base_url}/api/v1/applications/{app_id}/terminal/ticket");
+    if let Some(svc) = service {
+        url.push_str(&format!("?service={svc}"));
+    }
+    let resp = apply_auth(client.post(&url), api_key)
+        .send()
+        .await
+        .map_err(|e| format!("Failed requesting terminal ticket: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("Ticket request failed (HTTP {status}): {text}"));
+    }
+    let json: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("Invalid ticket payload: {e}"))?;
+    let ticket = json
+        .get("ticket")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Ticket response missing `ticket`".to_string())?;
+    let container = json
+        .get("container_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("container");
+    let ws_url = build_ws_url_for_base(base_url, app_id, ticket, shell);
+
+    eprintln!("Connected to {container} ({shell}). Press Ctrl-C or type `exit` to close.");
+    let (ws_stream, _) = tokio_tungstenite::connect_async(&ws_url)
+        .await
+        .map_err(|e| format!("WebSocket connection failed: {e}"))?;
+    let (mut ws_tx, mut ws_rx) = ws_stream.split();
+
+    let writer = tokio::spawn(async move {
+        let mut stdin = tokio::io::stdin();
+        let mut buf = [0u8; 1024];
+        loop {
+            match stdin.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let data = String::from_utf8_lossy(&buf[..n]).to_string();
+                    if ws_tx.send(WsMessage::Text(data.into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = ws_tx.send(WsMessage::Close(None)).await;
+    });
+
+    let mut stdout = tokio::io::stdout();
+    while let Some(msg) = ws_rx.next().await {
+        match msg {
+            Ok(WsMessage::Text(text)) => {
+                let _ = stdout.write_all(text.as_bytes()).await;
+                let _ = stdout.flush().await;
+            }
+            Ok(WsMessage::Binary(bin)) => {
+                let _ = stdout.write_all(&bin).await;
+                let _ = stdout.flush().await;
+            }
+            Ok(WsMessage::Close(_)) | Err(_) => break,
+            _ => {}
+        }
+    }
+    writer.abort();
+    let _ = io::stdout().flush();
+    Ok(())
+}
+
+async fn run_env_pull(
+    client: &reqwest::Client,
+    base_url: &str,
+    api_key: Option<&str>,
+    app_id: &str,
+    out_path: Option<&str>,
+) -> Result<(), String> {
+    let url = format!("{base_url}/api/v1/applications/{app_id}/env?reveal=true");
+    let resp = apply_auth(client.get(&url), api_key)
+        .send()
+        .await
+        .map_err(|e| format!("Failed fetching env vars: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("env pull failed (HTTP {status}): {text}"));
+    }
+    let json: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("Invalid env response: {e}"))?;
+    let mut lines = Vec::new();
+    if let Some(vars) = json.get("env_vars").and_then(|v| v.as_array()) {
+        for var in vars {
+            let key = var.get("key").and_then(|v| v.as_str()).unwrap_or("");
+            let value = var.get("value").and_then(|v| v.as_str()).unwrap_or("");
+            if !key.is_empty() {
+                lines.push(format!("{key}={}", format_dotenv_value(value)));
+            }
+        }
+    }
+    let output = if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", lines.join("\n"))
+    };
+    if let Some(path) = out_path {
+        std::fs::write(path, output).map_err(|e| format!("Failed writing {path}: {e}"))?;
+        eprintln!("Wrote {} variables to {path}.", lines.len());
+    } else {
+        print!("{output}");
+    }
+    Ok(())
+}
+
+async fn run_env_push(
+    client: &reqwest::Client,
+    base_url: &str,
+    api_key: Option<&str>,
+    app_id: &str,
+    file_path: &str,
+    build_time: bool,
+    is_secret: bool,
+) -> Result<(), String> {
+    let contents = std::fs::read_to_string(file_path)
+        .map_err(|e| format!("Failed reading {file_path}: {e}"))?;
+    let pairs = parse_dotenv(&contents)?;
+    if pairs.is_empty() {
+        eprintln!("No variables found in {file_path}.");
+        return Ok(());
+    }
+    let items: Vec<serde_json::Value> = pairs
+        .iter()
+        .map(|(k, v)| {
+            serde_json::json!({
+                "key": k,
+                "value": v,
+                "is_build_time": build_time,
+                "is_secret": is_secret,
+            })
+        })
+        .collect();
+    let url = format!("{base_url}/api/v1/applications/{app_id}/env/bulk");
+    let resp = apply_auth(client.put(&url), api_key)
+        .json(&serde_json::json!({ "items": items }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed uploading env vars: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("env push failed (HTTP {status}): {text}"));
+    }
+    eprintln!("Pushed {} variables from {file_path}.", pairs.len());
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() {
     let cmd = match parse_args(env::args()) {
@@ -329,76 +773,173 @@ async fn main() {
         .to_string();
     let api_key = env::var("UPBERTH_API_KEY").ok().filter(|s| !s.is_empty());
 
-    let (method, path, body): (reqwest::Method, String, Option<serde_json::Value>) = match cmd {
-        Command::Health => (reqwest::Method::GET, "/health".to_string(), None),
-        Command::Whoami => (reqwest::Method::GET, "/api/v1/system/version".to_string(), None),
-        Command::Nodes => (reqwest::Method::GET, "/api/v1/workspace/nodes".to_string(), None),
-        Command::Apps => (reqwest::Method::GET, "/api/v1/applications".to_string(), None),
-        Command::Deploy { app_id } => (
-            reqwest::Method::POST,
-            format!("/api/v1/applications/{app_id}/deploy"),
-            None,
-        ),
-        Command::Rollback {
-            app_id,
-            deployment_id,
-        } => (
-            reqwest::Method::POST,
-            format!("/api/v1/applications/{app_id}/deployments/{deployment_id}/rollback"),
-            None,
-        ),
-        Command::Logs { deployment_id } => (
-            reqwest::Method::GET,
-            format!("/api/v1/deployments/{deployment_id}/logs"),
-            None,
-        ),
-        Command::UpdateCheck => (
-            reqwest::Method::POST,
-            "/api/v1/system/updates/check".to_string(),
-            None,
-        ),
-        Command::UpdateStatus => (
-            reqwest::Method::GET,
-            "/api/v1/system/updates".to_string(),
-            None,
-        ),
-        Command::UpdateHead { version } => (
-            reqwest::Method::POST,
-            "/api/v1/system/updates/head".to_string(),
-            Some(serde_json::json!({ "target_version": version })),
-        ),
-        Command::UpdateAgents { version } => (
-            reqwest::Method::POST,
-            "/api/v1/system/updates/agents".to_string(),
-            Some(serde_json::json!({ "target_version": version })),
-        ),
-        Command::Help | Command::SelfUpdate { .. } => unreachable!(),
-    };
-
-    let mut req = client.request(method, format!("{base_url}{path}"));
-    if let Some(key) = api_key {
-        req = req.bearer_auth(key);
-    }
-    if let Some(payload) = body {
-        req = req.json(&payload);
-    }
-
-    match req.send().await {
-        Ok(resp) => {
-            let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
-                println!("{}", serde_json::to_string_pretty(&json).unwrap_or(text));
-            } else {
-                println!("{text}");
-            }
-            if !status.is_success() {
-                std::process::exit(1);
+    match cmd {
+        Command::Deploy { app_id, wait: true } => {
+            match run_deploy_wait(&client, &base_url, api_key.as_deref(), &app_id).await {
+                Ok(code) => std::process::exit(code),
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    std::process::exit(1);
+                }
             }
         }
-        Err(err) => {
-            eprintln!("error: failed to reach {base_url}: {err}");
-            std::process::exit(1);
+        Command::Logs {
+            deployment_id,
+            follow: true,
+        } => {
+            if let Err(err) =
+                stream_deployment_logs(&client, &base_url, api_key.as_deref(), &deployment_id).await
+            {
+                eprintln!("error: {err}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        Command::Exec {
+            app_id,
+            service,
+            shell,
+        } => {
+            if let Err(err) = run_exec(
+                &client,
+                &base_url,
+                api_key.as_deref(),
+                &app_id,
+                service.as_deref(),
+                &shell,
+            )
+            .await
+            {
+                eprintln!("error: {err}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        Command::EnvPull { app_id, out } => {
+            if let Err(err) = run_env_pull(
+                &client,
+                &base_url,
+                api_key.as_deref(),
+                &app_id,
+                out.as_deref(),
+            )
+            .await
+            {
+                eprintln!("error: {err}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        Command::EnvPush {
+            app_id,
+            file,
+            build_time,
+            is_secret,
+        } => {
+            if let Err(err) = run_env_push(
+                &client,
+                &base_url,
+                api_key.as_deref(),
+                &app_id,
+                &file,
+                build_time,
+                is_secret,
+            )
+            .await
+            {
+                eprintln!("error: {err}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        other => {
+            let (method, path, body): (reqwest::Method, String, Option<serde_json::Value>) =
+                match other {
+                    Command::Health => (reqwest::Method::GET, "/health".to_string(), None),
+                    Command::Whoami => (
+                        reqwest::Method::GET,
+                        "/api/v1/system/version".to_string(),
+                        None,
+                    ),
+                    Command::Nodes => (
+                        reqwest::Method::GET,
+                        "/api/v1/workspace/nodes".to_string(),
+                        None,
+                    ),
+                    Command::Apps => (
+                        reqwest::Method::GET,
+                        "/api/v1/applications".to_string(),
+                        None,
+                    ),
+                    Command::Deploy { app_id, .. } => (
+                        reqwest::Method::POST,
+                        format!("/api/v1/applications/{app_id}/deploy"),
+                        None,
+                    ),
+                    Command::Rollback {
+                        app_id,
+                        deployment_id,
+                    } => (
+                        reqwest::Method::POST,
+                        format!(
+                            "/api/v1/applications/{app_id}/deployments/{deployment_id}/rollback"
+                        ),
+                        None,
+                    ),
+                    Command::Logs { deployment_id, .. } => (
+                        reqwest::Method::GET,
+                        format!("/api/v1/deployments/{deployment_id}/logs"),
+                        None,
+                    ),
+                    Command::UpdateCheck => (
+                        reqwest::Method::POST,
+                        "/api/v1/system/updates/check".to_string(),
+                        None,
+                    ),
+                    Command::UpdateStatus => (
+                        reqwest::Method::GET,
+                        "/api/v1/system/updates".to_string(),
+                        None,
+                    ),
+                    Command::UpdateHead { version } => (
+                        reqwest::Method::POST,
+                        "/api/v1/system/updates/head".to_string(),
+                        Some(serde_json::json!({ "target_version": version })),
+                    ),
+                    Command::UpdateAgents { version } => (
+                        reqwest::Method::POST,
+                        "/api/v1/system/updates/agents".to_string(),
+                        Some(serde_json::json!({ "target_version": version })),
+                    ),
+                    _ => unreachable!(),
+                };
+
+            let mut req = apply_auth(
+                client.request(method, format!("{base_url}{path}")),
+                api_key.as_deref(),
+            );
+            if let Some(payload) = body {
+                req = req.json(&payload);
+            }
+
+            match req.send().await {
+                Ok(resp) => {
+                    let status = resp.status();
+                    let text = resp.text().await.unwrap_or_default();
+                    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+                        println!("{}", serde_json::to_string_pretty(&json).unwrap_or(text));
+                    } else {
+                        println!("{text}");
+                    }
+                    if !status.is_success() {
+                        std::process::exit(1);
+                    }
+                }
+                Err(err) => {
+                    eprintln!("error: failed to reach {base_url}: {err}");
+                    std::process::exit(1);
+                }
+            }
         }
     }
 }
@@ -416,8 +957,71 @@ mod tests {
         assert_eq!(
             parse_args(["upberth".into(), "deploy".into(), "app-123".into()]).unwrap(),
             Command::Deploy {
-                app_id: "app-123".into()
+                app_id: "app-123".into(),
+                wait: false,
             }
+        );
+        assert_eq!(
+            parse_args([
+                "upberth".into(),
+                "deploy".into(),
+                "app-123".into(),
+                "--wait".into()
+            ])
+            .unwrap(),
+            Command::Deploy {
+                app_id: "app-123".into(),
+                wait: true,
+            }
+        );
+        assert_eq!(
+            parse_args(["upberth".into(), "logs".into(), "dep-1".into(), "-f".into()]).unwrap(),
+            Command::Logs {
+                deployment_id: "dep-1".into(),
+                follow: true,
+            }
+        );
+        assert_eq!(
+            parse_args([
+                "upberth".into(),
+                "exec".into(),
+                "app-1".into(),
+                "--service".into(),
+                "api".into(),
+                "--shell".into(),
+                "/bin/bash".into(),
+            ])
+            .unwrap(),
+            Command::Exec {
+                app_id: "app-1".into(),
+                service: Some("api".into()),
+                shell: "/bin/bash".into(),
+            }
+        );
+        assert_eq!(
+            parse_args([
+                "upberth".into(),
+                "env".into(),
+                "push".into(),
+                "app-1".into(),
+                "--file".into(),
+                ".env.prod".into(),
+                "--build-time".into(),
+            ])
+            .unwrap(),
+            Command::EnvPush {
+                app_id: "app-1".into(),
+                file: ".env.prod".into(),
+                build_time: true,
+                is_secret: true,
+            }
+        );
+        assert_eq!(
+            parse_dotenv("# comment\nexport FOO=\"bar baz\"\nPORT=3000\n").unwrap(),
+            vec![
+                ("FOO".to_string(), "bar baz".to_string()),
+                ("PORT".to_string(), "3000".to_string()),
+            ]
         );
         assert_eq!(
             parse_args([
