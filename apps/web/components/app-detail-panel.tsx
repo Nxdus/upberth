@@ -1782,6 +1782,9 @@ export function AppDetailPanel({
 }) {
   const [deployments, setDeployments] = React.useState<DeploymentRecord[]>([])
   const [appDataLoaded, setAppDataLoaded] = React.useState(false)
+  const [deployReview, setDeployReview] = React.useState<{
+    noCache?: boolean
+  } | null>(null)
   const [deploymentError, setDeploymentError] = React.useState(false)
   const search = useSearchParams()
   const wanted = search.get("deployment")
@@ -2897,7 +2900,7 @@ export function AppDetailPanel({
               <>
                 <Button
                   size="sm"
-                  onClick={() => void triggerDeploy()}
+                  onClick={() => setDeployReview({})}
                   disabled={deploying}
                 >
                   {deploying ? (
@@ -2950,9 +2953,7 @@ export function AppDetailPanel({
                           {app.build_strategy !== "prebuilt_image" && (
                             <DropdownMenuItem
                               disabled={deploying}
-                              onClick={() =>
-                                void triggerDeploy({ noCache: true })
-                              }
+                              onClick={() => setDeployReview({ noCache: true })}
                             >
                               <RotateCcwIcon />
                               <span>
@@ -3174,7 +3175,7 @@ export function AppDetailPanel({
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => void triggerDeploy()}
+                  onClick={() => setDeployReview({})}
                   disabled={deploying}
                 >
                   {deploying ? (
@@ -4461,6 +4462,67 @@ export function AppDetailPanel({
         </DialogContent>
       </Dialog>
 
+      <AlertDialog
+        open={deployReview !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeployReview(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Deploy {app.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {environmentName ?? "Current environment"} on{" "}
+              {nodeName ?? "the configured node"}.
+              {deployReview?.noCache &&
+                " This build will run without the cache."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {diff ? (
+            <div className="flex max-h-48 flex-col gap-2 overflow-auto border p-3 text-sm">
+              <p>
+                {diff.has_changes
+                  ? "Saved configuration changes"
+                  : "No changes detected in the saved configuration"}
+              </p>
+              {diff.changed_fields.length > 0 && (
+                <ul className="list-inside list-disc">
+                  {diff.changed_fields.map((field) => (
+                    <li key={field.field}>
+                      {field.field.replaceAll("_", " ")}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {(diff.added_env_keys.length > 0 ||
+                diff.removed_env_keys.length > 0) && (
+                <p>
+                  Environment keys added {diff.added_env_keys.length}, removed{" "}
+                  {diff.removed_env_keys.length}.
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Saved configuration comparison is unavailable.
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              size="sm"
+              onClick={() => {
+                const options = deployReview
+                setDeployReview(null)
+                if (options) void triggerDeploy(options)
+              }}
+            >
+              Queue deployment
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {/* One-time Webhook Credentials Modal */}
       <Dialog
         open={Boolean(webhookInfo)}
@@ -4682,7 +4744,8 @@ export function AppDetailPanel({
                   ? rollbackTargetDep.commit_sha.slice(0, 7)
                   : rollbackTargetDep?.id.slice(0, 8)}
               </code>{" "}
-              as the active release for {app.name}.
+              as the active release for {app.name}
+              {environmentName ? ` in ${environmentName}` : ""}.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

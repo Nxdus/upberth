@@ -154,7 +154,7 @@ Bun.serve({
   hostname: "127.0.0.1",
   port: 3211,
   async fetch(request) {
-    const { pathname } = new URL(request.url)
+    const { pathname, searchParams } = new URL(request.url)
     const route = pathname.replace(/^\/api\/v1/, "")
     const cookies = new Map(
       (request.headers.get("cookie") ?? "")
@@ -218,6 +218,35 @@ Bun.serve({
       return Response.json(
         { error: "Workspace projects unavailable" },
         { status: 503 }
+      )
+    }
+    if (route === "/deployments/history") {
+      const status = searchParams.get("status")
+      const rows = releaseList.filter(
+        (release) => !status || release.status === status
+      )
+      return Response.json({ deployments: rows, next_cursor: null })
+    }
+    const details = releaseList.find(
+      (item) => route === `/deployments/${item.id}`
+    )
+    if (details) return Response.json(details)
+    if (route === "/applications" && request.method === "POST") {
+      const body = (await request.json()) as {
+        name: string
+        environment_id?: string
+      }
+      return Response.json({
+        ...app,
+        id: "new-app",
+        name: body.name,
+        environment_id: body.environment_id ?? "prod",
+      })
+    }
+    if (route === "/applications/new-app/deploy" && request.method === "POST") {
+      return Response.json(
+        { error: "Target node no longer available" },
+        { status: 409 }
       )
     }
     const responses: Record<string, unknown> = {

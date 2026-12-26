@@ -33,7 +33,7 @@ use crate::{
         ApplicationRecord, DeploymentLogRecord, DeploymentRecord, EncryptedSecret, EnvVarPublic,
         ProjectRecord, RouteRecord,
     },
-    repo::{slugify, CreateApplicationInput},
+    repo::{slugify, CreateApplicationInput, DeploymentHistoryFilter},
     state::{AppState, NodeSnapshot, NodeStatus},
 };
 
@@ -1567,6 +1567,74 @@ pub async fn list_deployments(
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(DeploymentsResponse { deployments }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeploymentHistoryQuery {
+    limit: Option<i64>,
+    cursor: Option<String>,
+    project_id: Option<Uuid>,
+    application_id: Option<Uuid>,
+    environment_id: Option<Uuid>,
+    status: Option<DeploymentPhase>,
+    from: Option<DateTime<Utc>>,
+    until: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DeploymentHistoryResponse {
+    deployments: Vec<DeploymentRecord>,
+    next_cursor: Option<String>,
+}
+
+fn public_release(mut release: DeploymentRecord) -> DeploymentRecord {
+    release.config_snapshot = None;
+    release.env_keys.clear();
+    release
+}
+
+pub async fn deployment_history(
+    AuthUser(sess): AuthUser,
+    Query(query): Query<DeploymentHistoryQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<DeploymentHistoryResponse>, ApiErr> {
+    let before = query.cursor.as_deref().map(|cursor| {
+        let (time, id) = cursor.split_once('/').ok_or(())?;
+        Ok::<_, ()>((
+            time.parse::<DateTime<Utc>>().map_err(|_| ())?,
+            id.parse::<Uuid>().map_err(|_| ())?,
+        ))
+    }).transpose().map_err(|()| err_json(StatusCode::BAD_REQUEST, "Invalid deployment cursor"))?;
+    let limit = query.limit.unwrap_or(25).clamp(1, 50);
+    let mut deployments = state.repo.list_deployment_history(sess.workspace.id, &DeploymentHistoryFilter {
+        limit,
+        before,
+        project_id: query.project_id,
+        application_id: query.application_id,
+        environment_id: query.environment_id,
+        status: query.status,
+        from: query.from,
+        until: query.until,
+    }).await.map_err(|error| err_json(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    let has_more = deployments.len() > limit as usize;
+    deployments.truncate(limit as usize);
+    let next_cursor = deployments.last().filter(|_| has_more)
+        .map(|dep| format!("{}/{}", dep.created_at.to_rfc3339(), dep.id));
+    Ok(Json(DeploymentHistoryResponse {
+        deployments: deployments.into_iter().map(public_release).collect(),
+        next_cursor,
+    }))
+}
+
+pub async fn deployment_detail(
+    AuthUser(sess): AuthUser,
+    Path(id): Path<Uuid>,
+    State(state): State<AppState>,
+) -> Result<Json<DeploymentRecord>, ApiErr> {
+    let release = state.repo.get_deployment(sess.workspace.id, id).await
+        .map_err(|error| err_json(StatusCode::INTERNAL_SERVER_ERROR, error))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Deployment not found"))?;
+    Ok(Json(public_release(release)))
 }
 
 #[derive(Debug, Serialize)]
@@ -3169,6 +3237,7 @@ mod tests {
         assert_eq!(hook_res.status(), StatusCode::ACCEPTED);
 
         let recent_res = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method(Method::GET)
@@ -3187,6 +3256,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(recent_json["deployments"].as_array().unwrap().len(), 1);
+        let release_id = recent_json["deployments"][0]["id"].as_str().unwrap();
+        for uri in [
+            format!("/api/v1/deployments/history?application_id={app_id}&limit=1"),
+            format!("/api/v1/deployments/{release_id}"),
+        ] {
+            let response = app.clone().oneshot(
+                Request::builder().uri(uri).header(header::COOKIE, &cookie)
+                    .body(Body::empty()).unwrap(),
+            ).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body: serde_json::Value = serde_json::from_slice(
+                &axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap()
+            ).unwrap();
+            let release = body["deployments"].as_array().map(|rows| &rows[0]).unwrap_or(&body);
+            assert_eq!(release["id"], release_id);
+            assert!(release["env_keys"].as_array().unwrap().is_empty());
+        }
     }
 
     #[tokio::test]

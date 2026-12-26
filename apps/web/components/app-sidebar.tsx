@@ -50,6 +50,7 @@ import type { AuthState, WorkspaceSummary } from "@/lib/api-types"
 export type NavSection =
   | "overview"
   | "applications"
+  | "deployments"
   | "nodes"
   | "services"
   | "backups"
@@ -59,6 +60,7 @@ export type NavSection =
 export const NAV_SECTION_LABELS: Record<NavSection, string> = {
   overview: "Overview",
   applications: "Projects",
+  deployments: "Deployments",
   nodes: "Nodes",
   services: "Services",
   backups: "Backups",
@@ -69,6 +71,7 @@ export const NAV_SECTION_LABELS: Record<NavSection, string> = {
 export const NAV_SECTION_HREFS: Record<NavSection, string> = {
   overview: "/",
   applications: "/applications",
+  deployments: "/deployments",
   nodes: "/nodes",
   services: "/services",
   backups: "/backups",
@@ -78,7 +81,7 @@ export const NAV_SECTION_HREFS: Record<NavSection, string> = {
 
 const NAV_GROUPS: { label?: string; sections: NavSection[] }[] = [
   { sections: ["overview"] },
-  { label: "Workspace", sections: ["applications", "services"] },
+  { label: "Workspace", sections: ["applications", "deployments", "services"] },
   { label: "Infrastructure", sections: ["nodes", "backups"] },
   { label: "Monitoring", sections: ["observability"] },
   { sections: ["settings"] },
@@ -86,6 +89,7 @@ const NAV_GROUPS: { label?: string; sections: NavSection[] }[] = [
 const NAV_ICONS = {
   overview: LayoutDashboardIcon,
   applications: BoxIcon,
+  deployments: RocketIcon,
   nodes: ServerIcon,
   services: DatabaseIcon,
   backups: HardDriveIcon,
