@@ -84,6 +84,46 @@ const SERVICE_ENGINES: Array<{
     exampleName: "object-storage",
     icon: HardDriveIcon,
   },
+  {
+    kind: "mysql",
+    label: "MySQL 8.4",
+    tagline: "Relational SQL",
+    defaultPort: "13306",
+    exampleName: "mysql-db",
+    icon: DatabaseIcon,
+  },
+  {
+    kind: "mariadb",
+    label: "MariaDB 11",
+    tagline: "MySQL-compatible SQL",
+    defaultPort: "13307",
+    exampleName: "mariadb-db",
+    icon: DatabaseIcon,
+  },
+  {
+    kind: "mongodb",
+    label: "MongoDB 8",
+    tagline: "Document NoSQL",
+    defaultPort: "27017",
+    exampleName: "mongo-db",
+    icon: DatabaseIcon,
+  },
+  {
+    kind: "valkey",
+    label: "Valkey 8",
+    tagline: "Redis-compatible cache",
+    defaultPort: "16380",
+    exampleName: "valkey-cache",
+    icon: LayersIcon,
+  },
+  {
+    kind: "meilisearch",
+    label: "Meilisearch",
+    tagline: "Search engine",
+    defaultPort: "17700",
+    exampleName: "search",
+    icon: HardDriveIcon,
+  },
 ]
 
 const ENGINE_BY_KIND = Object.fromEntries(
@@ -94,16 +134,11 @@ export function formatServiceEngineLabel(
   kind: ManagedServiceKind,
   image?: string | null
 ): string {
-  const baseName =
-    kind === "postgres"
-      ? "PostgreSQL"
-      : kind === "redis"
-        ? "Redis"
-        : "SeaweedFS S3"
+  const baseName = ENGINE_BY_KIND[kind]?.label.replace(/\s+\d+(\.\d+)?$/, "") ?? kind
   if (!image) return ENGINE_BY_KIND[kind].label
   const tag = image.split(":")[1]
   const major = tag?.match(/^(\d+)/)?.[1]
-  if (major && (kind === "postgres" || kind === "redis")) {
+  if (major && kind !== "seaweedfs" && kind !== "meilisearch") {
     return `${baseName} ${major}`
   }
   return baseName

@@ -2019,6 +2019,34 @@ pub async fn dispatch_application_deploy(
 
     let mut build_env = BTreeMap::new();
     let mut runtime_env = BTreeMap::new();
+
+    // 1. Project-wide shared env (lowest precedence)
+    // 2. Environment-scoped shared env (overrides project-wide)
+    let shared_rows = state
+        .repo
+        .list_shared_env_vars(app.workspace_id, app.project_id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    for pass_env in [None, Some(app.environment_id)] {
+        for row in shared_rows.iter().filter(|r| r.environment_id == pass_env) {
+            let aad = crate::registries::shared_env_aad(
+                app.workspace_id,
+                app.project_id,
+                row.environment_id,
+                &row.key,
+            );
+            let value = state
+                .secrets
+                .decrypt(&row.ciphertext, &row.nonce, &aad)
+                .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+            if row.is_build_time {
+                build_env.insert(row.key.clone(), value.clone());
+            }
+            runtime_env.insert(row.key.clone(), value);
+        }
+    }
+
+    // 3. Application-level env (overrides shared env)
     let env_rows = state
         .repo
         .list_env_vars(app.workspace_id, app.id)
@@ -2210,6 +2238,46 @@ pub async fn dispatch_application_deploy(
         None
     };
 
+    let registry_auth = if app.build_strategy == BuildStrategy::PrebuiltImage {
+        if let Some(reg_id) = app.registry_id {
+            match state
+                .repo
+                .get_registry_with_secret(app.workspace_id, reg_id)
+                .await
+            {
+                Ok(Some(reg)) => {
+                    let aad = format!("{}:{}:registry_secret", app.workspace_id, reg.public.id);
+                    match state
+                        .secrets
+                        .decrypt(&reg.secret.ciphertext, &reg.secret.nonce, &aad)
+                    {
+                        Ok(password) => Some(upberth_protocol::RegistryAuthSpec {
+                            server: reg.public.server,
+                            username: reg.public.username,
+                            password,
+                        }),
+                        Err(_) => None,
+                    }
+                }
+                _ => None,
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let ssh_private_key = if app.build_strategy != BuildStrategy::PrebuiltImage {
+        if let Some(key_id) = app.git_deploy_key_id {
+            crate::phase5_git::decrypt_deploy_key(state, app.workspace_id, key_id).await
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     let cmd = ServerMessage::Deploy(Box::new(DeployCommand {
         deployment_id: deployment.id,
         application_id: app.id,
@@ -2236,6 +2304,10 @@ pub async fn dispatch_application_deploy(
         resource_limits,
         docker_network: Some(primary_network),
         extra_networks,
+        registry_auth,
+        ssh_private_key,
+        gpu_passthrough: app.gpu_passthrough,
+        gpu_device_path: app.gpu_device_path.clone(),
     }));
 
     state

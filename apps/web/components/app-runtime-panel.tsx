@@ -8,6 +8,7 @@ import {
   FolderIcon,
   GitBranchIcon,
   HardDriveIcon,
+  LayersIcon,
   Link2Icon,
   PlusIcon,
   Trash2Icon,
@@ -42,6 +43,8 @@ import type {
   ApplicationRecord,
   ApplicationServiceLinkRecord,
   ApplicationVolumeRecord,
+  ContainerRegistryPublic,
+  EnvironmentRecord,
   ManagedServiceKind,
   ManagedServiceRecord,
   VolumeMountKind,
@@ -50,11 +53,18 @@ import type {
 function defaultEnvKey(kind: ManagedServiceKind): string {
   switch (kind) {
     case "postgres":
+    case "mysql":
+    case "mariadb":
       return "DATABASE_URL"
+    case "mongodb":
+      return "MONGODB_URI"
     case "redis":
+    case "valkey":
       return "REDIS_URL"
     case "seaweedfs":
       return "S3_ENDPOINT"
+    case "meilisearch":
+      return "MEILISEARCH_URL"
   }
 }
 
@@ -83,6 +93,15 @@ export function AppRuntimePanel({
     (app.watch_paths ?? []).join("\n")
   )
   const [savingMonorepo, setSavingMonorepo] = React.useState(false)
+
+  // Environment & registry state
+  const [environments, setEnvironments] = React.useState<EnvironmentRecord[]>([])
+  const [registries, setRegistries] = React.useState<ContainerRegistryPublic[]>([])
+  const [selectedEnvId, setSelectedEnvId] = React.useState(app.environment_id)
+  const [selectedRegistryId, setSelectedRegistryId] = React.useState(
+    app.registry_id ?? "none"
+  )
+  const [savingPlacement, setSavingPlacement] = React.useState(false)
 
   // Volumes state
   const [volumes, setVolumes] = React.useState<ApplicationVolumeRecord[]>([])
@@ -173,18 +192,36 @@ export function AppRuntimePanel({
             : null
         )
         .catch(() => null),
-    ]).then(([volData, linkData, svcData]) => {
+      fetch(`/api/upberth/projects/${app.project_id}/environments`, {
+        cache: "no-store",
+      })
+        .then((r) =>
+          r.ok
+            ? (r.json() as Promise<{ environments: EnvironmentRecord[] }>)
+            : null
+        )
+        .catch(() => null),
+      fetch("/api/upberth/registries", { cache: "no-store" })
+        .then((r) =>
+          r.ok
+            ? (r.json() as Promise<{ registries: ContainerRegistryPublic[] }>)
+            : null
+        )
+        .catch(() => null),
+    ]).then(([volData, linkData, svcData, envData, regData]) => {
       if (!active) return
       if (volData) setVolumes(volData.volumes ?? [])
       if (linkData) setLinks(linkData.links ?? [])
       if (svcData) setServices(svcData.services ?? [])
+      if (envData) setEnvironments(envData.environments ?? [])
+      if (regData) setRegistries(regData.registries ?? [])
       setLoadingVolumes(false)
       setLoadingLinks(false)
     })
     return () => {
       active = false
     }
-  }, [app.id])
+  }, [app.id, app.project_id])
 
   async function handleSaveLimits(e: React.FormEvent) {
     e.preventDefault()
@@ -234,6 +271,36 @@ export function AppRuntimePanel({
       onRefreshApps?.()
     } finally {
       setSavingLimits(false)
+    }
+  }
+
+  async function handleSavePlacement(e: React.FormEvent) {
+    e.preventDefault()
+    setSavingPlacement(true)
+    try {
+      const res = await fetch(`/api/upberth/applications/${app.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          environment_id: selectedEnvId || undefined,
+          registry_id: selectedRegistryId === "none" ? null : selectedRegistryId,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.add({
+          type: "error",
+          title: data.error ?? "Failed to update environment / registry",
+        })
+        return
+      }
+      toast.add({
+        type: "success",
+        title: "Environment & registry saved (applies on next deploy)",
+      })
+      onRefreshApps?.()
+    } finally {
+      setSavingPlacement(false)
     }
   }
 
@@ -412,6 +479,75 @@ export function AppRuntimePanel({
 
   return (
     <div className="flex flex-col gap-4 pb-6">
+      {/* Environment & Private Registry */}
+      <Card className="p-4">
+        <div className="mb-3 flex items-center gap-2">
+          <LayersIcon className="size-4 text-muted-foreground" />
+          <div>
+            <h3 className="text-sm font-medium">Environment &amp; Registry</h3>
+            <p className="text-xs text-muted-foreground">
+              Choose which project environment supplies shared env vars, and
+              optionally attach private registry credentials for image pulls.
+            </p>
+          </div>
+        </div>
+        <form onSubmit={handleSavePlacement} className="flex flex-col gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field>
+              <FieldLabel>Environment</FieldLabel>
+              <Select
+                value={selectedEnvId}
+                onValueChange={(v) => {
+                  if (typeof v === "string") setSelectedEnvId(v)
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Select environment" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {environments.map((env) => (
+                      <SelectItem key={env.id} value={env.id}>
+                        {env.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel>Private Container Registry</FieldLabel>
+              <Select
+                value={selectedRegistryId}
+                onValueChange={(v) => {
+                  if (typeof v === "string") setSelectedRegistryId(v)
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Public / none" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="none">None (public image)</SelectItem>
+                    {registries.map((reg) => (
+                      <SelectItem key={reg.id} value={reg.id}>
+                        {reg.name} ({reg.server})
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+          </div>
+          <div className="flex justify-end">
+            <Button type="submit" size="sm" disabled={savingPlacement}>
+              {savingPlacement && <Spinner data-icon="inline-start" />}
+              Save Environment &amp; Registry
+            </Button>
+          </div>
+        </form>
+      </Card>
+
       {/* Resource Limits */}
       <Card className="p-4">
         <div className="mb-3 flex items-center justify-between gap-2">
@@ -553,7 +689,7 @@ export function AppRuntimePanel({
             No persistent volumes or config files configured yet.
           </p>
         ) : (
-          <div className="divide-y rounded-md border">
+          <div className="divide-y border">
             {volumes.map((v) => (
               <div
                 key={v.id}
@@ -643,7 +779,7 @@ export function AppRuntimePanel({
               : "No managed services linked to this application."}
           </p>
         ) : (
-          <div className="divide-y rounded-md border">
+          <div className="divide-y border">
             {links.map((link) => (
               <div
                 key={link.id}

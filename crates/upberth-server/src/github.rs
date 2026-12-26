@@ -1332,10 +1332,10 @@ pub async fn preview_build_file(
     let path = match app.build_strategy {
         BuildStrategy::Dockerfile => app.dockerfile_path.as_deref().unwrap_or("Dockerfile"),
         BuildStrategy::Compose => app.compose_path.as_deref().unwrap_or("docker-compose.yml"),
-        BuildStrategy::PrebuiltImage => {
+        BuildStrategy::PrebuiltImage | BuildStrategy::Nixpacks | BuildStrategy::Railpack => {
             return Err(err_json(
                 StatusCode::NOT_FOUND,
-                "This application uses a prebuilt image",
+                "This application does not use a Dockerfile or Compose file",
             ));
         }
     };

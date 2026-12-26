@@ -8,6 +8,7 @@ import {
   GitBranchIcon,
   GlobeIcon,
   KeyRoundIcon,
+  PackageIcon,
   PlusIcon,
   SearchIcon,
   ShieldIcon,
@@ -18,7 +19,9 @@ import {
 } from "lucide-react"
 
 import { DomainSetup } from "@/components/domain-setup"
+import { GitDeployKeysCard } from "@/components/git-deploy-keys-card"
 import { GitSourcesSection } from "@/components/git-sources-section"
+import { RegistriesSettingsSection } from "@/components/registries-settings-section"
 import { SecuritySettingsSection } from "@/components/security-settings-section"
 import { SystemUpdatesSection } from "@/components/system-updates-section"
 import {
@@ -96,6 +99,7 @@ export type SettingsSection =
   | "team"
   | "security"
   | "git"
+  | "registries"
   | "domains"
   | "keys"
   | "audit"
@@ -105,6 +109,7 @@ export const SETTINGS_SECTION_LABELS: Record<SettingsSection, string> = {
   team: "Team & RBAC",
   security: "Security & 2FA",
   git: "Git Sources",
+  registries: "Registries",
   domains: "Domains",
   keys: "API Keys & CLI",
   audit: "Audit Logs",
@@ -160,6 +165,7 @@ const NAV_ITEMS: Array<{
   { id: "team", label: SETTINGS_SECTION_LABELS.team, icon: UsersIcon },
   { id: "security", label: SETTINGS_SECTION_LABELS.security, icon: ShieldIcon },
   { id: "git", label: SETTINGS_SECTION_LABELS.git, icon: GitBranchIcon },
+  { id: "registries", label: SETTINGS_SECTION_LABELS.registries, icon: PackageIcon },
   { id: "domains", label: SETTINGS_SECTION_LABELS.domains, icon: GlobeIcon },
   { id: "keys", label: SETTINGS_SECTION_LABELS.keys, icon: KeyRoundIcon },
   { id: "audit", label: SETTINGS_SECTION_LABELS.audit, icon: ShieldIcon },
@@ -846,7 +852,15 @@ export function SettingsPanel({
           {activeSection === "security" && <SecuritySettingsSection />}
 
           {/* GIT SOURCES */}
-          {activeSection === "git" && <GitSourcesSection />}
+          {activeSection === "git" && (
+            <div className="flex flex-col gap-6">
+              <GitSourcesSection />
+              <GitDeployKeysCard />
+            </div>
+          )}
+
+          {/* CONTAINER REGISTRIES */}
+          {activeSection === "registries" && <RegistriesSettingsSection />}
 
           {/* DOMAINS */}
           {activeSection === "domains" && <DomainSetup />}

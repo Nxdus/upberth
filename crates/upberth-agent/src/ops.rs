@@ -4,8 +4,8 @@ use sha2::{Digest, Sha256};
 use tokio::process::Command;
 use upberth_protocol::{
     BackupRestoreCommand, BackupRestoreResponse, BackupRunCommand, BackupRunResponse,
-    DockerPruneCommand, DockerPruneResponse, ManagedServiceKind, ProvisionServiceCommand,
-    ProvisionServiceResponse,
+    DockerPruneCommand, DockerPruneResponse, ExecTaskCommand, ExecTaskResponse, ManagedServiceKind,
+    ProvisionServiceCommand, ProvisionServiceResponse, VolumeBackupCommand,
 };
 
 pub async fn ensure_docker_network(network_name: &str) -> Result<(), String> {
@@ -111,6 +111,80 @@ pub async fn provision_service(cmd: ProvisionServiceCommand) -> ProvisionService
                 "-dir=/data".into(),
             ]);
         }
+        ManagedServiceKind::Mysql => {
+            args.extend([
+                "-p".into(),
+                format!("127.0.0.1:{}:3306", cmd.host_port),
+                "-e".into(),
+                format!("MYSQL_ROOT_PASSWORD={}", cmd.password),
+                "-e".into(),
+                format!("MYSQL_USER={}", cmd.username),
+                "-e".into(),
+                format!("MYSQL_PASSWORD={}", cmd.password),
+                "-e".into(),
+                format!("MYSQL_DATABASE={}", cmd.database_name),
+                "-v".into(),
+                format!("{volume_name}:/var/lib/mysql"),
+                cmd.image,
+            ]);
+        }
+        ManagedServiceKind::Mariadb => {
+            args.extend([
+                "-p".into(),
+                format!("127.0.0.1:{}:3306", cmd.host_port),
+                "-e".into(),
+                format!("MARIADB_ROOT_PASSWORD={}", cmd.password),
+                "-e".into(),
+                format!("MARIADB_USER={}", cmd.username),
+                "-e".into(),
+                format!("MARIADB_PASSWORD={}", cmd.password),
+                "-e".into(),
+                format!("MARIADB_DATABASE={}", cmd.database_name),
+                "-v".into(),
+                format!("{volume_name}:/var/lib/mysql"),
+                cmd.image,
+            ]);
+        }
+        ManagedServiceKind::Mongodb => {
+            args.extend([
+                "-p".into(),
+                format!("127.0.0.1:{}:27017", cmd.host_port),
+                "-e".into(),
+                format!("MONGO_INITDB_ROOT_USERNAME={}", cmd.username),
+                "-e".into(),
+                format!("MONGO_INITDB_ROOT_PASSWORD={}", cmd.password),
+                "-e".into(),
+                format!("MONGO_INITDB_DATABASE={}", cmd.database_name),
+                "-v".into(),
+                format!("{volume_name}:/data/db"),
+                cmd.image,
+            ]);
+        }
+        ManagedServiceKind::Valkey => {
+            args.extend([
+                "-p".into(),
+                format!("127.0.0.1:{}:6379", cmd.host_port),
+                "-v".into(),
+                format!("{volume_name}:/data"),
+                cmd.image,
+                "valkey-server".into(),
+                "--appendonly".into(),
+                "yes".into(),
+                "--requirepass".into(),
+                cmd.password,
+            ]);
+        }
+        ManagedServiceKind::Meilisearch => {
+            args.extend([
+                "-p".into(),
+                format!("127.0.0.1:{}:7700", cmd.host_port),
+                "-e".into(),
+                format!("MEILI_MASTER_KEY={}", cmd.password),
+                "-v".into(),
+                format!("{volume_name}:/meili_data"),
+                cmd.image,
+            ]);
+        }
     }
 
     // If redeploying an existing container name, replace it gracefully (volumes stay intact).
@@ -173,15 +247,57 @@ pub async fn run_backup(cmd: BackupRunCommand, data_dir: &Path) -> BackupRunResp
                 .output()
                 .await
         }
-        ManagedServiceKind::Redis => {
+        ManagedServiceKind::Redis | ManagedServiceKind::Valkey => {
+            let cli = if matches!(cmd.service_kind, ManagedServiceKind::Valkey) {
+                "valkey-cli"
+            } else {
+                "redis-cli"
+            };
             Command::new("docker")
-                .args(["exec", &cmd.container_name, "redis-cli", "BGSAVE"])
+                .args(["exec", &cmd.container_name, cli, "BGSAVE"])
                 .output()
                 .await
         }
         ManagedServiceKind::Seaweedfs => {
             Command::new("docker")
                 .args(["exec", &cmd.container_name, "tar", "cf", "-", "/data"])
+                .output()
+                .await
+        }
+        ManagedServiceKind::Mysql | ManagedServiceKind::Mariadb => {
+            let dump_bin = if matches!(cmd.service_kind, ManagedServiceKind::Mariadb) {
+                "mariadb-dump"
+            } else {
+                "mysqldump"
+            };
+            Command::new("docker")
+                .args([
+                    "exec",
+                    &cmd.container_name,
+                    dump_bin,
+                    "-u",
+                    &cmd.username,
+                    &cmd.database_name,
+                ])
+                .output()
+                .await
+        }
+        ManagedServiceKind::Mongodb => {
+            Command::new("docker")
+                .args([
+                    "exec",
+                    &cmd.container_name,
+                    "mongodump",
+                    "--archive",
+                    "--db",
+                    &cmd.database_name,
+                ])
+                .output()
+                .await
+        }
+        ManagedServiceKind::Meilisearch => {
+            Command::new("docker")
+                .args(["exec", &cmd.container_name, "tar", "cf", "-", "/meili_data"])
                 .output()
                 .await
         }
@@ -436,6 +552,157 @@ pub async fn run_docker_prune(cmd: DockerPruneCommand) -> DockerPruneResponse {
         request_id: cmd.request_id,
         success: true,
         output: outputs.join("\n"),
+        error: None,
+    }
+}
+
+/// Runs a one-off or scheduled command inside a running application container.
+pub async fn run_exec_task(cmd: ExecTaskCommand) -> ExecTaskResponse {
+    match Command::new("docker")
+        .args(["exec", &cmd.container_name, "/bin/sh", "-c", &cmd.command])
+        .output()
+        .await
+    {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+            let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+            let mut combined = stdout;
+            if !stderr.trim().is_empty() {
+                if !combined.is_empty() && !combined.ends_with('\n') {
+                    combined.push('\n');
+                }
+                combined.push_str(&stderr);
+            }
+            // Cap stored output to 64 KiB
+            if combined.len() > 65_536 {
+                combined.truncate(65_536);
+            }
+            let success = out.status.success();
+            ExecTaskResponse {
+                run_id: cmd.run_id,
+                success,
+                exit_code: out.status.code(),
+                output: combined,
+                error: if success {
+                    None
+                } else {
+                    Some(format!("Command exited with code {:?}", out.status.code()))
+                },
+            }
+        }
+        Err(err) => ExecTaskResponse {
+            run_id: cmd.run_id,
+            success: false,
+            exit_code: None,
+            output: String::new(),
+            error: Some(format!("Failed running docker exec: {err}")),
+        },
+    }
+}
+
+/// Archives a Docker named volume using an ephemeral Alpine container and uploads to S3 if configured.
+pub async fn run_volume_backup(cmd: VolumeBackupCommand, data_dir: &Path) -> BackupRunResponse {
+    let backups_dir = data_dir.join("volume-backups");
+    if let Err(err) = std::fs::create_dir_all(&backups_dir) {
+        return BackupRunResponse {
+            run_id: cmd.run_id,
+            success: false,
+            size_bytes: 0,
+            sha256: None,
+            local_path: None,
+            error: Some(format!("Failed creating volume backups dir: {err}")),
+        };
+    }
+
+    let output_path = backups_dir.join(format!("{}.tar.gz", cmd.run_id));
+    let tar_output = Command::new("docker")
+        .args([
+            "run",
+            "--rm",
+            "-v",
+            &format!("{}:/source:ro", cmd.volume_name),
+            "alpine:3.20",
+            "tar",
+            "czf",
+            "-",
+            "-C",
+            "/source",
+            ".",
+        ])
+        .output()
+        .await;
+
+    let bytes = match tar_output {
+        Ok(out) if out.status.success() => out.stdout,
+        Ok(out) => {
+            return BackupRunResponse {
+                run_id: cmd.run_id,
+                success: false,
+                size_bytes: 0,
+                sha256: None,
+                local_path: None,
+                error: Some(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+            };
+        }
+        Err(err) => {
+            return BackupRunResponse {
+                run_id: cmd.run_id,
+                success: false,
+                size_bytes: 0,
+                sha256: None,
+                local_path: None,
+                error: Some(format!("Volume backup failed: {err}")),
+            };
+        }
+    };
+
+    if let Err(err) = std::fs::write(&output_path, &bytes) {
+        return BackupRunResponse {
+            run_id: cmd.run_id,
+            success: false,
+            size_bytes: 0,
+            sha256: None,
+            local_path: None,
+            error: Some(format!("Failed writing volume backup archive: {err}")),
+        };
+    }
+
+    let digest = hex::encode(Sha256::digest(&bytes));
+    if let Some(upload_url) = cmd.upload_url.as_deref().filter(|u| !u.is_empty()) {
+        match reqwest::Client::new().put(upload_url).body(bytes.clone()).send().await {
+            Ok(resp) if resp.status().is_success() => {}
+            Ok(resp) => {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                let snippet: String = body.chars().take(240).collect();
+                return BackupRunResponse {
+                    run_id: cmd.run_id,
+                    success: false,
+                    size_bytes: bytes.len() as u64,
+                    sha256: Some(digest),
+                    local_path: Some(output_path.to_string_lossy().to_string()),
+                    error: Some(format!("S3 upload returned HTTP {status}: {snippet}")),
+                };
+            }
+            Err(err) => {
+                return BackupRunResponse {
+                    run_id: cmd.run_id,
+                    success: false,
+                    size_bytes: bytes.len() as u64,
+                    sha256: Some(digest),
+                    local_path: Some(output_path.to_string_lossy().to_string()),
+                    error: Some(format!("S3 upload failed: {err}")),
+                };
+            }
+        }
+    }
+
+    BackupRunResponse {
+        run_id: cmd.run_id,
+        success: true,
+        size_bytes: bytes.len() as u64,
+        sha256: Some(digest),
+        local_path: Some(output_path.to_string_lossy().to_string()),
         error: None,
     }
 }
