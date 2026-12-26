@@ -17,7 +17,14 @@
         "read_only": false
       }
     ],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "uptime",
+      "status-page",
+      "monitoring",
+      "alerts",
+      "ping"
+    ]
   },
   {
     "id": "pocketbase",
@@ -37,7 +44,15 @@
         "read_only": false
       }
     ],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "baas",
+      "sqlite",
+      "auth",
+      "realtime",
+      "api",
+      "backend"
+    ]
   },
   {
     "id": "n8n",
@@ -79,6 +94,14 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "workflow",
+      "automation",
+      "zapier",
+      "webhook",
+      "ai",
+      "no-code"
     ]
   },
   {
@@ -114,6 +137,14 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "password",
+      "bitwarden",
+      "security",
+      "2fa",
+      "secrets",
+      "sso"
     ]
   },
   {
@@ -134,7 +165,14 @@
         "read_only": true
       }
     ],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "logs",
+      "docker",
+      "containers",
+      "monitoring",
+      "viewer"
+    ]
   },
   {
     "id": "gotify",
@@ -162,6 +200,12 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "push",
+      "notifications",
+      "alerts",
+      "webhooks"
     ]
   },
   {
@@ -190,6 +234,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "push",
+      "notifications",
+      "alerts",
+      "pub-sub",
+      "webhooks"
     ]
   },
   {
@@ -218,6 +269,12 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "search",
+      "full-text",
+      "index",
+      "api"
     ]
   },
   {
@@ -238,7 +295,15 @@
         "read_only": false
       }
     ],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "sql",
+      "database",
+      "gui",
+      "postgres",
+      "mysql",
+      "dbeaver"
+    ]
   },
   {
     "id": "code-server",
@@ -266,6 +331,13 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "vscode",
+      "ide",
+      "editor",
+      "browser",
+      "coding"
     ]
   },
   {
@@ -286,7 +358,13 @@
         "read_only": false
       }
     ],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "wiki",
+      "docs",
+      "documentation",
+      "knowledge-base"
+    ]
   },
   {
     "id": "excalidraw",
@@ -298,7 +376,14 @@
     "healthcheck_path": "/",
     "docs_url": "https://docs.excalidraw.com/docs/introduction/development",
     "volumes": [],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "whiteboard",
+      "diagram",
+      "drawing",
+      "sketch",
+      "canvas"
+    ]
   },
   {
     "id": "forgejo",
@@ -347,6 +432,14 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "git",
+      "repo",
+      "code",
+      "ci",
+      "gitea",
+      "pull-request"
     ]
   },
   {
@@ -382,6 +475,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "rss",
+      "atom",
+      "feeds",
+      "news",
+      "reader"
     ]
   },
   {
@@ -437,6 +537,14 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "pdf",
+      "converter",
+      "html",
+      "docx",
+      "api",
+      "chromium"
     ]
   },
   {
@@ -465,6 +573,13 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "metrics",
+      "dashboards",
+      "monitoring",
+      "prometheus",
+      "alerts"
     ]
   },
   {
@@ -477,7 +592,14 @@
     "healthcheck_path": "/",
     "docs_url": "https://github.com/CorentinTh/it-tools",
     "volumes": [],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "devtools",
+      "json",
+      "base64",
+      "formatter",
+      "utilities"
+    ]
   },
   {
     "id": "jellyfin",
@@ -504,7 +626,14 @@
         "read_only": false
       }
     ],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "media",
+      "movies",
+      "tv",
+      "streaming",
+      "plex"
+    ]
   },
   {
     "id": "linkding",
@@ -539,6 +668,12 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "bookmarks",
+      "links",
+      "read-later",
+      "tags"
     ]
   },
   {
@@ -559,7 +694,13 @@
         "read_only": false
       }
     ],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "notes",
+      "markdown",
+      "journal",
+      "pkm"
+    ]
   },
   {
     "id": "nocodb",
@@ -601,6 +742,13 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "airtable",
+      "spreadsheet",
+      "database",
+      "no-code",
+      "sql"
     ]
   },
   {
@@ -613,7 +761,15 @@
     "healthcheck_path": "/",
     "docs_url": "https://github.com/iib0011/omni-tools",
     "volumes": [],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "images",
+      "video",
+      "text",
+      "pdf",
+      "utilities",
+      "converter"
+    ]
   },
   {
     "id": "open-webui",
@@ -669,6 +825,15 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "ai",
+      "llm",
+      "chat",
+      "ollama",
+      "openai",
+      "gpt",
+      "rag"
     ]
   },
   {
@@ -697,6 +862,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "airdrop",
+      "file-sharing",
+      "p2p",
+      "webrtc",
+      "transfer"
     ]
   },
   {
@@ -717,7 +889,14 @@
         "read_only": false
       }
     ],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "pastebin",
+      "encrypted",
+      "secrets",
+      "notes",
+      "privacy"
+    ]
   },
   {
     "id": "qdrant",
@@ -752,6 +931,14 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "vector",
+      "embeddings",
+      "ai",
+      "rag",
+      "search",
+      "database"
     ]
   },
   {
@@ -815,6 +1002,14 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "pdf",
+      "merge",
+      "split",
+      "ocr",
+      "compress",
+      "converter"
     ]
   },
   {
@@ -850,6 +1045,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "subscriptions",
+      "expenses",
+      "finance",
+      "budget",
+      "renewals"
     ]
   },
   {
@@ -878,6 +1080,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "budget",
+      "finance",
+      "money",
+      "personal-finance",
+      "accounting"
     ]
   },
   {
@@ -927,6 +1136,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "audiobooks",
+      "podcasts",
+      "ebooks",
+      "media",
+      "streaming"
     ]
   },
   {
@@ -976,6 +1192,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "backup",
+      "restic",
+      "s3",
+      "restore",
+      "scheduler"
     ]
   },
   {
@@ -988,7 +1211,15 @@
     "healthcheck_path": "/",
     "docs_url": "https://bentopdf.com/docs",
     "volumes": [],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "pdf",
+      "editor",
+      "merge",
+      "split",
+      "converter",
+      "privacy"
+    ]
   },
   {
     "id": "calibre-web",
@@ -1037,6 +1268,14 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "ebooks",
+      "books",
+      "epub",
+      "library",
+      "reading",
+      "media"
     ]
   },
   {
@@ -1086,6 +1325,15 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "converter",
+      "files",
+      "ffmpeg",
+      "images",
+      "pdf",
+      "audio",
+      "video"
     ]
   },
   {
@@ -1106,7 +1354,15 @@
         "read_only": false
       }
     ],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "security",
+      "encryption",
+      "encoding",
+      "hash",
+      "decode",
+      "cyber"
+    ]
   },
   {
     "id": "dashy",
@@ -1148,6 +1404,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "dashboard",
+      "startpage",
+      "homelab",
+      "bookmarks",
+      "portal"
     ]
   },
   {
@@ -1211,6 +1474,13 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "backup",
+      "encrypted",
+      "s3",
+      "sync",
+      "scheduler"
     ]
   },
   {
@@ -1253,6 +1523,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "groceries",
+      "pantry",
+      "chores",
+      "household",
+      "inventory"
     ]
   },
   {
@@ -1316,6 +1593,13 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "cron",
+      "monitoring",
+      "heartbeat",
+      "ping",
+      "alerts"
     ]
   },
   {
@@ -1358,6 +1642,12 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "dashboard",
+      "startpage",
+      "homelab",
+      "launcher"
     ]
   },
   {
@@ -1400,6 +1690,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "inventory",
+      "assets",
+      "home",
+      "organization",
+      "qr"
     ]
   },
   {
@@ -1441,6 +1738,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "speedtest",
+      "network",
+      "bandwidth",
+      "latency",
+      "monitoring"
     ]
   },
   {
@@ -1476,6 +1780,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "youtube",
+      "yt-dlp",
+      "downloader",
+      "video",
+      "media"
     ]
   },
   {
@@ -1532,6 +1843,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "music",
+      "subsonic",
+      "audio",
+      "streaming",
+      "media"
     ]
   },
   {
@@ -1560,6 +1878,12 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "read-later",
+      "bookmarks",
+      "articles",
+      "archive"
     ]
   },
   {
@@ -1588,6 +1912,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "notes",
+      "markdown",
+      "wiki",
+      "pkm",
+      "knowledge-base"
     ]
   },
   {
@@ -1608,7 +1939,13 @@
         "read_only": false
       }
     ],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "url-shortener",
+      "links",
+      "bookmarks",
+      "short-link"
+    ]
   },
   {
     "id": "triliumnext",
@@ -1636,6 +1973,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "notes",
+      "wiki",
+      "knowledge-base",
+      "pkm",
+      "hierarchy"
     ]
   },
   {
@@ -1648,7 +1992,16 @@
     "healthcheck_path": "/",
     "docs_url": "https://github.com/lissy93/web-check",
     "volumes": [],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "osint",
+      "dns",
+      "ssl",
+      "headers",
+      "seo",
+      "security",
+      "audit"
+    ]
   },
   {
     "id": "umami",
@@ -1672,7 +2025,14 @@
       ],
       "files": [],
       "yaml": "services:\n  umami:\n    image: ghcr.io/umami-software/umami:3.5.0\n    restart: unless-stopped\n    environment:\n      - DATABASE_URL=postgres://umami:{{SECRET:POSTGRES_PASSWORD}}@postgresql:5432/umami\n      - DATABASE_TYPE=postgres\n      - APP_SECRET={{SECRET:APP_SECRET}}\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:3000/api/heartbeat\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  postgresql:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    volumes:\n      - umami-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=umami\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=umami\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U umami -d umami\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  umami-postgres-data:\n"
-    }
+    },
+    "tags": [
+      "analytics",
+      "privacy",
+      "web-analytics",
+      "traffic",
+      "metrics"
+    ]
   },
   {
     "id": "ghost",
@@ -1696,7 +2056,14 @@
       ],
       "files": [],
       "yaml": "services:\n  ghost:\n    image: ghost:6\n    restart: unless-stopped\n    volumes:\n      - ghost-content-data:/var/lib/ghost/content\n    environment:\n      - url={{URL:APP}}\n      - database__client=mysql\n      - database__connection__host=mysql\n      - database__connection__user=ghost\n      - database__connection__password={{SECRET:MYSQL_PASSWORD}}\n      - database__connection__database=ghost\n    depends_on:\n      mysql:\n        condition: service_healthy\n\n  mysql:\n    image: mysql:8.0\n    restart: unless-stopped\n    volumes:\n      - ghost-mysql-data:/var/lib/mysql\n    environment:\n      - MYSQL_USER=ghost\n      - MYSQL_PASSWORD={{SECRET:MYSQL_PASSWORD}}\n      - MYSQL_DATABASE=ghost\n      - MYSQL_ROOT_PASSWORD={{SECRET:MYSQL_ROOT_PASSWORD}}\n    healthcheck:\n      test: [\"CMD\", \"mysqladmin\", \"ping\", \"-h\", \"127.0.0.1\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  ghost-content-data:\n  ghost-mysql-data:\n"
-    }
+    },
+    "tags": [
+      "blog",
+      "cms",
+      "newsletter",
+      "publishing",
+      "content"
+    ]
   },
   {
     "id": "bookstack",
@@ -1720,7 +2087,14 @@
       ],
       "files": [],
       "yaml": "services:\n  bookstack:\n    image: lscr.io/linuxserver/bookstack:26.09.3\n    restart: unless-stopped\n    environment:\n      - APP_URL={{URL:APP}}\n      - APP_KEY={{LARAVEL_KEY:APP_KEY}}\n      - PUID=1000\n      - PGID=1000\n      - TZ=UTC\n      - DB_HOST=mariadb\n      - DB_PORT=3306\n      - DB_USERNAME=bookstack\n      - DB_PASSWORD={{SECRET:MYSQL_PASSWORD}}\n      - DB_DATABASE=bookstack\n    volumes:\n      - bookstack-data:/config\n    healthcheck:\n      test: [\"CMD-SHELL\", \"curl -f http://127.0.0.1:80/\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n    depends_on:\n      mariadb:\n        condition: service_healthy\n\n  mariadb:\n    image: lscr.io/linuxserver/mariadb:11.8.9\n    restart: unless-stopped\n    environment:\n      - PUID=1000\n      - PGID=1000\n      - TZ=UTC\n      - MYSQL_ROOT_PASSWORD={{SECRET:MYSQL_ROOT_PASSWORD}}\n      - MYSQL_DATABASE=bookstack\n      - MYSQL_USER=bookstack\n      - MYSQL_PASSWORD={{SECRET:MYSQL_PASSWORD}}\n    volumes:\n      - bookstack-mariadb-data:/config\n    healthcheck:\n      test: [\"CMD-SHELL\", \"mariadb-admin ping -h 127.0.0.1 --silent\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  bookstack-data:\n  bookstack-mariadb-data:\n"
-    }
+    },
+    "tags": [
+      "wiki",
+      "docs",
+      "documentation",
+      "knowledge-base",
+      "books"
+    ]
   },
   {
     "id": "wordpress",
@@ -1744,7 +2118,14 @@
       ],
       "files": [],
       "yaml": "services:\n  wordpress:\n    image: wordpress:7.1.4\n    restart: unless-stopped\n    volumes:\n      - wordpress-files:/var/www/html\n    environment:\n      - WORDPRESS_DB_HOST=mariadb\n      - WORDPRESS_DB_USER=wordpress\n      - WORDPRESS_DB_PASSWORD={{SECRET:DB_PASSWORD}}\n      - WORDPRESS_DB_NAME=wordpress\n    depends_on:\n      mariadb:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  mariadb:\n    image: mariadb:11\n    restart: unless-stopped\n    volumes:\n      - wordpress-mariadb-data:/var/lib/mysql\n    environment:\n      - MYSQL_ROOT_PASSWORD={{SECRET:DB_ROOT_PASSWORD}}\n      - MYSQL_DATABASE=wordpress\n      - MYSQL_USER=wordpress\n      - MYSQL_PASSWORD={{SECRET:DB_PASSWORD}}\n    healthcheck:\n      test: [\"CMD\", \"healthcheck.sh\", \"--connect\", \"--innodb_initialized\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  wordpress-files:\n  wordpress-mariadb-data:\n"
-    }
+    },
+    "tags": [
+      "blog",
+      "cms",
+      "website",
+      "publishing",
+      "php"
+    ]
   },
   {
     "id": "wikijs",
@@ -1776,7 +2157,14 @@
       ],
       "files": [],
       "yaml": "services:\n  wikijs:\n    image: ghcr.io/requarks/wiki:3\n    restart: unless-stopped\n    depends_on:\n      postgres:\n        condition: service_healthy\n    environment:\n      - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}\n      - ADMIN_PASS={{SECRET:ADMIN_PASS}}\n      - DB_HOST=postgres\n      - DB_PORT=5432\n      - DB_USER=wikijs\n      - DB_PASS={{SECRET:POSTGRES_PASSWORD}}\n      - DB_NAME=wiki\n    healthcheck:\n      test: [\"CMD-SHELL\", \"curl --fail http://localhost:3000 || exit 1\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n      start_period: 30s\n\n  postgres:\n    image: postgres:18-alpine\n    restart: unless-stopped\n    environment:\n      - POSTGRES_DB=wiki\n      - POSTGRES_USER=wikijs\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U wikijs -d wiki\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n    volumes:\n      - wikijs-postgres-data:/var/lib/postgresql\n\nvolumes:\n  wikijs-postgres-data:\n"
-    }
+    },
+    "tags": [
+      "wiki",
+      "docs",
+      "documentation",
+      "markdown",
+      "knowledge-base"
+    ]
   },
   {
     "id": "docuseal",
@@ -1800,7 +2188,14 @@
       ],
       "files": [],
       "yaml": "services:\n  docuseal:\n    image: docuseal/docuseal:3.3.6\n    restart: unless-stopped\n    environment:\n      - HOST={{FQDN:APP}}\n      - DATABASE_URL=postgresql://docuseal:{{SECRET:POSTGRES_PASSWORD}}@postgresql:5432/docuseal\n    volumes:\n      - docuseal-data:/data\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-q\", \"--spider\", \"http://127.0.0.1:3000\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  postgresql:\n    image: postgres:18-alpine\n    restart: unless-stopped\n    volumes:\n      - docuseal-postgres-data:/var/lib/postgresql\n    environment:\n      - POSTGRES_USER=docuseal\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=docuseal\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U docuseal -d docuseal\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  docuseal-data:\n  docuseal-postgres-data:\n"
-    }
+    },
+    "tags": [
+      "esign",
+      "signature",
+      "pdf",
+      "documents",
+      "docusign"
+    ]
   },
   {
     "id": "fider",
@@ -1824,7 +2219,14 @@
       ],
       "files": [],
       "yaml": "services:\n  fider:\n    image: getfider/fider:v0.40.0\n    restart: unless-stopped\n    depends_on:\n      database:\n        condition: service_healthy\n    environment:\n      - BASE_URL={{URL:APP}}\n      - DATABASE_URL=postgres://fider:{{SECRET:POSTGRES_PASSWORD}}@database:5432/fider?sslmode=disable\n      - JWT_SECRET={{SECRET:JWT_SECRET}}\n      - EMAIL_NOREPLY=noreply@{{FQDN:APP}}\n    healthcheck:\n      test: [\"CMD\", \"/app/fider\", \"ping\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  database:\n    image: postgres:17\n    restart: unless-stopped\n    volumes:\n      - fider-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=fider\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=fider\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U fider -d fider\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  fider-postgres-data:\n"
-    }
+    },
+    "tags": [
+      "feedback",
+      "roadmap",
+      "voting",
+      "product",
+      "feature-request"
+    ]
   },
   {
     "id": "paperless",
@@ -1856,7 +2258,15 @@
       ],
       "files": [],
       "yaml": "services:\n  redis:\n    image: valkey/valkey:9-alpine\n    restart: unless-stopped\n    volumes:\n      - paperless-redis:/data\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"ping\"]\n      timeout: 10s\n      retries: 5\n\n  paperless:\n    image: paperlessngx/paperless-ngx:3.4.2\n    restart: unless-stopped\n    depends_on:\n      redis:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-fs\", \"-S\", \"--max-time\", \"2\", \"http://localhost:8000\"]\n      interval: 30s\n      timeout: 10s\n      retries: 5\n    volumes:\n      - paperless-data:/usr/src/paperless/data\n      - paperless-media:/usr/src/paperless/media\n      - paperless-export:/usr/src/paperless/export\n      - paperless-consume:/usr/src/paperless/consume\n    environment:\n      - PAPERLESS_URL={{URL:APP}}\n      - PAPERLESS_ADMIN_USER=${PAPERLESS_ADMIN_USER:-admin}\n      - PAPERLESS_ADMIN_PASSWORD={{SECRET:PAPERLESS_ADMIN_PASSWORD}}\n      - PAPERLESS_REDIS=redis://redis:6379\n      - PAPERLESS_SECRET_KEY={{SECRET:PAPERLESS_SECRET_KEY}}\n\nvolumes:\n  paperless-redis:\n  paperless-data:\n  paperless-media:\n  paperless-export:\n  paperless-consume:\n"
-    }
+    },
+    "tags": [
+      "ocr",
+      "dms",
+      "pdf",
+      "documents",
+      "archive",
+      "scan"
+    ]
   },
   {
     "id": "linkwarden",
@@ -1881,7 +2291,14 @@
       ],
       "files": [],
       "yaml": "services:\n  linkwarden:\n    image: ghcr.io/linkwarden/linkwarden:v2.17.0\n    restart: unless-stopped\n    environment:\n      - NEXTAUTH_URL={{URL:APP}}/api/v1/auth\n      - NEXTAUTH_SECRET={{SECRET:NEXTAUTH_SECRET}}\n      - MEILI_MASTER_KEY={{SECRET:MEILI_MASTER_KEY}}\n      - DATABASE_URL=postgresql://linkwarden:{{SECRET:POSTGRES_PASSWORD}}@postgresql:5432/linkwarden\n    volumes:\n      - linkwarden-data:/data/data\n    depends_on:\n      postgresql:\n        condition: service_healthy\n      meilisearch:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:3000\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  postgresql:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    volumes:\n      - linkwarden-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=linkwarden\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=linkwarden\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U linkwarden -d linkwarden\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\n  meilisearch:\n    image: getmeili/meilisearch:v1.13.3\n    restart: unless-stopped\n    environment:\n      - MEILI_MASTER_KEY={{SECRET:MEILI_MASTER_KEY}}\n    volumes:\n      - linkwarden-meilisearch-data:/meili_data\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:7700/health\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  linkwarden-data:\n  linkwarden-postgres-data:\n  linkwarden-meilisearch-data:\n"
-    }
+    },
+    "tags": [
+      "bookmarks",
+      "archive",
+      "links",
+      "search",
+      "read-later"
+    ]
   },
   {
     "id": "listmonk",
@@ -1906,7 +2323,14 @@
       ],
       "files": [],
       "yaml": "services:\n  listmonk:\n    image: listmonk/listmonk:v6.2.0\n    restart: unless-stopped\n    environment:\n      - LISTMONK_app__address=0.0.0.0:9000\n      - LISTMONK_db__host=postgres\n      - LISTMONK_db__database=listmonk\n      - LISTMONK_db__user=listmonk\n      - LISTMONK_db__password={{SECRET:POSTGRES_PASSWORD}}\n      - LISTMONK_db__port=5432\n      - TZ=UTC\n    volumes:\n      - listmonk-uploads:/listmonk/uploads\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-q\", \"--spider\", \"http://127.0.0.1:9000\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n    depends_on:\n      postgres:\n        condition: service_healthy\n      listmonk-init:\n        condition: service_completed_successfully\n\n  listmonk-init:\n    image: listmonk/listmonk:v6.2.0\n    command: \"./listmonk --install --yes --idempotent\"\n    restart: \"no\"\n    depends_on:\n      postgres:\n        condition: service_healthy\n    environment:\n      - LISTMONK_db__host=postgres\n      - LISTMONK_db__database=listmonk\n      - LISTMONK_db__user=listmonk\n      - LISTMONK_db__password={{SECRET:POSTGRES_PASSWORD}}\n      - LISTMONK_db__port=5432\n\n  postgres:\n    image: postgres:18-alpine\n    restart: unless-stopped\n    environment:\n      - POSTGRES_DB=listmonk\n      - POSTGRES_USER=listmonk\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n    volumes:\n      - listmonk-postgres-data:/var/lib/postgresql\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U listmonk -d listmonk\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  listmonk-uploads:\n  listmonk-postgres-data:\n"
-    }
+    },
+    "tags": [
+      "newsletter",
+      "email",
+      "mailing-list",
+      "campaigns",
+      "smtp"
+    ]
   },
   {
     "id": "pocket-id",
@@ -1963,6 +2387,15 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "sso",
+      "oidc",
+      "oauth2",
+      "passkey",
+      "webauthn",
+      "identity",
+      "auth"
     ]
   },
   {
@@ -2013,6 +2446,15 @@
         "is_secret": true,
         "auto_generate": true
       }
+    ],
+    "tags": [
+      "ai",
+      "llm",
+      "agents",
+      "rag",
+      "langchain",
+      "no-code",
+      "workflow"
     ]
   },
   {
@@ -2034,7 +2476,14 @@
         "read_only": false
       }
     ],
-    "env_vars": []
+    "env_vars": [],
+    "tags": [
+      "analytics",
+      "privacy",
+      "lightweight",
+      "metrics",
+      "sqlite"
+    ]
   },
   {
     "id": "mealie",
@@ -2084,6 +2533,13 @@
         "is_secret": false,
         "auto_generate": false
       }
+    ],
+    "tags": [
+      "recipes",
+      "meal-plan",
+      "shopping-list",
+      "food",
+      "cooking"
     ]
   },
   {
@@ -2108,7 +2564,15 @@
       ],
       "files": [],
       "yaml": "services:\n  metabase:\n    image: metabase/metabase:v0.65.4.4\n    restart: unless-stopped\n    environment:\n      - MB_DB_TYPE=postgres\n      - MB_DB_HOST=postgresql\n      - MB_DB_PORT=5432\n      - MB_DB_DBNAME=metabase\n      - MB_DB_USER=metabase\n      - MB_DB_PASS={{SECRET:POSTGRES_PASSWORD}}\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD-SHELL\", \"curl --fail -I http://127.0.0.1:3000/api/health || exit 1\"]\n      interval: 10s\n      timeout: 20s\n      retries: 10\n\n  postgresql:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    volumes:\n      - metabase-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=metabase\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=metabase\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U metabase -d metabase\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  metabase-postgres-data:\n"
-    }
+    },
+    "tags": [
+      "bi",
+      "sql",
+      "analytics",
+      "dashboards",
+      "reporting",
+      "data"
+    ]
   },
   {
     "id": "n8n-postgres",
@@ -2133,7 +2597,15 @@
       ],
       "files": [],
       "yaml": "services:\n  n8n:\n    image: n8nio/n8n:2.47.7\n    restart: unless-stopped\n    environment:\n      - N8N_EDITOR_BASE_URL={{URL:APP}}\n      - WEBHOOK_URL={{URL:APP}}\n      - N8N_HOST={{FQDN:APP}}\n      - N8N_PROTOCOL=https\n      - GENERIC_TIMEZONE=UTC\n      - TZ=UTC\n      - DB_TYPE=postgresdb\n      - DB_POSTGRESDB_DATABASE=n8n\n      - DB_POSTGRESDB_HOST=postgresql\n      - DB_POSTGRESDB_PORT=5432\n      - DB_POSTGRESDB_USER=n8n\n      - DB_POSTGRESDB_SCHEMA=public\n      - DB_POSTGRESDB_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - N8N_RUNNERS_ENABLED=true\n      - N8N_RUNNERS_MODE=external\n      - N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0\n      - N8N_RUNNERS_BROKER_PORT=5679\n      - N8N_RUNNERS_AUTH_TOKEN={{SECRET:N8N_RUNNERS_AUTH_TOKEN}}\n      - N8N_NATIVE_PYTHON_RUNNER=true\n      - N8N_PROXY_HOPS=1\n    volumes:\n      - n8n-pg-data:/home/node/.n8n\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD-SHELL\", \"wget -qO- http://127.0.0.1:5678/healthz\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  task-runners:\n    image: n8nio/runners:2.47.7\n    restart: unless-stopped\n    environment:\n      - N8N_RUNNERS_TASK_BROKER_URI=http://n8n:5679\n      - N8N_RUNNERS_AUTH_TOKEN={{SECRET:N8N_RUNNERS_AUTH_TOKEN}}\n      - N8N_RUNNERS_AUTO_SHUTDOWN_TIMEOUT=15\n      - N8N_RUNNERS_MAX_CONCURRENCY=5\n    depends_on:\n      - n8n\n    healthcheck:\n      test: [\"CMD-SHELL\", \"wget -qO- http://127.0.0.1:5680/healthz\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  postgresql:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    volumes:\n      - n8n-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=n8n\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=n8n\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U n8n -d n8n\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  n8n-pg-data:\n  n8n-postgres-data:\n"
-    }
+    },
+    "tags": [
+      "workflow",
+      "automation",
+      "postgres",
+      "queue",
+      "ai",
+      "webhook"
+    ]
   },
   {
     "id": "directus",
@@ -2166,7 +2638,15 @@
       ],
       "files": [],
       "yaml": "services:\n  directus:\n    image: directus/directus:12\n    restart: unless-stopped\n    volumes:\n      - directus-uploads:/directus/uploads\n      - directus-extensions:/directus/extensions\n      - directus-templates:/directus/templates\n    environment:\n      - KEY={{SECRET:DIRECTUS_KEY}}\n      - SECRET={{SECRET:DIRECTUS_SECRET}}\n      - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}\n      - ADMIN_PASSWORD={{SECRET:ADMIN_PASSWORD}}\n      - DB_CLIENT=postgres\n      - DB_HOST=postgresql\n      - DB_PORT=5432\n      - DB_DATABASE=directus\n      - DB_USER=directus\n      - DB_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - REDIS_HOST=redis\n      - REDIS_PORT=6379\n      - WEBSOCKETS_ENABLED=true\n      - IP_TRUST_PROXY=true\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-q\", \"--spider\", \"http://127.0.0.1:8055/server/ping\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n    depends_on:\n      postgresql:\n        condition: service_healthy\n      redis:\n        condition: service_healthy\n\n  postgresql:\n    image: postgis/postgis:16-3.4-alpine\n    restart: unless-stopped\n    volumes:\n      - directus-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=directus\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=directus\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U directus -d directus\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\n  redis:\n    image: redis:7-alpine\n    restart: unless-stopped\n    command: redis-server --appendonly yes\n    volumes:\n      - directus-redis-data:/data\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"ping\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  directus-uploads:\n  directus-extensions:\n  directus-templates:\n  directus-postgres-data:\n  directus-redis-data:\n"
-    }
+    },
+    "tags": [
+      "cms",
+      "headless",
+      "api",
+      "database",
+      "postgis",
+      "admin"
+    ]
   },
   {
     "id": "gitea",
@@ -2190,7 +2670,15 @@
       ],
       "files": [],
       "yaml": "services:\n  gitea:\n    image: gitea/gitea:28.4.0\n    restart: unless-stopped\n    environment:\n      - USER_UID=1000\n      - USER_GID=1000\n      - GITEA__server__ROOT_URL={{URL:APP}}\n      - GITEA__server__DISABLE_SSH=true\n      - GITEA__database__DB_TYPE=postgres\n      - GITEA__database__HOST=postgresql:5432\n      - GITEA__database__NAME=gitea\n      - GITEA__database__USER=gitea\n      - GITEA__database__PASSWD={{SECRET:POSTGRES_PASSWORD}}\n    volumes:\n      - gitea-data:/data\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:3000\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  postgresql:\n    image: postgres:18-alpine\n    restart: unless-stopped\n    volumes:\n      - gitea-postgres-data:/var/lib/postgresql\n    environment:\n      - POSTGRES_USER=gitea\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=gitea\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U gitea -d gitea\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  gitea-data:\n  gitea-postgres-data:\n"
-    }
+    },
+    "tags": [
+      "git",
+      "repo",
+      "code",
+      "postgres",
+      "self-hosted",
+      "pull-request"
+    ]
   },
   {
     "id": "docmost",
@@ -2215,6 +2703,308 @@
       ],
       "files": [],
       "yaml": "services:\n  docmost:\n    image: docmost/docmost:0.97.0\n    restart: unless-stopped\n    depends_on:\n      postgresql:\n        condition: service_healthy\n      redis:\n        condition: service_healthy\n    environment:\n      - APP_SECRET={{SECRET:APP_SECRET}}\n      - APP_URL={{URL:APP}}\n      - DATABASE_URL=postgresql://docmost:{{SECRET:POSTGRES_PASSWORD}}@postgresql/docmost?schema=public\n      - REDIS_URL=redis://redis:6379\n    volumes:\n      - docmost-storage:/app/data/storage\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:3000\"]\n      interval: 10s\n      timeout: 10s\n      retries: 15\n\n  postgresql:\n    image: postgres:18-alpine\n    restart: unless-stopped\n    environment:\n      - POSTGRES_USER=docmost\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=docmost\n    volumes:\n      - docmost-postgres-data:/var/lib/postgresql\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U docmost -d docmost\"]\n      interval: 5s\n      timeout: 10s\n      retries: 15\n\n  redis:\n    image: redis:8.10-alpine\n    restart: unless-stopped\n    volumes:\n      - docmost-redis-data:/data\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"PING\"]\n      interval: 5s\n      timeout: 10s\n      retries: 15\n\nvolumes:\n  docmost-storage:\n  docmost-postgres-data:\n  docmost-redis-data:\n"
+    },
+    "tags": [
+      "wiki",
+      "docs",
+      "notion",
+      "confluence",
+      "collaboration",
+      "markdown"
+    ]
+  },
+  {
+    "id": "authentik",
+    "name": "Authentik",
+    "category": "Authentication",
+    "description": "Flexible open-source identity provider supporting SSO, OIDC, SAML, and LDAP.",
+    "tags": [
+      "sso",
+      "oidc",
+      "oauth2",
+      "saml",
+      "ldap",
+      "identity",
+      "auth",
+      "mfa"
+    ],
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 9000,
+    "healthcheck_path": "/-/health/live/",
+    "docs_url": "https://docs.goauthentik.io/docs/installation/docker-compose",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "authentik-server",
+      "primary_port": 9000,
+      "requires_domain": false,
+      "services": [
+        "authentik-server",
+        "authentik-worker",
+        "postgresql"
+      ],
+      "files": [],
+      "yaml": "services:\n  authentik-server:\n    image: ghcr.io/goauthentik/server:2026.8.5\n    restart: unless-stopped\n    command: server\n    environment:\n      - AUTHENTIK_POSTGRESQL__HOST=postgresql\n      - AUTHENTIK_POSTGRESQL__USER=authentik\n      - AUTHENTIK_POSTGRESQL__NAME=authentik\n      - AUTHENTIK_POSTGRESQL__PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - AUTHENTIK_SECRET_KEY={{SECRET:AUTHENTIK_SECRET_KEY}}\n      - AUTHENTIK_ERROR_REPORTING__ENABLED=false\n    volumes:\n      - authentik-data:/data\n      - authentik-templates:/templates\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD-SHELL\", \"ak healthcheck\"]\n      interval: 15s\n      timeout: 10s\n      retries: 10\n\n  authentik-worker:\n    image: ghcr.io/goauthentik/server:2026.8.5\n    restart: unless-stopped\n    command: worker\n    environment:\n      - AUTHENTIK_POSTGRESQL__HOST=postgresql\n      - AUTHENTIK_POSTGRESQL__USER=authentik\n      - AUTHENTIK_POSTGRESQL__NAME=authentik\n      - AUTHENTIK_POSTGRESQL__PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - AUTHENTIK_SECRET_KEY={{SECRET:AUTHENTIK_SECRET_KEY}}\n      - AUTHENTIK_ERROR_REPORTING__ENABLED=false\n    volumes:\n      - authentik-data:/data\n      - authentik-templates:/templates\n    depends_on:\n      postgresql:\n        condition: service_healthy\n\n  postgresql:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -d authentik -U authentik\"]\n      interval: 5s\n      timeout: 10s\n      retries: 15\n    volumes:\n      - authentik-db:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_USER=authentik\n      - POSTGRES_DB=authentik\n\nvolumes:\n  authentik-data:\n  authentik-templates:\n  authentik-db:\n"
+    }
+  },
+  {
+    "id": "keycloak",
+    "name": "Keycloak",
+    "category": "Authentication",
+    "description": "Enterprise identity and access management with OIDC, SAML, RBAC, and PostgreSQL.",
+    "tags": [
+      "sso",
+      "iam",
+      "oidc",
+      "oauth2",
+      "saml",
+      "rbac",
+      "identity",
+      "auth"
+    ],
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 8080,
+    "healthcheck_path": "/",
+    "docs_url": "https://www.keycloak.org/documentation",
+    "volumes": [],
+    "env_vars": [
+      {
+        "key": "KC_BOOTSTRAP_ADMIN_USERNAME",
+        "default_value": "admin",
+        "description": "Username for the initial Keycloak admin.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ],
+    "compose": {
+      "primary_service": "keycloak",
+      "primary_port": 8080,
+      "requires_domain": true,
+      "services": [
+        "keycloak",
+        "postgres"
+      ],
+      "files": [],
+      "yaml": "services:\n  keycloak:\n    image: quay.io/keycloak/keycloak:26.8\n    restart: unless-stopped\n    command: [\"start\"]\n    environment:\n      - TZ=UTC\n      - KC_BOOTSTRAP_ADMIN_USERNAME=${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}\n      - KC_BOOTSTRAP_ADMIN_PASSWORD={{SECRET:ADMIN_PASSWORD}}\n      - KC_DB=postgres\n      - KC_DB_USERNAME=keycloak\n      - KC_DB_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - KC_DB_URL=jdbc:postgresql://postgres:5432/keycloak\n      - KC_HOSTNAME={{URL:APP}}\n      - KC_HTTP_ENABLED=true\n      - KC_HEALTH_ENABLED=true\n      - KC_PROXY_HEADERS=xforwarded\n    volumes:\n      - keycloak-data:/opt/keycloak/data\n    depends_on:\n      postgres:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD-SHELL\", \"exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost:9000\\r\\nConnection: close\\r\\n\\r\\n' >&3; cat <&3 | grep -q 'UP'\"]\n      interval: 10s\n      timeout: 10s\n      retries: 15\n\n  postgres:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    volumes:\n      - keycloak-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=keycloak\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=keycloak\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U keycloak -d keycloak\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  keycloak-data:\n  keycloak-postgres-data:\n"
+    }
+  },
+  {
+    "id": "litellm",
+    "name": "LiteLLM",
+    "category": "AI",
+    "description": "Unified OpenAI-compatible proxy gateway for 100+ LLMs with spend tracking and Redis cache.",
+    "tags": [
+      "ai",
+      "llm",
+      "proxy",
+      "gateway",
+      "openai",
+      "anthropic",
+      "ollama",
+      "api"
+    ],
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 4000,
+    "healthcheck_path": "/health/liveliness",
+    "docs_url": "https://docs.litellm.ai/",
+    "volumes": [],
+    "env_vars": [
+      {
+        "key": "UI_USERNAME",
+        "default_value": "admin",
+        "description": "Username for the LiteLLM admin UI.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ],
+    "compose": {
+      "primary_service": "litellm",
+      "primary_port": 4000,
+      "requires_domain": false,
+      "services": [
+        "litellm",
+        "postgres",
+        "redis"
+      ],
+      "files": [
+        {
+          "path": "litellm-config.yaml",
+          "content": "general_settings:\n  proxy_batch_write_at: 60\n  store_prompts_in_spend_logs: false\n\nlitellm_settings:\n  drop_params: true\n  num_retries: 1\n  request_timeout: 120\n  telemetry: false\n  cache: true\n  cache_params:\n    type: redis\n    host: os.environ/REDIS_HOST\n    port: os.environ/REDIS_PORT\n    namespace: \"litellm_cache\"\n    ttl: 600\n"
+        }
+      ],
+      "yaml": "services:\n  litellm:\n    image: ghcr.io/berriai/litellm-database:1.109.1\n    restart: unless-stopped\n    command: [\"--config\", \"/app/config.yaml\", \"--port\", \"4000\", \"--num_workers\", \"2\"]\n    depends_on:\n      postgres:\n        condition: service_healthy\n      redis:\n        condition: service_healthy\n    environment:\n      - LITELLM_LOG=ERROR\n      - LITELLM_MODE=PRODUCTION\n      - LITELLM_MASTER_KEY=sk-{{SECRET:LITELLM_MASTER_KEY}}\n      - LITELLM_SALT_KEY={{SECRET:LITELLM_SALT_KEY}}\n      - UI_USERNAME=${UI_USERNAME:-admin}\n      - UI_PASSWORD={{SECRET:UI_PASSWORD}}\n      - DATABASE_URL=postgresql://litellm:{{SECRET:POSTGRES_PASSWORD}}@postgres:5432/litellm\n      - REDIS_HOST=redis\n      - REDIS_PORT=6379\n      - STORE_MODEL_IN_DB=True\n    volumes:\n      - ./litellm-config.yaml:/app/config.yaml:ro\n    healthcheck:\n      test: [\"CMD\", \"python\", \"-c\", \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness',timeout=5)\"]\n      interval: 30s\n      timeout: 5s\n      retries: 5\n      start_period: 30s\n\n  postgres:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    environment:\n      - POSTGRES_DB=litellm\n      - POSTGRES_USER=litellm\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n    volumes:\n      - litellm-pg-data:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -h localhost -U litellm -d litellm\"]\n      interval: 5s\n      timeout: 5s\n      retries: 10\n\n  redis:\n    image: redis:7-alpine\n    restart: unless-stopped\n    command: redis-server --appendonly yes\n    volumes:\n      - litellm-redis-data:/data\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"ping\"]\n      interval: 5s\n      timeout: 5s\n      retries: 10\n\nvolumes:\n  litellm-pg-data:\n  litellm-redis-data:\n"
+    }
+  },
+  {
+    "id": "librechat",
+    "name": "LibreChat",
+    "category": "AI",
+    "description": "Multi-provider AI chat workspace with MongoDB, Meilisearch, and pgvector RAG.",
+    "tags": [
+      "ai",
+      "llm",
+      "chat",
+      "rag",
+      "openai",
+      "anthropic",
+      "gpt",
+      "agents"
+    ],
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 3080,
+    "healthcheck_path": "/health",
+    "docs_url": "https://www.librechat.ai/docs",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "librechat",
+      "primary_port": 3080,
+      "requires_domain": true,
+      "services": [
+        "librechat",
+        "mongodb",
+        "meilisearch",
+        "vectordb",
+        "rag-api"
+      ],
+      "files": [
+        {
+          "path": "librechat.yaml",
+          "content": "version: 1.2.8\ncache: true\n"
+        }
+      ],
+      "yaml": "services:\n  librechat:\n    image: ghcr.io/danny-avila/librechat-dev-api:6ecd1b510faaa593ad954fb6276c18e5f12a8e53\n    restart: unless-stopped\n    environment:\n      - DOMAIN_CLIENT={{URL:APP}}\n      - DOMAIN_SERVER={{URL:APP}}\n      - HOST=0.0.0.0\n      - PORT=3080\n      - MONGO_URI=mongodb://librechat:{{SECRET:MONGO_PASSWORD}}@mongodb:27017/librechat?authSource=admin\n      - MEILI_HOST=http://meilisearch:7700\n      - MEILI_MASTER_KEY={{SECRET:MEILI_MASTER_KEY}}\n      - RAG_PORT=8000\n      - RAG_API_URL=http://rag-api:8000\n      - JWT_SECRET={{SECRET:JWT_SECRET}}\n      - JWT_REFRESH_SECRET={{SECRET:JWT_REFRESH_SECRET}}\n      - CREDS_KEY={{HEX64:CREDS_KEY}}\n      - CREDS_IV={{HEX32:CREDS_IV}}\n      - APP_TITLE=LibreChat\n      - ALLOW_EMAIL_LOGIN=true\n      - ALLOW_REGISTRATION=true\n      - ALLOW_UNVERIFIED_EMAIL_LOGIN=true\n      - NO_INDEX=true\n    volumes:\n      - librechat-images:/app/client/public/images\n      - librechat-logs:/app/api/logs\n      - librechat-uploads:/app/uploads\n      - ./librechat.yaml:/app/librechat.yaml:ro\n    depends_on:\n      mongodb:\n        condition: service_healthy\n      meilisearch:\n        condition: service_healthy\n      vectordb:\n        condition: service_healthy\n      rag-api:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"--no-verbose\", \"--tries=1\", \"--spider\", \"http://127.0.0.1:3080/health\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  mongodb:\n    image: mongo:8\n    restart: unless-stopped\n    environment:\n      - MONGO_INITDB_ROOT_USERNAME=librechat\n      - MONGO_INITDB_ROOT_PASSWORD={{SECRET:MONGO_PASSWORD}}\n    volumes:\n      - librechat-mongodb-data:/data/db\n    healthcheck:\n      test: [\"CMD\", \"mongosh\", \"--eval\", \"db.runCommand('ping').ok\", \"127.0.0.1:27017/test\", \"--quiet\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\n  meilisearch:\n    image: getmeili/meilisearch:v1.35.1\n    restart: unless-stopped\n    environment:\n      - MEILI_MASTER_KEY={{SECRET:MEILI_MASTER_KEY}}\n      - MEILI_ENV=production\n      - MEILI_HOST=http://meilisearch:7700\n    volumes:\n      - librechat-meilisearch-data:/meili_data\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:7700/health\"]\n      interval: 5s\n      timeout: 10s\n      retries: 15\n\n  vectordb:\n    image: pgvector/pgvector:pg16\n    restart: unless-stopped\n    environment:\n      - POSTGRES_DB=rag\n      - POSTGRES_USER=librechat\n      - POSTGRES_PASSWORD={{SECRET:VECTOR_PASSWORD}}\n    volumes:\n      - librechat-vectordb-data:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U librechat -d rag\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\n  rag-api:\n    image: ghcr.io/danny-avila/librechat-rag-api-dev-lite:v0.9.0\n    restart: unless-stopped\n    environment:\n      - POSTGRES_DB=rag\n      - POSTGRES_USER=librechat\n      - POSTGRES_PASSWORD={{SECRET:VECTOR_PASSWORD}}\n      - DB_HOST=vectordb\n      - DB_USER=librechat\n      - DB_PASSWORD={{SECRET:VECTOR_PASSWORD}}\n      - DB_NAME=rag\n      - RAG_PORT=8000\n    depends_on:\n      vectordb:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"python\", \"-c\", \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  librechat-images:\n  librechat-logs:\n  librechat-uploads:\n  librechat-mongodb-data:\n  librechat-meilisearch-data:\n  librechat-vectordb-data:\n"
+    }
+  },
+  {
+    "id": "mailpit",
+    "name": "Mailpit",
+    "category": "Email",
+    "description": "Email and SMTP testing tool with web UI and REST API for developers.",
+    "tags": [
+      "email",
+      "smtp",
+      "testing",
+      "dev",
+      "mail",
+      "api"
+    ],
+    "kind": "prebuilt_image",
+    "image": "axllent/mailpit:v1.33.1",
+    "container_port": 8025,
+    "healthcheck_path": "/readyz",
+    "docs_url": "https://mailpit.axllent.org/docs/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "MP_MAX_MESSAGES",
+        "default_value": "5000",
+        "description": "Maximum number of messages stored before pruning.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "MP_DATABASE",
+        "default_value": "/data/mailpit.db",
+        "description": "SQLite database path inside the container.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "MP_SMTP_AUTH_ACCEPT_ANY",
+        "default_value": "1",
+        "description": "Accept any SMTP username/password in dev environments.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "MP_SMTP_AUTH_ALLOW_INSECURE",
+        "default_value": "1",
+        "description": "Allow SMTP auth without TLS on trusted networks.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "filebrowser",
+    "name": "File Browser",
+    "category": "Storage",
+    "description": "Web-based file manager and explorer with persistent storage and config.",
+    "tags": [
+      "files",
+      "storage",
+      "file-manager",
+      "explorer",
+      "upload",
+      "web"
+    ],
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 80,
+    "healthcheck_path": "/",
+    "docs_url": "https://filebrowser.org/",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "filebrowser",
+      "primary_port": 80,
+      "requires_domain": false,
+      "services": [
+        "filebrowser"
+      ],
+      "files": [
+        {
+          "path": "filebrowser.json",
+          "content": "{\n  \"address\": \"0.0.0.0\",\n  \"port\": 80,\n  \"database\": \"/database/filebrowser.db\",\n  \"root\": \"/srv\"\n}\n"
+        }
+      ],
+      "yaml": "services:\n  filebrowser:\n    image: filebrowser/filebrowser:v2.63.23\n    restart: unless-stopped\n    volumes:\n      - filebrowser-srv:/srv\n      - filebrowser-db:/database\n      - ./filebrowser.json:/.filebrowser.json:ro\n\nvolumes:\n  filebrowser-srv:\n  filebrowser-db:\n"
+    }
+  },
+  {
+    "id": "firefly",
+    "name": "Firefly III",
+    "category": "Finance",
+    "description": "Personal finance manager for budgets, transactions, and reports backed by MariaDB.",
+    "tags": [
+      "finance",
+      "budget",
+      "accounting",
+      "money",
+      "expenses",
+      "personal-finance"
+    ],
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 8080,
+    "healthcheck_path": "/health",
+    "docs_url": "https://docs.firefly-iii.org/",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "firefly",
+      "primary_port": 8080,
+      "requires_domain": true,
+      "services": [
+        "firefly",
+        "mysql",
+        "cron"
+      ],
+      "files": [],
+      "yaml": "services:\n  firefly:\n    image: fireflyiii/core:version-6.7.9\n    restart: unless-stopped\n    environment:\n      - APP_URL={{URL:APP}}\n      - APP_KEY={{LARAVEL_KEY:APP_KEY}}\n      - DB_HOST=mysql\n      - DB_PORT=3306\n      - DB_CONNECTION=mysql\n      - DB_DATABASE=firefly\n      - DB_USERNAME=firefly\n      - DB_PASSWORD={{SECRET:MYSQL_PASSWORD}}\n      - STATIC_CRON_TOKEN={{HEX32:STATIC_CRON_TOKEN}}\n      - TRUSTED_PROXIES=*\n    volumes:\n      - firefly-upload:/var/www/html/storage/upload\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:8080/health\"]\n      interval: 10s\n      timeout: 15s\n      retries: 10\n    depends_on:\n      mysql:\n        condition: service_healthy\n\n  mysql:\n    image: mariadb:12\n    restart: unless-stopped\n    environment:\n      - MYSQL_USER=firefly\n      - MYSQL_PASSWORD={{SECRET:MYSQL_PASSWORD}}\n      - MYSQL_DATABASE=firefly\n      - MYSQL_ROOT_PASSWORD={{SECRET:MYSQL_ROOT_PASSWORD}}\n    healthcheck:\n      test: [\"CMD\", \"mariadb-admin\", \"ping\", \"-h\", \"127.0.0.1\", \"-uroot\", \"-p{{SECRET:MYSQL_ROOT_PASSWORD}}\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n    volumes:\n      - firefly-mysql-data:/var/lib/mysql\n\n  cron:\n    image: alpine:3.24.4\n    restart: unless-stopped\n    command:\n      - sh\n      - -c\n      - 'echo \"0 3 * * * wget -qO- http://firefly:8080/api/v1/cron/{{HEX32:STATIC_CRON_TOKEN}}\" | crontab - && crond -f -L /dev/stdout'\n    environment:\n      - STATIC_CRON_TOKEN={{HEX32:STATIC_CRON_TOKEN}}\n    depends_on:\n      - firefly\n\nvolumes:\n  firefly-upload:\n  firefly-mysql-data:\n"
     }
   }
 ]
