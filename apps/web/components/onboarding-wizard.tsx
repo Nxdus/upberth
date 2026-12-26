@@ -11,8 +11,6 @@ import {
   ExternalLinkIcon,
   GitBranchIcon,
   GlobeIcon,
-  HardDriveIcon,
-  LayersIcon,
   PlayIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -20,6 +18,7 @@ import {
   ServerIcon,
 } from "lucide-react"
 
+import { AppTemplateLogo } from "@/components/app-template-logo"
 import { DomainSetup } from "@/components/domain-setup"
 import { StatusIndicator } from "@/components/status-indicator"
 import { UpberthLogo } from "@/components/upberth-logo"
@@ -55,6 +54,7 @@ import type {
   ProxyControlResponse,
 } from "@/lib/api-types"
 import type { NodeSnapshot } from "@/lib/control-plane"
+import { ENGINE_BY_KIND } from "@/lib/managed-service-engines"
 import { cn } from "@/lib/utils"
 
 export type OnboardingStep = "node" | "github" | "infra" | "ready"
@@ -78,50 +78,11 @@ const VALID_STEPS = new Set<OnboardingStep>([
   "ready",
 ])
 
-const DB_ENGINES: Array<{
-  kind: ManagedServiceKind
-  label: string
-  tagline: string
-  defaultPort: string
-  defaultName: string
-  icon: React.ComponentType<{ className?: string }>
-}> = [
-  {
-    kind: "postgres",
-    label: "PostgreSQL 17",
-    tagline: "Relational SQL",
-    defaultPort: "15432",
-    defaultName: "primary-db",
-    icon: DatabaseIcon,
-  },
-  {
-    kind: "redis",
-    label: "Redis 7",
-    tagline: "In-memory cache",
-    defaultPort: "16379",
-    defaultName: "app-cache",
-    icon: LayersIcon,
-  },
-  {
-    kind: "seaweedfs",
-    label: "SeaweedFS S3",
-    tagline: "Object storage",
-    defaultPort: "18333",
-    defaultName: "object-storage",
-    icon: HardDriveIcon,
-  },
+const DB_ENGINES = [
+  ENGINE_BY_KIND.postgres,
+  ENGINE_BY_KIND.redis,
+  ENGINE_BY_KIND.seaweedfs,
 ]
-
-const ENGINE_LABELS: Record<ManagedServiceKind, string> = {
-  postgres: "PostgreSQL 17",
-  redis: "Redis 7",
-  seaweedfs: "SeaweedFS S3",
-  mysql: "MySQL 8.4",
-  mariadb: "MariaDB 11",
-  mongodb: "MongoDB 8",
-  valkey: "Valkey 8",
-  meilisearch: "Meilisearch",
-}
 
 export function OnboardingWizard({
   auth,
@@ -186,8 +147,8 @@ export function OnboardingWizard({
   const [proxyError, setProxyError] = React.useState<string | null>(null)
 
   const [dbKind, setDbKind] = React.useState<ManagedServiceKind>("postgres")
-  const [dbName, setDbName] = React.useState("primary-db")
-  const [dbPort, setDbPort] = React.useState("15432")
+  const [dbName, setDbName] = React.useState(ENGINE_BY_KIND.postgres.exampleName)
+  const [dbPort, setDbPort] = React.useState(ENGINE_BY_KIND.postgres.defaultPort)
   const [provisioningDb, setProvisioningDb] = React.useState(false)
 
   const onlineNodes = React.useMemo(
@@ -400,12 +361,10 @@ export function OnboardingWizard({
   }
 
   function selectDbEngine(kind: ManagedServiceKind) {
-    const meta = DB_ENGINES.find((e) => e.kind === kind)
+    const engine = ENGINE_BY_KIND[kind]
     setDbKind(kind)
-    if (meta) {
-      setDbPort(meta.defaultPort)
-      setDbName(meta.defaultName)
-    }
+    setDbPort(engine.defaultPort)
+    setDbName(engine.exampleName)
   }
 
   async function handleProvisionDb(e: React.FormEvent) {
@@ -442,7 +401,7 @@ export function OnboardingWizard({
       toast.add({
         type: "success",
         title: "Database provisioned",
-        description: `${dbName.trim()} (${ENGINE_LABELS[dbKind]})`,
+        description: `${dbName.trim()} (${ENGINE_BY_KIND[dbKind].label})`,
       })
       await onRefreshWorkspace()
     } finally {
@@ -1004,7 +963,7 @@ export function OnboardingWizard({
                     ? `Target node: ${primaryNode.node_name}`
                     : "Requires an online server node"}
                 </CardDescription>
-                <CardAction>
+                <CardAction className="self-center">
                   {primaryNode ? (
                     <div className="flex items-center gap-2">
                       {proxyStatus ? (
@@ -1083,7 +1042,7 @@ export function OnboardingWizard({
                               {svc.name}
                             </span>
                             <Badge variant="outline">
-                              {ENGINE_LABELS[svc.kind]}
+                              {ENGINE_BY_KIND[svc.kind]?.label ?? svc.kind}
                             </Badge>
                             <span className="font-mono text-xs text-muted-foreground">
                               :{svc.host_port}
@@ -1102,17 +1061,17 @@ export function OnboardingWizard({
                 >
                   <div className="grid grid-cols-3 gap-2">
                     {DB_ENGINES.map((engine) => {
-                      const Icon = engine.icon
                       const selected = dbKind === engine.kind
                       return (
                         <Button
                           key={engine.kind}
                           type="button"
+                          aria-pressed={selected}
                           variant={selected ? "secondary" : "outline"}
                           onClick={() => selectDbEngine(engine.kind)}
                           className="h-auto flex-col items-start gap-1 p-3 text-left whitespace-normal"
                         >
-                          <Icon className="text-muted-foreground" />
+                          <AppTemplateLogo templateId={engine.kind} size="compact" />
                           <span className="text-xs font-medium">
                             {engine.label}
                           </span>

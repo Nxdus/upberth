@@ -25,6 +25,7 @@ import {
   type NavSection,
 } from "@/components/app-sidebar"
 import { getAppDetailTabLabel } from "@/components/app-detail-panel"
+import { AppTemplatesPage } from "@/components/app-templates-page"
 import { ApplicationsWorkspace } from "@/components/applications-workspace"
 import { AlertDetailPanel } from "@/components/alert-incidents-panel"
 import { AuthScreen } from "@/components/auth-screen"
@@ -124,6 +125,7 @@ import type {
   ProjectRecord,
   WorkspaceSummary,
 } from "@/lib/api-types"
+import { APP_TEMPLATES_PATH } from "@/lib/app-template-paths"
 import type { ControlPlaneOverview, NodeSnapshot } from "@/lib/control-plane"
 import { cn } from "@/lib/utils"
 
@@ -172,10 +174,12 @@ function parseDashboardRoute(pathname: string): {
   const first = segments[0]
 
   if (first === "applications") {
+    const templates = segments[1] === "templates"
     return {
       section: "applications",
-      projectId: segments[1] ? decodeURIComponent(segments[1]) : null,
-      appId: segments[2] ? decodeURIComponent(segments[2]) : null,
+      projectId:
+        !templates && segments[1] ? decodeURIComponent(segments[1]) : null,
+      appId: !templates && segments[2] ? decodeURIComponent(segments[2]) : null,
       nodeId: null,
       nodeSection: "general",
       serviceId: null,
@@ -307,6 +311,11 @@ function WorkspaceDashboard({
   const searchParams = useSearchParams()
   const { resolvedTheme, setTheme } = useTheme()
   const createPage = pathname === "/applications/new"
+  const templateId = pathname.startsWith(`${APP_TEMPLATES_PATH}/`)
+    ? pathname.slice(APP_TEMPLATES_PATH.length + 1)
+    : undefined
+  const templatesPage =
+    pathname === APP_TEMPLATES_PATH || templateId !== undefined
   const route = parseDashboardRoute(pathname)
   const activeSection = route.section
   const alertId =
@@ -636,6 +645,8 @@ function WorkspaceDashboard({
     pageTitle = "Onboarding"
   } else if (createPage) {
     pageTitle = "Create Application"
+  } else if (templatesPage) {
+    pageTitle = "Application Templates"
   } else if (activeSection === "applications") {
     if (selectedApp) {
       const tabLabel = getAppDetailTabLabel(
@@ -1065,7 +1076,21 @@ function WorkspaceDashboard({
                   </BreadcrumbLink>
                 </BreadcrumbItem>
                 <BreadcrumbSeparator className="hidden sm:list-item" />
-                {activeSection === "applications" && selectedProject ? (
+                {templatesPage ? (
+                  <>
+                    <BreadcrumbItem>
+                      <BreadcrumbLink
+                        render={<Link href={NAV_SECTION_HREFS.applications} />}
+                      >
+                        {NAV_SECTION_LABELS.applications}
+                      </BreadcrumbLink>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbPage>Templates</BreadcrumbPage>
+                    </BreadcrumbItem>
+                  </>
+                ) : activeSection === "applications" && selectedProject ? (
                   <>
                     <BreadcrumbItem>
                       <BreadcrumbLink
@@ -1277,7 +1302,7 @@ function WorkspaceDashboard({
             />
           )}
 
-          {createPage && !canManageInfrastructure && (
+          {(createPage || templatesPage) && !canManageInfrastructure && (
             <Alert>
               <AlertTitle>Application creation is restricted</AlertTitle>
               <AlertDescription>
@@ -1296,6 +1321,15 @@ function WorkspaceDashboard({
               onCreated={finishCreateApplication}
             />
           )}
+          {templatesPage && canManageInfrastructure && (
+            <AppTemplatesPage
+              templateId={templateId}
+              projects={projects}
+              nodes={nodes}
+              workspaceLoading={workspaceStatus === "loading"}
+              onCreated={finishCreateApplication}
+            />
+          )}
           {activeSection === "deployments" && (
             <DeploymentsPanel
               key={deploymentId ?? "history"}
@@ -1304,7 +1338,7 @@ function WorkspaceDashboard({
               apps={apps}
             />
           )}
-          {activeSection === "applications" && !createPage && (
+          {activeSection === "applications" && !createPage && !templatesPage && (
             <ApplicationsWorkspace
               canDeploy={canManageInfrastructure}
               projects={projects}

@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { AppTemplatesDialog } from "@/components/app-templates-dialog"
 import { PageHeader } from "@/components/layout/page-header"
 import {
   ArrowLeftIcon,
@@ -71,6 +70,7 @@ import {
 } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
+import { appTemplatesHref } from "@/lib/app-template-paths"
 import { cn } from "@/lib/utils"
 import type {
   ApplicationRecord,
@@ -129,7 +129,6 @@ export function CreateApplicationDialog({
   onCreated: (app: ApplicationRecord, deploymentId?: string) => void
 }) {
   const [step, setStep] = React.useState(1)
-  const [showTemplates, setShowTemplates] = React.useState(false)
   const [buildOptionsOpen, setBuildOptionsOpen] = React.useState(false)
   const [createdApp, setCreatedApp] = React.useState<ApplicationRecord | null>(
     null
@@ -893,9 +892,8 @@ export function CreateApplicationDialog({
             </span>
           </TabsTrigger>
 
-          <button
-            type="button"
-            onClick={() => setShowTemplates(true)}
+          <Link
+            href={appTemplatesHref(defaultProjectId)}
             className="flex h-full min-h-24 cursor-pointer flex-col items-start justify-start gap-1.5 rounded-xl border border-dashed bg-card p-4 text-left transition-colors outline-none hover:border-foreground/30 hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className="inline-flex min-h-5 items-center gap-2 text-sm font-medium text-foreground">
@@ -903,9 +901,9 @@ export function CreateApplicationDialog({
               Template
             </span>
             <span className="text-xs font-normal text-muted-foreground">
-              Start quickly from a ready-made application blueprint.
+              Browse ready-made applications.
             </span>
-          </button>
+          </Link>
         </TabsList>
       )}
       {(!page || step === 2) && (
@@ -1876,16 +1874,6 @@ export function CreateApplicationDialog({
             </CardFooter>
           </Card>
         )}
-        <AppTemplatesDialog
-          open={showTemplates}
-          onOpenChange={setShowTemplates}
-          projects={projects}
-          nodes={nodes}
-          defaultProjectId={defaultProjectId}
-          onDeployed={({ application, deployment }) =>
-            onCreated(application, deployment?.id)
-          }
-        />
       </div>
     )
 

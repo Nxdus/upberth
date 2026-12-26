@@ -221,12 +221,16 @@ export interface AppTemplate {
   name: string
   category: string
   description: string
+  kind?: "prebuilt_image" | "inline_compose"
   image: string
   container_port: number
   healthcheck_path: string
   docs_url: string
   volumes: TemplateVolumeSpec[]
   env_vars: TemplateEnvSpec[]
+  requires_domain?: boolean
+  services?: string[]
+  compose_yaml?: string | null
 }
 
 export interface DeployTemplateResponse {

@@ -1,14 +1,10 @@
 "use client"
 
 import * as React from "react"
-import {
-  DatabaseIcon,
-  HardDriveIcon,
-  LayersIcon,
-  PlusIcon,
-  ServerIcon,
-} from "lucide-react"
+import { useSearchParams } from "next/navigation"
+import { DatabaseIcon, PlusIcon, ServerIcon } from "lucide-react"
 
+import { AppTemplateLogo } from "@/components/app-template-logo"
 import { PageHeader } from "@/components/layout/page-header"
 import { TableCardSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
@@ -57,100 +53,12 @@ import type {
   ProjectRecord,
 } from "@/lib/api-types"
 import type { NodeSnapshot } from "@/lib/control-plane"
+import {
+  ENGINE_BY_KIND,
+  formatServiceEngineLabel,
+  SERVICE_ENGINES,
+} from "@/lib/managed-service-engines"
 import { cn } from "@/lib/utils"
-
-const SERVICE_ENGINES: Array<{
-  kind: ManagedServiceKind
-  label: string
-  tagline: string
-  defaultPort: string
-  exampleName: string
-  icon: React.ComponentType<{ className?: string }>
-}> = [
-  {
-    kind: "postgres",
-    label: "PostgreSQL 17",
-    tagline: "Relational SQL",
-    defaultPort: "15432",
-    exampleName: "primary-db",
-    icon: DatabaseIcon,
-  },
-  {
-    kind: "redis",
-    label: "Redis 7",
-    tagline: "In-memory cache",
-    defaultPort: "16379",
-    exampleName: "app-cache",
-    icon: LayersIcon,
-  },
-  {
-    kind: "seaweedfs",
-    label: "SeaweedFS S3",
-    tagline: "Object storage",
-    defaultPort: "18333",
-    exampleName: "object-storage",
-    icon: HardDriveIcon,
-  },
-  {
-    kind: "mysql",
-    label: "MySQL 8.4",
-    tagline: "Relational SQL",
-    defaultPort: "13306",
-    exampleName: "mysql-db",
-    icon: DatabaseIcon,
-  },
-  {
-    kind: "mariadb",
-    label: "MariaDB 11",
-    tagline: "MySQL-compatible SQL",
-    defaultPort: "13307",
-    exampleName: "mariadb-db",
-    icon: DatabaseIcon,
-  },
-  {
-    kind: "mongodb",
-    label: "MongoDB 8",
-    tagline: "Document NoSQL",
-    defaultPort: "27017",
-    exampleName: "mongo-db",
-    icon: DatabaseIcon,
-  },
-  {
-    kind: "valkey",
-    label: "Valkey 8",
-    tagline: "Redis-compatible cache",
-    defaultPort: "16380",
-    exampleName: "valkey-cache",
-    icon: LayersIcon,
-  },
-  {
-    kind: "meilisearch",
-    label: "Meilisearch",
-    tagline: "Search engine",
-    defaultPort: "17700",
-    exampleName: "search",
-    icon: HardDriveIcon,
-  },
-]
-
-const ENGINE_BY_KIND = Object.fromEntries(
-  SERVICE_ENGINES.map((e) => [e.kind, e])
-) as Record<ManagedServiceKind, (typeof SERVICE_ENGINES)[number]>
-
-export function formatServiceEngineLabel(
-  kind: ManagedServiceKind,
-  image?: string | null
-): string {
-  const baseName =
-    ENGINE_BY_KIND[kind]?.label.replace(/\s+\d+(\.\d+)?$/, "") ?? kind
-  if (!image) return ENGINE_BY_KIND[kind].label
-  const tag = image.split(":")[1]
-  const major = tag?.match(/^(\d+)/)?.[1]
-  if (major && kind !== "seaweedfs" && kind !== "meilisearch") {
-    return `${baseName} ${major}`
-  }
-  return baseName
-}
 
 export function ServicesPanel({
   projects,
@@ -173,14 +81,25 @@ export function ServicesPanel({
   onSelectService?: (serviceId: string) => void
   onServicesChanged?: () => void
 }) {
-  const [provisionOpen, setProvisionOpen] = React.useState(false)
+  const params = useSearchParams()
+  const [selectedEngine, setSelectedEngine] =
+    React.useState<ManagedServiceKind | null>(null)
   const [query, setQuery] = React.useState("")
-  const [projectId, setProjectId] = React.useState("none")
-  const [name, setName] = React.useState("")
-  const [kind, setKind] = React.useState<ManagedServiceKind>("postgres")
-  const [nodeId, setNodeId] = React.useState("none")
-  const [port, setPort] = React.useState("15432")
-  const [submitting, setSubmitting] = React.useState(false)
+  const linkedKind = SERVICE_ENGINES.find(
+    (engine) => engine.kind === params.get("engine")
+  )?.kind
+  const provisionKind = canManage ? (linkedKind ?? selectedEngine) : null
+  const provisionProjectId = linkedKind ? params.get("project") : null
+
+  function closeProvision() {
+    setSelectedEngine(null)
+    if (linkedKind) {
+      const url = new URL(window.location.href)
+      url.searchParams.delete("engine")
+      url.searchParams.delete("project")
+      window.history.replaceState(null, "", url)
+    }
+  }
 
   const nodeNameById = React.useMemo(
     () => new Map(nodes.map((n) => [n.node_id, n.node_name])),
@@ -199,71 +118,6 @@ export function ServicesPanel({
     ].some((value) => value.toLowerCase().includes(term))
   )
 
-  const defaultOnlineNodeId = React.useMemo(
-    () => nodes.find((n) => n.status === "online")?.node_id ?? "none",
-    [nodes]
-  )
-
-  function openProvisionModal(presetKind: ManagedServiceKind = "postgres") {
-    if (!canManage) return
-    const engine = ENGINE_BY_KIND[presetKind]
-    setKind(presetKind)
-    setPort(engine.defaultPort)
-    setNodeId(defaultOnlineNodeId)
-    setName("")
-    setProjectId("none")
-    setProvisionOpen(true)
-  }
-
-  function selectEngine(nextKind: ManagedServiceKind) {
-    setKind(nextKind)
-    setPort(ENGINE_BY_KIND[nextKind].defaultPort)
-  }
-
-  async function handleCreateService(e: React.FormEvent) {
-    e.preventDefault()
-    if (!canManage || submitting) return
-    setSubmitting(true)
-    try {
-      const res = await fetch("/api/upberth/services", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: name.trim(),
-          kind,
-          project_id: projectId === "none" ? null : projectId,
-          node_id: nodeId === "none" ? null : nodeId,
-          host_port: Number(port) || undefined,
-        }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        toast.add({
-          type: "error",
-          title: "Failed to provision service",
-          description: (data as { error?: string }).error,
-        })
-        return
-      }
-      const createdName = name.trim()
-      setProvisionOpen(false)
-      setName("")
-      toast.add({
-        type: "success",
-        title: "Managed service provisioned",
-        description: createdName,
-      })
-      onServicesChanged?.()
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  const selectedNodeLabel =
-    nodeId === "none"
-      ? "Unassigned"
-      : (nodeNameById.get(nodeId) ?? "Unassigned")
-
   return (
     <div className="flex flex-1 flex-col gap-6">
       <PageHeader
@@ -271,7 +125,7 @@ export function ServicesPanel({
         description="Provision and manage databases, caches, and object storage."
         actions={
           canManage && (
-            <Button onClick={() => openProvisionModal("postgres")}>
+            <Button onClick={() => setSelectedEngine("postgres")}>
               <PlusIcon data-icon="inline-start" />
               New Service
             </Button>
@@ -326,28 +180,25 @@ export function ServicesPanel({
           {canManage && (
             <EmptyContent className="max-w-2xl">
               <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {SERVICE_ENGINES.map((engine) => {
-                  const Icon = engine.icon
-                  return (
-                    <Button
-                      key={engine.kind}
-                      type="button"
-                      variant="outline"
-                      onClick={() => openProvisionModal(engine.kind)}
-                      className="h-auto flex-col items-start gap-2 rounded-lg border bg-card p-3.5 text-left font-normal whitespace-normal hover:border-foreground/25 hover:bg-muted/40"
-                    >
-                      <Icon className="text-muted-foreground" />
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-medium text-foreground">
-                          {engine.label}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {engine.tagline}
-                        </span>
-                      </div>
-                    </Button>
-                  )
-                })}
+                {SERVICE_ENGINES.map((engine) => (
+                  <Button
+                    key={engine.kind}
+                    type="button"
+                    variant="outline"
+                    onClick={() => setSelectedEngine(engine.kind)}
+                    className="h-auto flex-col items-start gap-2 rounded-lg border bg-card p-3.5 text-left font-normal whitespace-normal hover:border-foreground/25 hover:bg-muted/40"
+                  >
+                    <AppTemplateLogo templateId={engine.kind} />
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-medium text-foreground">
+                        {engine.label}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {engine.tagline}
+                      </span>
+                    </div>
+                  </Button>
+                ))}
               </div>
             </EmptyContent>
           )}
@@ -380,218 +231,305 @@ export function ServicesPanel({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {visibleServices.map((svc) => {
-                  const engine = ENGINE_BY_KIND[svc.kind]
-                  const Icon = engine.icon
-                  return (
-                    <TableRow
-                      key={svc.id}
-                      className={cn(onSelectService && "cursor-pointer")}
-                      onClick={() => onSelectService?.(svc.id)}
-                    >
-                      <TableCell>
-                        <div className="flex items-center gap-2.5">
-                          <Icon className="size-4 shrink-0 text-muted-foreground" />
-                          <div className="flex min-w-0 flex-col">
-                            {onSelectService ? (
-                              <Button
-                                type="button"
-                                variant="link"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  onSelectService(svc.id)
-                                }}
-                                className="h-auto justify-start truncate p-0 font-medium text-foreground"
-                              >
-                                {svc.name}
-                              </Button>
-                            ) : (
-                              <span className="truncate font-medium">
-                                {svc.name}
-                              </span>
-                            )}
-                            <span className="truncate font-mono text-xs text-muted-foreground">
-                              {svc.container_name}
-                              <span className="md:hidden">
-                                {" "}
-                                (:{svc.host_port})
-                              </span>
+                {visibleServices.map((svc) => (
+                  <TableRow
+                    key={svc.id}
+                    className={cn(onSelectService && "cursor-pointer")}
+                    onClick={() => onSelectService?.(svc.id)}
+                  >
+                    <TableCell>
+                      <div className="flex items-center gap-2.5">
+                        <AppTemplateLogo templateId={svc.kind} size="compact" />
+                        <div className="flex min-w-0 flex-col">
+                          {onSelectService ? (
+                            <Button
+                              type="button"
+                              variant="link"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onSelectService(svc.id)
+                              }}
+                              className="h-auto justify-start truncate p-0 font-medium text-foreground"
+                            >
+                              {svc.name}
+                            </Button>
+                          ) : (
+                            <span className="truncate font-medium">
+                              {svc.name}
                             </span>
-                            <span className="text-xs text-muted-foreground sm:hidden">
-                              {formatServiceEngineLabel(svc.kind, svc.image)}
+                          )}
+                          <span className="truncate font-mono text-xs text-muted-foreground">
+                            {svc.container_name}
+                            <span className="md:hidden">
+                              {" "}
+                              (:{svc.host_port})
                             </span>
-                            <span className="text-xs text-muted-foreground">
-                              {svc.project_id
-                                ? (projectNameById.get(svc.project_id) ??
-                                  "Assigned project")
-                                : "Workspace service"}
-                            </span>
-                          </div>
+                          </span>
+                          <span className="text-xs text-muted-foreground sm:hidden">
+                            {formatServiceEngineLabel(svc.kind, svc.image)}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {svc.project_id
+                              ? (projectNameById.get(svc.project_id) ??
+                                "Assigned project")
+                              : "Workspace service"}
+                          </span>
                         </div>
-                      </TableCell>
-                      <TableCell className="hidden sm:table-cell">
-                        <Badge variant="outline">
-                          {formatServiceEngineLabel(svc.kind, svc.image)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="hidden text-muted-foreground sm:table-cell">
-                        <span className="inline-flex items-center gap-1.5 font-mono text-xs">
-                          <ServerIcon className="size-3.5 shrink-0" />
-                          {svc.node_id
-                            ? (nodeNameById.get(svc.node_id) ?? "Assigned")
-                            : "Unassigned"}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <StatusIndicator status={svc.status} />
-                      </TableCell>
-                      <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums md:table-cell">
-                        :{svc.host_port}
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
+                      </div>
+                    </TableCell>
+                    <TableCell className="hidden sm:table-cell">
+                      <Badge variant="outline">
+                        {formatServiceEngineLabel(svc.kind, svc.image)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="hidden text-muted-foreground sm:table-cell">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-xs">
+                        <ServerIcon className="size-3.5 shrink-0" />
+                        {svc.node_id
+                          ? (nodeNameById.get(svc.node_id) ?? "Assigned")
+                          : "Unassigned"}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <StatusIndicator status={svc.status} />
+                    </TableCell>
+                    <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums md:table-cell">
+                      :{svc.host_port}
+                    </TableCell>
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
           </CardContent>
         </Card>
       )}
 
-      {/* Provision Service Modal */}
-      <Dialog open={provisionOpen} onOpenChange={setProvisionOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>New Managed Service</DialogTitle>
-            <DialogDescription>
-              Provision a database, cache, or S3 storage container with
-              encrypted credentials.
-            </DialogDescription>
-          </DialogHeader>
+      {provisionKind && (
+        <ProvisionServiceDialog
+          key={`${provisionKind}:${provisionProjectId ?? ""}`}
+          initialKind={provisionKind}
+          initialProjectId={provisionProjectId}
+          projects={projects}
+          nodes={nodes}
+          onClose={closeProvision}
+          onServicesChanged={onServicesChanged}
+        />
+      )}
+    </div>
+  )
+}
 
-          <form onSubmit={handleCreateService} className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {SERVICE_ENGINES.map((engine) => {
-                const Icon = engine.icon
-                const active = kind === engine.kind
-                return (
-                  <Button
-                    key={engine.kind}
-                    type="button"
-                    variant="outline"
-                    aria-pressed={active}
-                    onClick={() => selectEngine(engine.kind)}
-                    className={cn(
-                      "h-auto flex-col items-start gap-1.5 rounded-lg border bg-card p-3 text-left text-xs font-normal whitespace-normal hover:border-foreground/25 hover:bg-muted/40",
-                      active &&
-                        "border-primary bg-accent text-accent-foreground hover:border-primary"
-                    )}
-                  >
-                    <Icon className="text-muted-foreground" />
-                    <span className="font-medium text-foreground">
-                      {engine.label}
-                    </span>
-                    <span className="font-mono text-muted-foreground tabular-nums">
-                      :{engine.defaultPort}
-                    </span>
-                  </Button>
-                )
-              })}
-            </div>
+function ProvisionServiceDialog({
+  initialKind,
+  initialProjectId,
+  projects,
+  nodes,
+  onClose,
+  onServicesChanged,
+}: {
+  initialKind: ManagedServiceKind
+  initialProjectId: string | null
+  projects: ProjectRecord[]
+  nodes: NodeSnapshot[]
+  onClose: () => void
+  onServicesChanged?: () => void
+}) {
+  const [projectOverride, setProjectId] = React.useState<string | null>(null)
+  const [name, setName] = React.useState("")
+  const [kind, setKind] = React.useState(initialKind)
+  const [nodeOverride, setNodeId] = React.useState<string | null>(null)
+  const [port, setPort] = React.useState(
+    ENGINE_BY_KIND[initialKind].defaultPort
+  )
+  const [submitting, setSubmitting] = React.useState(false)
+  const selectedProject = projects.find(
+    (project) => project.id === (projectOverride ?? initialProjectId)
+  )
+  const projectId = selectedProject?.id ?? "none"
+  const nodeId =
+    nodeOverride ??
+    nodes.find((node) => node.status === "online")?.node_id ??
+    "none"
+  const selectedNodeLabel =
+    nodes.find((node) => node.node_id === nodeId)?.node_name ?? "Unassigned"
 
-            <FieldGroup>
-              <Field>
-                <FieldLabel>Project</FieldLabel>
-                <Select
-                  value={projectId}
-                  onValueChange={(value) => setProjectId(value ?? "none")}
+  function selectEngine(nextKind: ManagedServiceKind) {
+    setKind(nextKind)
+    setPort(ENGINE_BY_KIND[nextKind].defaultPort)
+  }
+
+  async function handleCreateService(e: React.FormEvent) {
+    e.preventDefault()
+    if (submitting) return
+    setSubmitting(true)
+    try {
+      const res = await fetch("/api/upberth/services", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name.trim(),
+          kind,
+          project_id: projectId === "none" ? null : projectId,
+          node_id: nodeId === "none" ? null : nodeId,
+          host_port: Number(port) || undefined,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.add({
+          type: "error",
+          title: "Failed to provision service",
+          description: (data as { error?: string }).error,
+        })
+        return
+      }
+      const createdName = name.trim()
+      onClose()
+      toast.add({
+        type: "success",
+        title: "Managed service provisioned",
+        description: createdName,
+      })
+      onServicesChanged?.()
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+    >
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>New Managed Service</DialogTitle>
+          <DialogDescription>
+            Provision a database, cache, or S3 storage container with encrypted
+            credentials.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleCreateService} className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {SERVICE_ENGINES.map((engine) => {
+              const active = kind === engine.kind
+              return (
+                <Button
+                  key={engine.kind}
+                  type="button"
+                  variant="outline"
+                  aria-pressed={active}
+                  onClick={() => selectEngine(engine.kind)}
+                  className={cn(
+                    "h-auto flex-col items-start gap-1.5 rounded-lg border bg-card p-3 text-left text-xs font-normal whitespace-normal hover:border-foreground/25 hover:bg-muted/40",
+                    active &&
+                      "border-primary bg-accent text-accent-foreground hover:border-primary"
+                  )}
                 >
-                  <SelectTrigger aria-label="Project">
-                    <SelectValue>
-                      {projectNameById.get(projectId) ?? "Workspace service"}
-                    </SelectValue>
+                  <AppTemplateLogo templateId={engine.kind} size="compact" />
+                  <span className="font-medium text-foreground">
+                    {engine.label}
+                  </span>
+                  <span className="font-mono text-muted-foreground tabular-nums">
+                    :{engine.defaultPort}
+                  </span>
+                </Button>
+              )
+            })}
+          </div>
+
+          <FieldGroup>
+            <Field>
+              <FieldLabel>Project</FieldLabel>
+              <Select
+                value={projectId}
+                onValueChange={(value) => setProjectId(value ?? "none")}
+              >
+                <SelectTrigger aria-label="Project">
+                  <SelectValue>
+                    {selectedProject?.name ?? "Workspace service"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="none">Workspace service</SelectItem>
+                    {projects.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>
+                        {project.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="svc-name">Service Name</FieldLabel>
+              <Input
+                id="svc-name"
+                required
+                placeholder={ENGINE_BY_KIND[kind].exampleName}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </Field>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field>
+                <FieldLabel>Target Node</FieldLabel>
+                <Select
+                  value={nodeId}
+                  onValueChange={(v) => setNodeId(v ?? "none")}
+                >
+                  <SelectTrigger className="w-full">
+                    <SelectValue>{selectedNodeLabel}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
-                      <SelectItem value="none">Workspace service</SelectItem>
-                      {projects.map((project) => (
-                        <SelectItem key={project.id} value={project.id}>
-                          {project.name}
+                      <SelectItem value="none">Unassigned</SelectItem>
+                      {nodes.map((n) => (
+                        <SelectItem key={n.node_id} value={n.node_id}>
+                          {n.node_name}
                         </SelectItem>
                       ))}
                     </SelectGroup>
                   </SelectContent>
                 </Select>
               </Field>
+
               <Field>
-                <FieldLabel htmlFor="svc-name">Service Name</FieldLabel>
+                <FieldLabel htmlFor="svc-port">Host Port</FieldLabel>
                 <Input
-                  id="svc-name"
-                  required
-                  placeholder={ENGINE_BY_KIND[kind].exampleName}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  id="svc-port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  className="font-mono tabular-nums"
+                  value={port}
+                  onChange={(e) => setPort(e.target.value)}
                 />
               </Field>
+            </div>
+          </FieldGroup>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field>
-                  <FieldLabel>Target Node</FieldLabel>
-                  <Select
-                    value={nodeId}
-                    onValueChange={(v) => setNodeId(v ?? "none")}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue>{selectedNodeLabel}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        <SelectItem value="none">Unassigned</SelectItem>
-                        {nodes.map((n) => (
-                          <SelectItem key={n.node_id} value={n.node_id}>
-                            {n.node_name}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </Field>
-
-                <Field>
-                  <FieldLabel htmlFor="svc-port">Host Port</FieldLabel>
-                  <Input
-                    id="svc-port"
-                    type="number"
-                    min={1}
-                    max={65535}
-                    className="font-mono tabular-nums"
-                    value={port}
-                    onChange={(e) => setPort(e.target.value)}
-                  />
-                </Field>
-              </div>
-            </FieldGroup>
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setProvisionOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={submitting}>
-                {submitting ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <PlusIcon data-icon="inline-start" />
-                )}
-                {submitting ? "Provisioning…" : "Provision Service"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={submitting}>
+              {submitting ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <PlusIcon data-icon="inline-start" />
+              )}
+              {submitting ? "Provisioning…" : "Provision Service"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }
