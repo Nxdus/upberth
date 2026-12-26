@@ -13,7 +13,13 @@ import {
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
@@ -275,228 +281,309 @@ export function AppOpsPanel({
   const otherNodes = nodes.filter((n) => n.node_id !== app.node_id)
 
   return (
-    <div className="flex flex-col gap-4 pb-6">
-      {/* #1 Cron Jobs & One-Off Tasks */}
-      <Card className="p-4">
-        <div className="mb-3 flex items-center gap-2">
-          <ClockIcon className="size-4 text-muted-foreground" />
-          <div>
-            <h3 className="text-sm font-medium">Scheduled Cron Jobs</h3>
-            <p className="text-xs text-muted-foreground">
-              Schedule recurring commands or trigger one-off tasks inside the running container.
-            </p>
-          </div>
-        </div>
-        <form onSubmit={handleCreateJob} className="mb-3 grid gap-2 sm:grid-cols-12">
-          <Input
-            className="sm:col-span-3"
-            placeholder="Job name"
-            value={jobName}
-            onChange={(e) => setJobName(e.target.value)}
-          />
-          <Input
-            className="font-mono sm:col-span-2"
-            placeholder="0 3 * * *"
-            value={jobCron}
-            onChange={(e) => setJobCron(e.target.value)}
-          />
-          <Input
-            className="font-mono sm:col-span-5"
-            placeholder="npm run db:migrate"
-            value={jobCommand}
-            onChange={(e) => setJobCommand(e.target.value)}
-          />
-          <Button type="submit" size="sm" className="sm:col-span-2" disabled={savingJob}>
-            {savingJob ? <Spinner data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
-            Add
-          </Button>
-        </form>
-        {jobs.length > 0 && (
-          <div className="divide-y border">
-            {jobs.map((job) => (
-              <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 font-medium">
-                    <span>{job.name}</span>
-                    <Badge variant="outline" className="font-mono text-[10px]">
-                      {job.schedule_cron}
-                    </Badge>
-                    {job.last_status && (
-                      <Badge variant={job.last_status === "succeeded" ? "secondary" : "destructive"} className="text-[10px]">
-                        {job.last_status}
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="truncate font-mono text-[11px] text-muted-foreground">{job.command}</div>
-                </div>
-                <div className="flex items-center gap-1">
-                  <Button size="xs" variant="outline" onClick={() => void handleRunJob(job.id)}>
-                    <PlayIcon data-icon="inline-start" /> Run
-                  </Button>
-                  <Button size="icon-sm" variant="ghost" onClick={() => void handleDeleteJob(job.id)}>
-                    <Trash2Icon className="size-3.5 text-destructive" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        {runs.length > 0 && (
-          <div className="mt-3 text-xs text-muted-foreground">
-            Recent runs: {runs.slice(0, 3).map((r) => `${r.status} (${r.exit_code ?? "…"})`).join(", ")}
-          </div>
-        )}
-      </Card>
-
-      {/* #3 Application Volume Backups */}
-      <Card className="p-4">
-        <div className="mb-3 flex items-center gap-2">
-          <ArchiveIcon className="size-4 text-muted-foreground" />
-          <div>
-            <h3 className="text-sm font-medium">Volume Backups</h3>
-            <p className="text-xs text-muted-foreground">
-              Snapshot Docker named volumes to tar.gz archives and optional S3 storage.
-            </p>
-          </div>
-        </div>
-        {volumes.length === 0 ? (
-          <p className="text-xs text-muted-foreground">Add a named volume above first to enable backups.</p>
-        ) : (
-          <form onSubmit={handleCreateVolumePolicy} className="mb-3 grid gap-2 sm:grid-cols-12">
-            <div className="sm:col-span-3">
-              <Select
-                value={bpVolumeId}
-                onValueChange={(v) => {
-                  if (typeof v === "string") setBpVolumeId(v)
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Volume" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {volumes.map((v) => (
-                      <SelectItem key={v.id} value={v.id}>
-                        {v.name} ({v.mount_path})
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </div>
+    <div className="flex flex-col gap-6 pb-6">
+      {/* Scheduled Cron Jobs & One-Off Tasks */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ClockIcon className="size-4 text-muted-foreground" />
+            Scheduled Cron Jobs
+          </CardTitle>
+          <CardDescription>
+            Schedule recurring commands or trigger one-off tasks inside the
+            running container.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <form
+            onSubmit={handleCreateJob}
+            className="grid gap-2 sm:grid-cols-12"
+          >
             <Input
               className="sm:col-span-3"
-              placeholder="Policy name"
-              value={bpName}
-              onChange={(e) => setBpName(e.target.value)}
+              placeholder="Job name"
+              value={jobName}
+              onChange={(e) => setJobName(e.target.value)}
             />
             <Input
-              className="sm:col-span-4"
-              placeholder="S3 bucket"
-              value={bpBucket}
-              onChange={(e) => setBpBucket(e.target.value)}
+              className="font-mono sm:col-span-2"
+              placeholder="0 3 * * *"
+              value={jobCron}
+              onChange={(e) => setJobCron(e.target.value)}
             />
-            <Button type="submit" size="sm" className="sm:col-span-2" disabled={savingBp}>
-              Save
+            <Input
+              className="font-mono sm:col-span-5"
+              placeholder="npm run db:migrate"
+              value={jobCommand}
+              onChange={(e) => setJobCommand(e.target.value)}
+            />
+            <Button
+              type="submit"
+              className="sm:col-span-2"
+              disabled={savingJob}
+            >
+              {savingJob ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <PlusIcon data-icon="inline-start" />
+              )}
+              Add
             </Button>
           </form>
-        )}
-        {volPolicies.length > 0 && (
-          <div className="divide-y border">
-            {volPolicies.map((p) => (
-              <div key={p.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
-                <div>
-                  <span className="font-medium">{p.name}</span>{" "}
-                  <span className="font-mono text-muted-foreground">bucket: {p.s3_bucket}</span>
+          {jobs.length > 0 && (
+            <div className="divide-y rounded-lg border">
+              {jobs.map((job) => (
+                <div
+                  key={job.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 font-medium">
+                      <span>{job.name}</span>
+                      <Badge variant="outline" className="font-mono">
+                        {job.schedule_cron}
+                      </Badge>
+                      {job.last_status && (
+                        <Badge
+                          variant={
+                            job.last_status === "succeeded"
+                              ? "secondary"
+                              : "destructive"
+                          }
+                        >
+                          {job.last_status}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="truncate font-mono text-xs text-muted-foreground">
+                      {job.command}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleRunJob(job.id)}
+                    >
+                      <PlayIcon data-icon="inline-start" />
+                      Run
+                    </Button>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`Delete ${job.name}`}
+                      onClick={() => void handleDeleteJob(job.id)}
+                    >
+                      <Trash2Icon className="text-destructive" />
+                    </Button>
+                  </div>
                 </div>
-                <Button size="xs" variant="outline" onClick={() => void handleRunVolumeBackup(p.id)}>
-                  Backup Now
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-        {volRuns.length > 0 && (
-          <div className="mt-2 text-xs text-muted-foreground">
-            Latest backup: {volRuns[0].status} ({Math.round(volRuns[0].size_bytes / 1024)} KiB)
-          </div>
-        )}
-      </Card>
-
-      {/* #9 GPU Passthrough */}
-      <Card className="p-4">
-        <div className="mb-3 flex items-center gap-2">
-          <CpuIcon className="size-4 text-muted-foreground" />
-          <div>
-            <h3 className="text-sm font-medium">GPU Passthrough</h3>
+              ))}
+            </div>
+          )}
+          {runs.length > 0 && (
             <p className="text-xs text-muted-foreground">
-              Attach NVIDIA GPUs (--gpus all) or a device path (/dev/dri) for AI or transcoding workloads.
+              Recent runs:{" "}
+              {runs
+                .slice(0, 3)
+                .map((r) => `${r.status} (${r.exit_code ?? "…"})`)
+                .join(", ")}
             </p>
-          </div>
-        </div>
-        <form onSubmit={handleSaveGpu} className="flex flex-wrap items-end gap-3">
-          <div className="flex items-center gap-2 pb-1.5">
-            <Switch id="gpu-toggle" checked={gpuEnabled} onCheckedChange={setGpuEnabled} />
-            <label htmlFor="gpu-toggle" className="text-xs font-medium">
-              Enable --gpus all
-            </label>
-          </div>
-          <Field className="min-w-48 flex-1">
-            <FieldLabel htmlFor="gpu-device">Device Path (optional)</FieldLabel>
-            <Input
-              id="gpu-device"
-              className="font-mono"
-              placeholder="/dev/dri"
-              value={gpuDevicePath}
-              onChange={(e) => setGpuDevicePath(e.target.value)}
-            />
-          </Field>
-          <Button type="submit" size="sm" disabled={savingGpu}>
-            {savingGpu && <Spinner data-icon="inline-start" />}
-            Save GPU Settings
-          </Button>
-        </form>
+          )}
+        </CardContent>
       </Card>
 
-      {/* #10 Migrate Node */}
-      {otherNodes.length > 0 && (
-        <Card className="p-4">
-          <div className="mb-3 flex items-center gap-2">
-            <ArrowRightLeftIcon className="size-4 text-muted-foreground" />
-            <div>
-              <h3 className="text-sm font-medium">Migrate to Another Node</h3>
-              <p className="text-xs text-muted-foreground">
-                Reassign this application and trigger a fresh deployment on another node.
-              </p>
-            </div>
-          </div>
-          <form onSubmit={handleMigrate} className="flex flex-wrap items-center gap-2">
-            <div className="min-w-56 flex-1">
-              <Select
-                value={targetNodeId}
-                onValueChange={(v) => {
-                  if (typeof v === "string") setTargetNodeId(v)
-                }}
+      {/* Application Volume Backups */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ArchiveIcon className="size-4 text-muted-foreground" />
+            Volume Backups
+          </CardTitle>
+          <CardDescription>
+            Snapshot Docker named volumes to tar.gz archives and optional S3
+            storage.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          {volumes.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Add a named volume under Runtime first to enable backups.
+            </p>
+          ) : (
+            <form
+              onSubmit={handleCreateVolumePolicy}
+              className="grid gap-2 sm:grid-cols-12"
+            >
+              <div className="sm:col-span-3">
+                <Select
+                  value={bpVolumeId}
+                  onValueChange={(v) => {
+                    if (typeof v === "string") setBpVolumeId(v)
+                  }}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Volume" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {volumes.map((v) => (
+                        <SelectItem key={v.id} value={v.id}>
+                          {v.name} ({v.mount_path})
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+              <Input
+                className="sm:col-span-3"
+                placeholder="Policy name"
+                value={bpName}
+                onChange={(e) => setBpName(e.target.value)}
+              />
+              <Input
+                className="sm:col-span-4"
+                placeholder="S3 bucket"
+                value={bpBucket}
+                onChange={(e) => setBpBucket(e.target.value)}
+              />
+              <Button
+                type="submit"
+                className="sm:col-span-2"
+                disabled={savingBp}
               >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select target node" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {otherNodes.map((n) => (
-                      <SelectItem key={n.node_id} value={n.node_id}>
-                        {n.node_name} ({n.status})
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+                Save
+              </Button>
+            </form>
+          )}
+          {volPolicies.length > 0 && (
+            <div className="divide-y rounded-lg border">
+              {volPolicies.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs"
+                >
+                  <div>
+                    <span className="font-medium">{p.name}</span>{" "}
+                    <span className="font-mono text-muted-foreground">
+                      bucket: {p.s3_bucket}
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleRunVolumeBackup(p.id)}
+                  >
+                    Backup Now
+                  </Button>
+                </div>
+              ))}
             </div>
-            <Button type="submit" size="sm" variant="outline" disabled={migrating || !targetNodeId}>
-              {migrating && <Spinner data-icon="inline-start" />}
-              Migrate &amp; Redeploy
+          )}
+          {volRuns.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Latest backup: {volRuns[0].status} (
+              {Math.round(volRuns[0].size_bytes / 1024)} KiB)
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* GPU Passthrough */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <CpuIcon className="size-4 text-muted-foreground" />
+            GPU Passthrough
+          </CardTitle>
+          <CardDescription>
+            Attach NVIDIA GPUs (--gpus all) or a device path (/dev/dri) for AI
+            or transcoding workloads.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form
+            onSubmit={handleSaveGpu}
+            className="flex flex-wrap items-end gap-4"
+          >
+            <Field orientation="horizontal" className="w-auto pb-2">
+              <Switch
+                id="gpu-toggle"
+                checked={gpuEnabled}
+                onCheckedChange={setGpuEnabled}
+              />
+              <FieldLabel htmlFor="gpu-toggle">Enable --gpus all</FieldLabel>
+            </Field>
+            <Field className="min-w-48 flex-1">
+              <FieldLabel htmlFor="gpu-device">
+                Device Path (optional)
+              </FieldLabel>
+              <Input
+                id="gpu-device"
+                className="font-mono"
+                placeholder="/dev/dri"
+                value={gpuDevicePath}
+                onChange={(e) => setGpuDevicePath(e.target.value)}
+              />
+            </Field>
+            <Button type="submit" disabled={savingGpu}>
+              {savingGpu && <Spinner data-icon="inline-start" />}
+              Save GPU Settings
             </Button>
           </form>
+        </CardContent>
+      </Card>
+
+      {/* Migrate Node */}
+      {otherNodes.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ArrowRightLeftIcon className="size-4 text-muted-foreground" />
+              Migrate to Another Node
+            </CardTitle>
+            <CardDescription>
+              Reassign this application and trigger a fresh deployment on
+              another node.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form
+              onSubmit={handleMigrate}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <div className="min-w-56 flex-1">
+                <Select
+                  value={targetNodeId}
+                  onValueChange={(v) => {
+                    if (typeof v === "string") setTargetNodeId(v)
+                  }}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select target node" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {otherNodes.map((n) => (
+                        <SelectItem key={n.node_id} value={n.node_id}>
+                          {n.node_name} ({n.status})
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={migrating || !targetNodeId}
+              >
+                {migrating && <Spinner data-icon="inline-start" />}
+                Migrate &amp; Redeploy
+              </Button>
+            </form>
+          </CardContent>
         </Card>
       )}
     </div>

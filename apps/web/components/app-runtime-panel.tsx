@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
+import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 import type {
   ApplicationRecord,
@@ -639,10 +640,10 @@ export function AppRuntimePanel({
                 <FieldLabel htmlFor="monorepo-watch-paths">
                   Watch Paths (one per line or comma-separated)
                 </FieldLabel>
-                <textarea
+                <Textarea
                   id="monorepo-watch-paths"
                   rows={3}
-                  className="w-full min-w-0 rounded-none border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30"
+                  className="font-mono text-xs"
                   placeholder={"apps/api/**\npackages/shared/**"}
                   value={watchPathsText}
                   onChange={(e) => setWatchPathsText(e.target.value)}
@@ -689,7 +690,7 @@ export function AppRuntimePanel({
             No persistent volumes or config files configured yet.
           </p>
         ) : (
-          <div className="divide-y border">
+          <div className="divide-y rounded-lg border">
             {volumes.map((v) => (
               <div
                 key={v.id}
@@ -697,23 +698,17 @@ export function AppRuntimePanel({
               >
                 <div className="flex min-w-0 items-center gap-2">
                   {v.kind === "volume" ? (
-                    <HardDriveIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <HardDriveIcon className="size-4 shrink-0 text-muted-foreground" />
                   ) : v.kind === "bind" ? (
-                    <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
                   ) : (
-                    <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
                   )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 font-medium">
                       <span className="truncate">{v.name}</span>
-                      <Badge variant="outline" className="text-xs">
-                        {v.kind}
-                      </Badge>
-                      {v.read_only && (
-                        <Badge variant="secondary" className="text-xs">
-                          ro
-                        </Badge>
-                      )}
+                      <Badge variant="outline">{v.kind}</Badge>
+                      {v.read_only && <Badge variant="secondary">ro</Badge>}
                     </div>
                     <div className="truncate font-mono text-xs text-muted-foreground">
                       {v.kind === "bind" && v.host_path
@@ -731,11 +726,12 @@ export function AppRuntimePanel({
                     Edit
                   </Button>
                   <Button
-                    size="sm"
+                    size="icon-sm"
                     variant="ghost"
+                    aria-label={`Delete ${v.name}`}
                     onClick={() => void handleDeleteVolume(v.id)}
                   >
-                    <Trash2Icon className="size-3.5 text-destructive" />
+                    <Trash2Icon className="text-destructive" />
                   </Button>
                 </div>
               </div>
@@ -779,21 +775,19 @@ export function AppRuntimePanel({
               : "No managed services linked to this application."}
           </p>
         ) : (
-          <div className="divide-y border">
+          <div className="divide-y rounded-lg border">
             {links.map((link) => (
               <div
                 key={link.id}
                 className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <DatabaseIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <DatabaseIcon className="size-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 font-medium">
                       <span className="truncate">{link.service_name}</span>
-                      <Badge variant="outline" className="text-xs">
-                        {link.service_kind}
-                      </Badge>
-                      <Badge variant="secondary" className="font-mono text-xs">
+                      <Badge variant="outline">{link.service_kind}</Badge>
+                      <Badge variant="secondary" className="font-mono">
                         {link.env_var_key}
                       </Badge>
                     </div>
@@ -803,11 +797,12 @@ export function AppRuntimePanel({
                   </div>
                 </div>
                 <Button
-                  size="sm"
+                  size="icon-sm"
                   variant="ghost"
+                  aria-label={`Unlink ${link.service_name}`}
                   onClick={() => void handleDeleteLink(link.service_id)}
                 >
-                  <UnlinkIcon className="size-3.5 text-destructive" />
+                  <UnlinkIcon className="text-destructive" />
                 </Button>
               </div>
             ))}
@@ -890,40 +885,34 @@ export function AppRuntimePanel({
               {volKind === "file" && (
                 <Field>
                   <FieldLabel htmlFor="vol-content">File Content</FieldLabel>
-                  <textarea
+                  <Textarea
                     id="vol-content"
                     rows={6}
-                    className="w-full min-w-0 rounded-none border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30"
+                    className="font-mono text-xs"
                     placeholder="Paste config file contents…"
                     value={volContent}
                     onChange={(e) => setVolContent(e.target.value)}
                   />
                 </Field>
               )}
-              <div className="flex items-center justify-between pt-1">
-                <label
-                  htmlFor="vol-ro"
-                  className="text-xs font-medium text-foreground"
-                >
-                  Read-only mount
-                </label>
+              <Field orientation="horizontal" className="justify-between pt-1">
+                <FieldLabel htmlFor="vol-ro">Read-only mount</FieldLabel>
                 <Switch
                   id="vol-ro"
                   checked={volReadOnly}
                   onCheckedChange={setVolReadOnly}
                 />
-              </div>
+              </Field>
             </FieldGroup>
             <DialogFooter>
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 onClick={() => setVolumeDialogOpen(false)}
               >
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={savingVolume}>
+              <Button type="submit" disabled={savingVolume}>
                 {savingVolume && <Spinner data-icon="inline-start" />}
                 Save Mount
               </Button>

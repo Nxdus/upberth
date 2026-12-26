@@ -7,11 +7,16 @@ import {
   ActivityIcon,
   CopyIcon,
   CpuIcon,
+  FolderPlusIcon,
   MemoryStickIcon,
+  MoonIcon,
   PlusIcon,
   RefreshCwIcon,
+  ServerIcon,
+  SunIcon,
   TerminalIcon,
 } from "lucide-react"
+import { useTheme } from "next-themes"
 
 import {
   AppSidebar,
@@ -19,6 +24,7 @@ import {
   NAV_SECTION_LABELS,
   type NavSection,
 } from "@/components/app-sidebar"
+import { getAppDetailTabLabel } from "@/components/app-detail-panel"
 import { ApplicationsWorkspace } from "@/components/applications-workspace"
 import { AlertDetailPanel } from "@/components/alert-incidents-panel"
 import { AuthScreen } from "@/components/auth-screen"
@@ -28,6 +34,7 @@ import { TableCardSkeleton } from "@/components/loading-states"
 import { PageHeader } from "@/components/layout/page-header"
 import {
   CommandPalette,
+  type CommandAction,
   type SearchDestination,
 } from "@/components/layout/command-palette"
 import {
@@ -105,6 +112,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { toast } from "@/components/ui/toast"
 import type {
   AlertEventRecord,
@@ -296,6 +304,7 @@ function WorkspaceDashboard({
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
+  const { resolvedTheme, setTheme } = useTheme()
   const createPage = pathname === "/applications/new"
   const route = parseDashboardRoute(pathname)
   const activeSection = route.section
@@ -598,14 +607,84 @@ function WorkspaceDashboard({
     }
   }
 
+  const selectedApp = routeAppId
+    ? (apps.find(
+        (a) => a.id === routeAppId && a.project_id === routeProjectId
+      ) ?? null)
+    : null
+  const selectedProjectId =
+    selectedApp?.project_id ??
+    (routeProjectId && projects.some((p) => p.id === routeProjectId)
+      ? routeProjectId
+      : null)
+  const selectedProject =
+    projects.find((p) => p.id === selectedProjectId) ?? null
+  const selectedNode = routeNodeId
+    ? (nodes.find((n) => n.node_id === routeNodeId) ?? null)
+    : null
+  const selectedService = routeServiceId
+    ? (services.find((s) => s.id === routeServiceId) ?? null)
+    : null
+
+  let pageTitle: string
+  if (!overview.reachable) {
+    pageTitle = "Control Plane Unreachable"
+  } else if (!auth.user) {
+    pageTitle = auth.initialized ? "Sign In" : "Initial Setup"
+  } else if (pathname === "/onboarding") {
+    pageTitle = "Onboarding"
+  } else if (createPage) {
+    pageTitle = "Create Application"
+  } else if (activeSection === "applications") {
+    if (selectedApp) {
+      const tabLabel = getAppDetailTabLabel(
+        searchParams,
+        selectedApp.build_strategy
+      )
+      pageTitle = tabLabel
+        ? `${selectedApp.name} · ${tabLabel}`
+        : selectedApp.name
+    } else if (selectedProject) {
+      pageTitle = selectedProject.name
+    } else {
+      pageTitle = NAV_SECTION_LABELS.applications
+    }
+  } else if (activeSection === "deployments") {
+    pageTitle = deploymentId
+      ? "Deployment details"
+      : NAV_SECTION_LABELS.deployments
+  } else if (activeSection === "nodes") {
+    pageTitle = selectedNode
+      ? nodeSection === "general"
+        ? selectedNode.node_name
+        : `${selectedNode.node_name} · ${NODE_SECTION_LABELS[nodeSection]}`
+      : NAV_SECTION_LABELS.nodes
+  } else if (activeSection === "services") {
+    pageTitle = selectedService
+      ? serviceSection === "config"
+        ? selectedService.name
+        : `${selectedService.name} · ${SERVICE_SECTION_LABELS[serviceSection]}`
+      : NAV_SECTION_LABELS.services
+  } else if (activeSection === "alerts") {
+    pageTitle = alertId ? "Alert details" : NAV_SECTION_LABELS.alerts
+  } else if (activeSection === "settings") {
+    pageTitle = `${SETTINGS_SECTION_LABELS[settingsSection]} · ${NAV_SECTION_LABELS.settings}`
+  } else {
+    pageTitle = NAV_SECTION_LABELS[activeSection]
+  }
+
+  React.useEffect(() => {
+    document.title = `${pageTitle} — Upberth`
+  }, [pageTitle])
+
   if (!overview.reachable) {
     return (
       <main className="mx-auto flex min-h-svh w-full max-w-lg flex-col justify-center gap-5 px-6 py-12">
         <div className="flex items-center gap-2.5">
-          <div className="flex size-8 shrink-0 items-center justify-center bg-primary text-primary-foreground">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
             <UpberthLogo className="size-4" />
           </div>
-          <span className="font-heading text-sm font-semibold tracking-tight">
+          <span className="text-sm font-semibold tracking-tight">
             Upberth
           </span>
         </div>
@@ -623,7 +702,7 @@ function WorkspaceDashboard({
               </code>
               . Make sure the control plane is running and try again.
             </p>
-            <div className="bg-muted px-3 py-2 font-mono text-xs text-foreground">
+            <div className="rounded-md bg-muted px-3 py-2 font-mono text-xs text-foreground">
               cargo run -p upberth-server
             </div>
             <Button
@@ -817,24 +896,6 @@ function WorkspaceDashboard({
     }
   }
 
-  const selectedApp = routeAppId
-    ? (apps.find(
-        (a) => a.id === routeAppId && a.project_id === routeProjectId
-      ) ?? null)
-    : null
-  const selectedProjectId =
-    selectedApp?.project_id ??
-    (routeProjectId && projects.some((p) => p.id === routeProjectId)
-      ? routeProjectId
-      : (projects[0]?.id ?? null))
-  const selectedProject =
-    projects.find((p) => p.id === selectedProjectId) ?? null
-  const selectedNode = routeNodeId
-    ? (nodes.find((n) => n.node_id === routeNodeId) ?? null)
-    : null
-  const selectedService = routeServiceId
-    ? (services.find((s) => s.id === routeServiceId) ?? null)
-    : null
   const dbState = overview.health?.database
   const databaseStatus =
     dbState === "connected"
@@ -893,6 +954,47 @@ function WorkspaceDashboard({
       category: "Service",
       context: service.kind,
     })),
+  ]
+
+  const commandActions: CommandAction[] = [
+    ...(canManageInfrastructure
+      ? [
+          {
+            id: "new-app",
+            label: "New Application",
+            keywords: "create deploy app",
+            icon: PlusIcon,
+            onSelect: () => openCreateApplication(),
+          },
+          {
+            id: "new-project",
+            label: "New Project",
+            keywords: "create project folder",
+            icon: FolderPlusIcon,
+            onSelect: () => {
+              setProjectError(null)
+              setProjectOpen(true)
+            },
+          },
+          {
+            id: "enroll-node",
+            label: "Enroll Node",
+            keywords: "add server agent vps",
+            icon: ServerIcon,
+            onSelect: () => {
+              setEnrollResult(null)
+              setEnrollOpen(true)
+            },
+          },
+        ]
+      : []),
+    {
+      id: "toggle-theme",
+      label: `Switch to ${resolvedTheme === "dark" ? "Light" : "Dark"} mode`,
+      keywords: "theme appearance dark light",
+      icon: resolvedTheme === "dark" ? SunIcon : MoonIcon,
+      onSelect: () => setTheme(resolvedTheme === "dark" ? "light" : "dark"),
+    },
   ]
 
   return (
@@ -1075,16 +1177,7 @@ function WorkspaceDashboard({
             </Breadcrumb>
           </div>
 
-          <div className="flex shrink-0 items-center gap-3">
-            <CommandPalette
-              destinations={destinations}
-              onNavigate={(href) => {
-                if (href !== pathname && !allowDiscardDomain()) return false
-                if (href !== pathname) setDomainDirty(false)
-                router.push(href)
-                return true
-              }}
-            />
+          <div className="flex shrink-0 items-center gap-2">
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -1092,15 +1185,11 @@ function WorkspaceDashboard({
                     tabIndex={0}
                     role="status"
                     aria-label={databaseStatus.title}
-                    className="hidden cursor-default items-center px-1 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring sm:inline-flex"
+                    className="hidden cursor-default items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex"
                   >
                     <StatusIndicator
                       status={databaseStatus.indicator}
                       label={databaseStatus.label}
-                      className={cn(
-                        "transition-colors",
-                        databaseStatus.className
-                      )}
                     />
                   </span>
                 }
@@ -1116,6 +1205,20 @@ function WorkspaceDashboard({
                 </span>
               </TooltipContent>
             </Tooltip>
+            <Separator
+              orientation="vertical"
+              className="hidden h-4 data-vertical:self-center sm:block"
+            />
+            <CommandPalette
+              destinations={destinations}
+              actions={commandActions}
+              onNavigate={(href) => {
+                if (href !== pathname && !allowDiscardDomain()) return false
+                if (href !== pathname) setDomainDirty(false)
+                router.push(href)
+                return true
+              }}
+            />
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -1139,7 +1242,7 @@ function WorkspaceDashboard({
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-6 p-4 md:p-6">
+        <div className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col gap-6 p-4 md:p-6">
           {workspaceLoadError && (
             <Alert>
               <AlertTitle>Some workspace data could not be loaded</AlertTitle>
@@ -1275,13 +1378,13 @@ function WorkspaceDashboard({
                 refreshing={refreshing}
               />
             ) : (
-              <div className="flex flex-col gap-4">
+              <div className="flex flex-1 flex-col gap-6">
                 <PageHeader
                   title="Managed Nodes"
+                  description="Connected VPS hosts running the Upberth agent."
                   actions={
                     canManageInfrastructure && (
                       <Button
-                        size="sm"
                         onClick={() => {
                           setEnrollResult(null)
                           setEnrollOpen(true)
@@ -1294,49 +1397,49 @@ function WorkspaceDashboard({
                   }
                 />
 
-                <Card>
-                  <CardContent className="pt-4">
-                    {workspaceStatus === "loading" && nodes.length === 0 ? (
-                      <TableCardSkeleton
-                        headers={[
-                          "Node",
-                          "Status",
-                          "Network",
-                          "Platform",
-                          "CPU",
-                          "Memory",
-                          "Last seen",
-                        ]}
-                        columns={[
-                          "text",
-                          "status",
-                          "mono",
-                          "mono",
-                          "short",
-                          "mono",
-                          "short",
-                        ]}
-                        rows={2}
-                        label="Loading nodes…"
-                      />
-                    ) : nodes.length === 0 ? (
-                      <Empty>
-                        <EmptyHeader>
-                          <EmptyMedia variant="icon">
-                            <TerminalIcon />
-                          </EmptyMedia>
-                          <EmptyTitle>No nodes connected yet</EmptyTitle>
-                          <EmptyDescription>
-                            Click Enroll Node above or launch a local dev agent.
-                          </EmptyDescription>
-                        </EmptyHeader>
-                        <EmptyContent>
-                          <pre className="w-full overflow-x-auto bg-muted p-3 text-left font-mono text-xs">
-                            cargo run -p upberth-agent
-                          </pre>
-                        </EmptyContent>
-                      </Empty>
-                    ) : (
+                {workspaceStatus === "loading" && nodes.length === 0 ? (
+                  <TableCardSkeleton
+                    headers={[
+                      "Node",
+                      "Status",
+                      "Network",
+                      "Platform",
+                      "CPU",
+                      "Memory",
+                      "Last seen",
+                    ]}
+                    columns={[
+                      "text",
+                      "status",
+                      "mono",
+                      "mono",
+                      "short",
+                      "mono",
+                      "short",
+                    ]}
+                    rows={2}
+                    label="Loading nodes…"
+                  />
+                ) : nodes.length === 0 ? (
+                  <Empty className="min-h-80 border md:max-h-[600px]">
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon">
+                        <TerminalIcon />
+                      </EmptyMedia>
+                      <EmptyTitle>No nodes connected yet</EmptyTitle>
+                      <EmptyDescription>
+                        Click Enroll Node above or launch a local dev agent.
+                      </EmptyDescription>
+                    </EmptyHeader>
+                    <EmptyContent>
+                      <pre className="w-full overflow-x-auto rounded-md bg-muted p-3 text-left font-mono text-xs">
+                        cargo run -p upberth-agent
+                      </pre>
+                    </EmptyContent>
+                  </Empty>
+                ) : (
+                  <Card>
+                    <CardContent>
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -1367,11 +1470,11 @@ function WorkspaceDashboard({
                               }
                             >
                               <TableCell>
-                                <div className="flex flex-col">
+                                <div className="flex flex-col gap-0.5">
                                   <Link
                                     href={`/nodes/${node.node_id}`}
                                     onClick={(e) => e.stopPropagation()}
-                                    className="w-fit rounded-none font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                                    className="w-fit font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                                   >
                                     {node.node_name}
                                   </Link>
@@ -1411,7 +1514,6 @@ function WorkspaceDashboard({
                                             {extraLanCount > 0 && (
                                               <Badge
                                                 variant="outline"
-                                                className="h-5 px-1.5 font-mono text-xs text-muted-foreground"
                                                 title={lanIps
                                                   .slice(1)
                                                   .join(", ")}
@@ -1421,28 +1523,22 @@ function WorkspaceDashboard({
                                             )}
                                           </>
                                         ) : (
-                                          <span className="text-xs text-muted-foreground">
+                                          <span className="text-muted-foreground">
                                             N/A
                                           </span>
                                         )}
                                       </div>
                                       {ts?.connected && (
-                                        <div
-                                          className="flex items-center gap-1.5 text-muted-foreground"
+                                        <span
+                                          className="max-w-36 truncate text-muted-foreground"
                                           title={
                                             tsDns ??
                                             ts.tailscale_ip ??
                                             "Tailscale connected"
                                           }
                                         >
-                                          <span
-                                            aria-hidden="true"
-                                            className="size-1.5 shrink-0 rounded-full bg-status-success"
-                                          />
-                                          <span className="max-w-36 truncate">
-                                            {tsLabel}
-                                          </span>
-                                        </div>
+                                          Tailscale · {tsLabel}
+                                        </span>
                                       )}
                                     </div>
                                   )
@@ -1453,8 +1549,8 @@ function WorkspaceDashboard({
                               </TableCell>
                               <TableCell className="font-mono text-xs tabular-nums">
                                 {node.metrics ? (
-                                  <span className="inline-flex items-center gap-1">
-                                    <CpuIcon className="size-3 text-muted-foreground" />
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <CpuIcon className="size-3.5 text-muted-foreground" />
                                     {node.metrics.cpu_usage_percent.toFixed(1)}%
                                   </span>
                                 ) : (
@@ -1463,8 +1559,8 @@ function WorkspaceDashboard({
                               </TableCell>
                               <TableCell className="hidden font-mono text-xs tabular-nums sm:table-cell">
                                 {node.metrics ? (
-                                  <span className="inline-flex items-center gap-1">
-                                    <MemoryStickIcon className="size-3 text-muted-foreground" />
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <MemoryStickIcon className="size-3.5 text-muted-foreground" />
                                     {`${formatGiB(node.metrics.memory_used_bytes)} / ${formatGiB(node.metrics.memory_total_bytes)}`}
                                   </span>
                                 ) : (
@@ -1486,9 +1582,9 @@ function WorkspaceDashboard({
                           ))}
                         </TableBody>
                       </Table>
-                    )}
-                  </CardContent>
-                </Card>
+                    </CardContent>
+                  </Card>
+                )}
               </div>
             ))}
 
@@ -1635,9 +1731,7 @@ function WorkspaceDashboard({
               </Field>
             </FieldGroup>
             <DialogFooter>
-              <Button type="submit" size="sm">
-                Create Workspace
-              </Button>
+              <Button type="submit">Create Workspace</Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -1686,9 +1780,7 @@ function WorkspaceDashboard({
               </Field>
             </FieldGroup>
             <DialogFooter>
-              <Button type="submit" size="sm">
-                Create Project
-              </Button>
+              <Button type="submit">Create Project</Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -1730,32 +1822,32 @@ function WorkspaceDashboard({
                     ? enrollResult.docker_command
                     : enrollResult.command
               return (
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center gap-1">
-                    {(
-                      [
-                        ["unix", "Linux / macOS"],
-                        ["windows", "Windows"],
-                        ["docker", "Docker"],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <Button
-                        key={id}
-                        type="button"
-                        size="xs"
-                        variant={enrollPlatform === id ? "default" : "outline"}
-                        onClick={() => setEnrollPlatform(id)}
-                      >
-                        {label}
-                      </Button>
-                    ))}
-                  </div>
-                  <pre className="overflow-x-auto bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap">
+                <div className="flex flex-col gap-4">
+                  <ToggleGroup
+                    variant="outline"
+                    size="sm"
+                    spacing={0}
+                    value={[enrollPlatform]}
+                    onValueChange={(next) => {
+                      const picked = next[0] as
+                        | "unix"
+                        | "windows"
+                        | "docker"
+                        | undefined
+                      if (picked) setEnrollPlatform(picked)
+                    }}
+                  >
+                    <ToggleGroupItem value="unix">
+                      Linux / macOS
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="windows">Windows</ToggleGroupItem>
+                    <ToggleGroupItem value="docker">Docker</ToggleGroupItem>
+                  </ToggleGroup>
+                  <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap">
                     {selectedCommand}
                   </pre>
                   <DialogFooter>
                     <Button
-                      size="sm"
                       onClick={() => {
                         void navigator.clipboard.writeText(selectedCommand)
                         toast.add({
@@ -1790,9 +1882,7 @@ function WorkspaceDashboard({
                 </Field>
               </FieldGroup>
               <DialogFooter>
-                <Button type="submit" size="sm">
-                  Generate Enrollment Token
-                </Button>
+                <Button type="submit">Generate Enrollment Token</Button>
               </DialogFooter>
             </form>
           )}

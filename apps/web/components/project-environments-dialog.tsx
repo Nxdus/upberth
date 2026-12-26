@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
   SelectContent,
@@ -22,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
@@ -200,7 +202,7 @@ export function ProjectEnvironmentsDialog({
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <LayersIcon className="size-4" />
+            <LayersIcon className="size-4 text-muted-foreground" />
             Environments &amp; Shared Env — {project?.name ?? "Project"}
           </DialogTitle>
           <DialogDescription>
@@ -209,25 +211,23 @@ export function ProjectEnvironmentsDialog({
         </DialogHeader>
 
         <div className="flex flex-col gap-5">
-          {/* Environments list & create */}
-          <div className="flex flex-col gap-2">
-            <div className="text-xs font-medium">Environments</div>
+          <div className="flex flex-col gap-3">
+            <h3 className="text-sm font-medium">Environments</h3>
             <div className="flex flex-wrap gap-2">
               {environments.map((env) => (
-                <div
-                  key={env.id}
-                  className="flex items-center gap-1.5 border px-2.5 py-1 text-xs"
-                >
-                  <span className="font-mono font-medium">{env.name}</span>
+                <div key={env.id} className="inline-flex items-center gap-1">
+                  <Badge variant="secondary" className="font-mono">
+                    {env.name}
+                  </Badge>
                   {environments.length > 1 && (
-                    <button
-                      type="button"
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
                       onClick={() => void handleDeleteEnv(env.id)}
-                      className="text-muted-foreground hover:text-destructive"
                       aria-label={`Delete ${env.name}`}
                     >
-                      <Trash2Icon className="size-3" />
-                    </button>
+                      <Trash2Icon className="text-destructive" />
+                    </Button>
                   )}
                 </div>
               ))}
@@ -239,7 +239,12 @@ export function ProjectEnvironmentsDialog({
                 value={newEnvName}
                 onChange={(e) => setNewEnvName(e.target.value)}
               />
-              <Button type="submit" size="sm" variant="outline" disabled={creatingEnv}>
+              <Button
+                type="submit"
+                size="sm"
+                variant="outline"
+                disabled={creatingEnv}
+              >
                 {creatingEnv ? (
                   <Spinner data-icon="inline-start" />
                 ) : (
@@ -250,12 +255,16 @@ export function ProjectEnvironmentsDialog({
             </form>
           </div>
 
-          {/* Shared Environment Variables */}
-          <div className="flex flex-col gap-3 border-t pt-4">
-            <div className="text-xs font-medium">
+          <Separator />
+
+          <div className="flex flex-col gap-3">
+            <h3 className="text-sm font-medium">
               Shared Environment Variables
-            </div>
-            <form onSubmit={handleSaveVar} className="grid gap-2 sm:grid-cols-12">
+            </h3>
+            <form
+              onSubmit={handleSaveVar}
+              className="grid gap-2 sm:grid-cols-12"
+            >
               <div className="sm:col-span-3">
                 <Field>
                   <FieldLabel htmlFor="shared-key" className="sr-only">
@@ -286,7 +295,11 @@ export function ProjectEnvironmentsDialog({
                   }}
                 >
                   <SelectTrigger>
-                    <SelectValue />
+                    <SelectValue>
+                      {envScope === "all"
+                        ? "All environments"
+                        : (envNameById.get(envScope) ?? "Environment")}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
@@ -301,28 +314,25 @@ export function ProjectEnvironmentsDialog({
                 </Select>
               </div>
               <div className="sm:col-span-2">
-                <Button
-                  type="submit"
-                  size="sm"
-                  className="w-full"
-                  disabled={savingVar}
-                >
+                <Button type="submit" className="w-full" disabled={savingVar}>
                   {savingVar && <Spinner data-icon="inline-start" />}
                   Save
                 </Button>
               </div>
-              <div className="flex items-center gap-2 sm:col-span-12">
-                <Switch
-                  id="shared-secret"
-                  checked={envSecret}
-                  onCheckedChange={setEnvSecret}
-                />
-                <label
-                  htmlFor="shared-secret"
-                  className="text-xs text-muted-foreground"
-                >
-                  Encrypt as secret (hide value in API responses)
-                </label>
+              <div className="sm:col-span-12">
+                <Field orientation="horizontal">
+                  <Switch
+                    id="shared-secret"
+                    checked={envSecret}
+                    onCheckedChange={setEnvSecret}
+                  />
+                  <FieldLabel
+                    htmlFor="shared-secret"
+                    className="text-xs font-normal text-muted-foreground"
+                  >
+                    Encrypt as secret (hide value in API responses)
+                  </FieldLabel>
+                </Field>
               </div>
             </form>
 
@@ -331,35 +341,38 @@ export function ProjectEnvironmentsDialog({
                 No shared variables yet.
               </p>
             ) : (
-              <div className="max-h-56 divide-y overflow-y-auto border">
-                {sharedVars.map((v) => (
-                  <div
-                    key={v.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="truncate font-mono font-medium">
-                        {v.key}
-                      </span>
-                      <Badge variant="outline" className="text-[10px]">
-                        {v.environment_id
-                          ? envNameById.get(v.environment_id) ?? "env"
-                          : "all"}
-                      </Badge>
-                      <span className="truncate font-mono text-muted-foreground">
-                        {v.is_secret ? "••••••••" : (v.value ?? "")}
-                      </span>
-                    </div>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      onClick={() => void handleDeleteVar(v.id)}
+              <ScrollArea className="max-h-56 rounded-lg border">
+                <div className="divide-y">
+                  {sharedVars.map((v) => (
+                    <div
+                      key={v.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
                     >
-                      <Trash2Icon className="size-3.5 text-destructive" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate font-mono font-medium">
+                          {v.key}
+                        </span>
+                        <Badge variant="outline">
+                          {v.environment_id
+                            ? (envNameById.get(v.environment_id) ?? "env")
+                            : "all"}
+                        </Badge>
+                        <span className="truncate font-mono text-muted-foreground">
+                          {v.is_secret ? "••••••••" : (v.value ?? "")}
+                        </span>
+                      </div>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`Delete ${v.key}`}
+                        onClick={() => void handleDeleteVar(v.id)}
+                      >
+                        <Trash2Icon className="text-destructive" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </ScrollArea>
             )}
           </div>
         </div>

@@ -1,15 +1,11 @@
 "use client"
 
-import { useSearchParams } from "next/navigation"
-import { PageHeader } from "@/components/layout/page-header"
-import { AlertIncidentsPanel } from "@/components/alert-incidents-panel"
 import * as React from "react"
 import Link from "next/link"
-import { UptimeChecksPanel } from "@/components/uptime-checks-panel"
+import { useSearchParams } from "next/navigation"
 import {
   ActivityIcon,
   AlertTriangleIcon,
-  BellIcon,
   ClockIcon,
   DatabaseIcon,
   HardDriveIcon,
@@ -24,6 +20,8 @@ import {
   WebhookIcon,
 } from "lucide-react"
 
+import { AlertIncidentsPanel } from "@/components/alert-incidents-panel"
+import { PageHeader } from "@/components/layout/page-header"
 import {
   KpiStripSkeleton,
   MetricsGridSkeleton,
@@ -31,6 +29,13 @@ import {
 } from "@/components/loading-states"
 import { NodeMetricsGrid } from "@/components/node-metrics-chart"
 import { StatusIndicator } from "@/components/status-indicator"
+import { UptimeChecksPanel } from "@/components/uptime-checks-panel"
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -43,6 +48,13 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+} from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -166,7 +178,6 @@ export function BackupsPanel({
     "loading" | "ready" | "error"
   >("loading")
 
-  // Create policy modal
   const [createOpen, setCreateOpen] = React.useState(false)
   const [serviceId, setServiceId] = React.useState("")
   const [name, setName] = React.useState("")
@@ -180,7 +191,6 @@ export function BackupsPanel({
   const [retention, setRetention] = React.useState("7")
   const [creating, setCreating] = React.useState(false)
 
-  // Confirmations
   const [deletePolicyTarget, setDeletePolicyTarget] =
     React.useState<BackupPolicyRecord | null>(null)
   const restoreTarget = canManage
@@ -369,14 +379,14 @@ export function BackupsPanel({
     "Custom cron"
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-1 flex-col gap-6">
       <PageHeader
         title="Backups"
+        description="Schedules and restore history for managed services."
         actions={
           canManage &&
           policies.length > 0 && (
             <Button
-              size="sm"
               disabled={servicesStatus !== "ready" || services.length === 0}
               onClick={openCreateModal}
             >
@@ -386,87 +396,98 @@ export function BackupsPanel({
           )
         }
       />
-      <p className="text-sm text-muted-foreground">
-        Schedules and restore history for managed services.
-      </p>
 
       {servicesStatus === "error" ? (
-        <div
-          className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
-          role="status"
-        >
-          Unable to load managed services. Backup policies need a target
-          service.
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={refreshing}
-            onClick={onRetryServices}
-          >
-            {refreshing && <Spinner data-icon="inline-start" />}
-            Retry loading services
-          </Button>
-        </div>
+        <Alert variant="destructive">
+          <AlertTitle>Unable to load managed services</AlertTitle>
+          <AlertDescription>
+            Backup policies need a target service.
+          </AlertDescription>
+          <AlertAction>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={refreshing}
+              onClick={onRetryServices}
+            >
+              {refreshing && <Spinner data-icon="inline-start" />}
+              Retry loading services
+            </Button>
+          </AlertAction>
+        </Alert>
       ) : servicesStatus === "ready" && services.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          A managed service is required to create a backup policy.
-        </p>
+        <Alert>
+          <AlertTitle>Managed service required</AlertTitle>
+          <AlertDescription>
+            A managed service is required to create a backup policy.
+          </AlertDescription>
+        </Alert>
       ) : null}
 
-      {/* 3-column summary strip */}
+      {/* 3-column summary cards */}
       {dataStatus === "loading" ? (
         <KpiStripSkeleton count={3} />
       ) : (
-        <section className="grid grid-cols-1 gap-px border bg-border sm:grid-cols-3">
-          <div className="flex flex-col justify-between gap-2 bg-card p-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Backup Policies</span>
-              <HardDriveIcon className="size-3.5" />
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <span className="font-heading text-xl font-semibold tabular-nums">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <Card size="sm">
+            <CardHeader>
+              <CardDescription>Backup Policies</CardDescription>
+              <CardAction>
+                <HardDriveIcon className="size-4 text-muted-foreground" />
+              </CardAction>
+            </CardHeader>
+            <CardContent className="gap-0.5">
+              <span className="text-xl font-semibold tabular-nums">
                 {policies.length}
               </span>
-              <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                {servicesStatus === "ready" &&
-                  `across ${services.length} service${services.length === 1 ? "" : "s"}`}
-              </span>
-            </div>
-          </div>
+              {servicesStatus === "ready" && (
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  across {services.length} service
+                  {services.length === 1 ? "" : "s"}
+                </span>
+              )}
+            </CardContent>
+          </Card>
 
-          <div className="flex flex-col justify-between gap-2 bg-card p-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Backup Runs</span>
-              <HistoryIcon className="size-3.5" />
-            </div>
-            <div className="flex flex-col gap-0.5">
-              <span className="font-heading text-xl font-semibold tabular-nums">
+          <Card size="sm">
+            <CardHeader>
+              <CardDescription>Backup Runs</CardDescription>
+              <CardAction>
+                <HistoryIcon className="size-4 text-muted-foreground" />
+              </CardAction>
+            </CardHeader>
+            <CardContent className="gap-0.5">
+              <span className="text-xl font-semibold tabular-nums">
                 {runs.length}
               </span>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {succeededRuns} succeeded
               </span>
-            </div>
-          </div>
+            </CardContent>
+          </Card>
 
-          <div className="flex flex-col justify-between gap-2 bg-card p-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Last Backup</span>
-              <ClockIcon className="size-3.5" />
-            </div>
-            <div className="flex flex-col gap-1">
-              <StatusIndicator
-                status={latestRun?.status ?? "idle"}
-                label={latestRun?.status ?? "Never run"}
-              />
+          <Card size="sm">
+            <CardHeader>
+              <CardDescription>Last Backup</CardDescription>
+              <CardAction>
+                <ClockIcon className="size-4 text-muted-foreground" />
+              </CardAction>
+            </CardHeader>
+            <CardContent className="gap-1.5">
+              <div>
+                <StatusIndicator
+                  status={latestRun?.status ?? "idle"}
+                  label={latestRun?.status ?? "Never run"}
+                />
+              </div>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {latestRun
                   ? formatShortTime(latestRun.started_at ?? null)
                   : "No backups scheduled"}
               </span>
-            </div>
-          </div>
-        </section>
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       <Tabs
@@ -474,22 +495,16 @@ export function BackupsPanel({
         onValueChange={(tab) =>
           updateView("tab", tab === "history" ? "history" : null)
         }
-        className="gap-4"
+        className="flex flex-1 flex-col gap-5"
       >
         <div className="border-b">
-          <TabsList variant="line" className="h-9 gap-2 p-0">
-            <TabsTrigger value="policies" className="px-2">
-              <HardDriveIcon data-icon="inline-start" />
-              Policies
-            </TabsTrigger>
-            <TabsTrigger value="history" className="px-2">
-              <HistoryIcon data-icon="inline-start" />
-              History
-            </TabsTrigger>
+          <TabsList variant="line" className="h-auto flex-wrap">
+            <TabsTrigger value="policies">Policies</TabsTrigger>
+            <TabsTrigger value="history">History</TabsTrigger>
           </TabsList>
         </div>
 
-        <TabsContent value="policies">
+        <TabsContent value="policies" className="flex flex-1 flex-col">
           {dataStatus === "loading" ? (
             <TableCardSkeleton
               headers={[
@@ -505,22 +520,18 @@ export function BackupsPanel({
               label="Loading backup policies…"
             />
           ) : dataStatus === "error" ? (
-            <Empty className="border bg-card py-12">
+            <Empty className="min-h-80 border md:max-h-[600px]">
               <EmptyHeader>
                 <EmptyTitle>Unable to load backup policies</EmptyTitle>
               </EmptyHeader>
               <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void loadData()}
-                >
+                <Button variant="outline" onClick={() => void loadData()}>
                   Retry
                 </Button>
               </EmptyContent>
             </Empty>
           ) : policies.length === 0 ? (
-            <Empty className="border bg-card py-12">
+            <Empty className="min-h-80 border md:max-h-[600px]">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <HardDriveIcon />
@@ -536,20 +547,12 @@ export function BackupsPanel({
               </EmptyHeader>
               <EmptyContent>
                 {servicesStatus !== "ready" ? null : services.length === 0 ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    render={<Link href="/services" />}
-                  >
+                  <Button variant="outline" render={<Link href="/services" />}>
                     <DatabaseIcon data-icon="inline-start" />
                     Provision a service
                   </Button>
                 ) : (
-                  <Button
-                    size="sm"
-                    disabled={!canManage}
-                    onClick={openCreateModal}
-                  >
+                  <Button disabled={!canManage} onClick={openCreateModal}>
                     <PlusIcon data-icon="inline-start" />
                     New Policy
                   </Button>
@@ -557,78 +560,83 @@ export function BackupsPanel({
               </EmptyContent>
             </Empty>
           ) : (
-            <div className="border bg-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Policy</TableHead>
-                    <TableHead>Service</TableHead>
-                    <TableHead>Schedule</TableHead>
-                    <TableHead>Destination</TableHead>
-                    <TableHead>Retention</TableHead>
-                    <TableHead className="w-28" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {policies.map((p) => {
-                    const svc = serviceById.get(p.service_id)
-                    return (
-                      <TableRow key={p.id}>
-                        <TableCell className="font-medium">{p.name}</TableCell>
-                        <TableCell>
-                          {svc ? (
-                            <Link
-                              href={`/services/${svc.id}`}
-                              className="hover:underline"
-                            >
-                              {svc.name}
-                            </Link>
-                          ) : (
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {p.service_id.slice(0, 8)}
-                            </span>
-                          )}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {p.schedule_cron}
-                        </TableCell>
-                        <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
-                          s3://{p.s3_bucket}/{p.s3_prefix}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground tabular-nums">
-                          {p.retention_count} copies
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex items-center justify-end gap-1">
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              onClick={() => void runNow(p.id)}
-                            >
-                              <PlayIcon data-icon="inline-start" />
-                              Run
-                            </Button>
-                            <Button
-                              size="icon-xs"
-                              variant="ghost"
-                              aria-label={`Delete ${p.name}`}
-                              disabled={!canManage}
-                              onClick={() => setDeletePolicyTarget(p)}
-                            >
-                              <Trash2Icon />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+            <Card>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Policy</TableHead>
+                      <TableHead>Service</TableHead>
+                      <TableHead>Schedule</TableHead>
+                      <TableHead>Destination</TableHead>
+                      <TableHead>Retention</TableHead>
+                      <TableHead className="w-28" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {policies.map((p) => {
+                      const svc = serviceById.get(p.service_id)
+                      return (
+                        <TableRow key={p.id}>
+                          <TableCell className="font-medium">
+                            {p.name}
+                          </TableCell>
+                          <TableCell>
+                            {svc ? (
+                              <Link
+                                href={`/services/${svc.id}`}
+                                className="hover:underline"
+                              >
+                                {svc.name}
+                              </Link>
+                            ) : (
+                              <span className="font-mono text-xs text-muted-foreground">
+                                {p.service_id.slice(0, 8)}
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-muted-foreground">
+                            {p.schedule_cron}
+                          </TableCell>
+                          <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
+                            s3://{p.s3_bucket}/{p.s3_prefix}
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground tabular-nums">
+                            {p.retention_count} copies
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={!canManage}
+                                onClick={() => void runNow(p.id)}
+                              >
+                                <PlayIcon data-icon="inline-start" />
+                                Run
+                              </Button>
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label={`Delete ${p.name}`}
+                                disabled={!canManage}
+                                onClick={() => setDeletePolicyTarget(p)}
+                              >
+                                <Trash2Icon />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
           )}
         </TabsContent>
 
-        <TabsContent value="history">
+        <TabsContent value="history" className="flex flex-1 flex-col">
           {dataStatus === "loading" ? (
             <TableCardSkeleton
               headers={["Service", "Archive", "Size", "Status", "Started", ""]}
@@ -637,22 +645,18 @@ export function BackupsPanel({
               label="Loading backup history…"
             />
           ) : dataStatus === "error" ? (
-            <Empty className="border bg-card py-12">
+            <Empty className="min-h-80 border md:max-h-[600px]">
               <EmptyHeader>
                 <EmptyTitle>Unable to load backup history</EmptyTitle>
               </EmptyHeader>
               <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void loadData()}
-                >
+                <Button variant="outline" onClick={() => void loadData()}>
                   Retry
                 </Button>
               </EmptyContent>
             </Empty>
           ) : runs.length === 0 ? (
-            <Empty className="border bg-card py-12">
+            <Empty className="min-h-80 border md:max-h-[600px]">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <HistoryIcon />
@@ -664,66 +668,68 @@ export function BackupsPanel({
               </EmptyHeader>
             </Empty>
           ) : (
-            <div className="border bg-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Service</TableHead>
-                    <TableHead>Archive</TableHead>
-                    <TableHead>Size</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Started</TableHead>
-                    <TableHead className="w-24" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {runs.map((r) => {
-                    const svc = serviceById.get(r.service_id)
-                    return (
-                      <TableRow key={r.id}>
-                        <TableCell className="font-medium">
-                          {svc ? (
-                            <Link
-                              href={`/services/${svc.id}`}
-                              className="hover:underline"
+            <Card>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Service</TableHead>
+                      <TableHead>Archive</TableHead>
+                      <TableHead>Size</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Started</TableHead>
+                      <TableHead className="w-24" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {runs.map((r) => {
+                      const svc = serviceById.get(r.service_id)
+                      return (
+                        <TableRow key={r.id}>
+                          <TableCell className="font-medium">
+                            {svc ? (
+                              <Link
+                                href={`/services/${svc.id}`}
+                                className="hover:underline"
+                              >
+                                {svc.name}
+                              </Link>
+                            ) : (
+                              <span className="font-mono text-xs text-muted-foreground">
+                                {r.service_id.slice(0, 8)}
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
+                            {r.object_key}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                            {formatBytes(r.size_bytes)}
+                          </TableCell>
+                          <TableCell>
+                            <StatusIndicator status={r.status} />
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                            {formatShortTime(r.started_at)}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={!canManage || r.status !== "succeeded"}
+                              onClick={() => updateView("restore", r.id)}
                             >
-                              {svc.name}
-                            </Link>
-                          ) : (
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {r.service_id.slice(0, 8)}
-                            </span>
-                          )}
-                        </TableCell>
-                        <TableCell className="max-w-xs truncate font-mono text-xs text-muted-foreground">
-                          {r.object_key}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                          {formatBytes(r.size_bytes)}
-                        </TableCell>
-                        <TableCell>
-                          <StatusIndicator status={r.status} />
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                          {formatShortTime(r.started_at)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={!canManage || r.status !== "succeeded"}
-                            onClick={() => updateView("restore", r.id)}
-                          >
-                            <RotateCcwIcon data-icon="inline-start" />
-                            Restore
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                              <RotateCcwIcon data-icon="inline-start" />
+                              Restore
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
           )}
         </TabsContent>
       </Tabs>
@@ -911,13 +917,12 @@ export function BackupsPanel({
             <DialogFooter>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onClick={() => setCreateOpen(false)}
               >
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={creating || !serviceId}>
+              <Button type="submit" disabled={creating || !serviceId}>
                 {creating ? (
                   <Spinner data-icon="inline-start" />
                 ) : (
@@ -948,9 +953,8 @@ export function BackupsPanel({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              size="sm"
               variant="destructive"
               onClick={() => void deletePolicy()}
             >
@@ -975,24 +979,21 @@ export function BackupsPanel({
             </AlertDialogDescription>
           </AlertDialogHeader>
           {restoreTarget && (
-            <dl className="grid grid-cols-[max-content_1fr] gap-2 text-sm [&_dd]:min-w-0 [&_dd]:break-words">
+            <dl className="grid grid-cols-[max-content_1fr] gap-2 text-sm [&_dd]:min-w-0 [&_dd]:break-words [&_dt]:text-muted-foreground">
               <dt>Service</dt>
-              <dd>
+              <dd className="font-medium">
                 {serviceById.get(restoreTarget.service_id)?.name ??
                   restoreTarget.service_id}
               </dd>
               <dt>Archive</dt>
-              <dd className="font-mono">{restoreTarget.object_key}</dd>
+              <dd className="font-mono text-xs">{restoreTarget.object_key}</dd>
               <dt>Backup started</dt>
               <dd>{formatShortTime(restoreTarget.started_at)}</dd>
             </dl>
           )}
           <AlertDialogFooter>
-            <AlertDialogCancel size="sm" disabled={restoring}>
-              Cancel
-            </AlertDialogCancel>
+            <AlertDialogCancel disabled={restoring}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              size="sm"
               variant="destructive"
               disabled={restoring}
               onClick={(event) => {
@@ -1020,7 +1021,7 @@ export function ObservabilityPanel({
   const tab = search.get("tab") ?? ""
   const allowedTabs = alerts
     ? ["active", "resolved", "rules", "events", "channels"]
-    : ["metrics", "uptime", "rules", "events", "channels"]
+    : ["metrics", "uptime"]
   const activeTab = allowedTabs.includes(tab)
     ? tab
     : alerts
@@ -1035,6 +1036,7 @@ export function ObservabilityPanel({
     window.history.pushState(null, "", url)
   }
   const setActiveTab = (value: string) => setView("tab", value)
+
   const [samples, setSamples] = React.useState<MetricSampleRecord[]>([])
   const [metricsStatus, setMetricsStatus] = React.useState<
     "loading" | "ready" | "error"
@@ -1052,7 +1054,6 @@ export function ObservabilityPanel({
   >("loading")
   const [refreshing, setRefreshing] = React.useState(false)
 
-  // Modals
   const [ruleModalOpen, setRuleModalOpen] = React.useState(false)
   const [ruleName, setRuleName] = React.useState("")
   const [ruleMetric, setRuleMetric] = React.useState("cpu_percent")
@@ -1066,7 +1067,6 @@ export function ObservabilityPanel({
   const [chSecret, setChSecret] = React.useState("")
   const [savingChannel, setSavingChannel] = React.useState(false)
 
-  // Delete confirmations
   const [deleteRuleTarget, setDeleteRuleTarget] =
     React.useState<AlertRuleRecord | null>(null)
   const [deleteChannelTarget, setDeleteChannelTarget] =
@@ -1093,62 +1093,61 @@ export function ObservabilityPanel({
       const version = ++requestVersion.current
       if (manual) setRefreshing(true)
       try {
-        const reqs: Promise<Response>[] = [
-          fetch("/api/upberth/alerts/rules", { cache: "no-store" }),
-          fetch("/api/upberth/alerts/events", { cache: "no-store" }),
-          fetch("/api/upberth/notifications/channels", { cache: "no-store" }),
-        ]
-        if (!alerts && effectiveNodeId) {
-          reqs.push(
-            fetch(
-              `/api/upberth/nodes/${effectiveNodeId}/metrics?limit=${metricLimit}`,
-              {
+        if (alerts) {
+          const [ruleResult, eventResult, channelResult] =
+            await Promise.allSettled([
+              fetch("/api/upberth/alerts/rules", { cache: "no-store" }),
+              fetch("/api/upberth/alerts/events", { cache: "no-store" }),
+              fetch("/api/upberth/notifications/channels", {
                 cache: "no-store",
-              }
-            )
-          )
-        }
-        const [ruleResult, eventResult, channelResult, metricResult] =
-          await Promise.allSettled(reqs)
-        if (version !== requestVersion.current) return
-        const ruleRes =
-          ruleResult.status === "fulfilled" ? ruleResult.value : null
-        const evRes =
-          eventResult.status === "fulfilled" ? eventResult.value : null
-        const chRes =
-          channelResult.status === "fulfilled" ? channelResult.value : null
-        const metRes =
-          metricResult?.status === "fulfilled" ? metricResult.value : null
-        try {
-          if (!ruleRes?.ok || !evRes?.ok)
-            throw new Error("Unable to load alerts")
-          const [ruleData, eventData] = await Promise.all([
-            ruleRes.json() as Promise<{ rules?: AlertRuleRecord[] }>,
-            evRes.json() as Promise<{ events?: AlertEventRecord[] }>,
-          ])
-          setRules(Array.isArray(ruleData?.rules) ? ruleData.rules : [])
-          setEvents(Array.isArray(eventData?.events) ? eventData.events : [])
-          setAlertStatus("ready")
-        } catch {
-          setAlertStatus((prev) => (prev === "ready" ? prev : "error"))
-        }
-        if (chRes?.ok) {
-          const chData = (await chRes.json()) as {
-            channels?: NotificationChannelPublic[]
+              }),
+            ])
+          if (version !== requestVersion.current) return
+          const ruleRes =
+            ruleResult.status === "fulfilled" ? ruleResult.value : null
+          const evRes =
+            eventResult.status === "fulfilled" ? eventResult.value : null
+          const chRes =
+            channelResult.status === "fulfilled" ? channelResult.value : null
+          try {
+            if (!ruleRes?.ok || !evRes?.ok)
+              throw new Error("Unable to load alerts")
+            const [ruleData, eventData] = await Promise.all([
+              ruleRes.json() as Promise<{ rules?: AlertRuleRecord[] }>,
+              evRes.json() as Promise<{ events?: AlertEventRecord[] }>,
+            ])
+            setRules(Array.isArray(ruleData?.rules) ? ruleData.rules : [])
+            setEvents(Array.isArray(eventData?.events) ? eventData.events : [])
+            setAlertStatus("ready")
+          } catch {
+            setAlertStatus((prev) => (prev === "ready" ? prev : "error"))
           }
-          setChannels(Array.isArray(chData?.channels) ? chData.channels : [])
-          setChannelsStatus("ready")
-        } else {
-          setChannelsStatus((prev) => (prev === "ready" ? prev : "error"))
+          if (chRes?.ok) {
+            const chData = (await chRes.json()) as {
+              channels?: NotificationChannelPublic[]
+            }
+            setChannels(Array.isArray(chData?.channels) ? chData.channels : [])
+            setChannelsStatus("ready")
+          } else {
+            setChannelsStatus((prev) => (prev === "ready" ? prev : "error"))
+          }
+          return
         }
-        if (!effectiveNodeId || alerts) {
+
+        if (!effectiveNodeId) {
           setMetricsStatus("ready")
-        } else if (metRes?.ok) {
+          return
+        }
+        const metRes = await fetch(
+          `/api/upberth/nodes/${effectiveNodeId}/metrics?limit=${metricLimit}`,
+          { cache: "no-store" }
+        ).catch(() => null)
+        if (version !== requestVersion.current) return
+        if (metRes?.ok) {
           const metData = (await metRes.json()) as {
             samples?: MetricSampleRecord[]
           }
           setSamples(Array.isArray(metData?.samples) ? metData.samples : [])
-          if (version !== requestVersion.current) return
           setLoadedMetricsScope(metricsScope)
           setMetricsStatus("ready")
         } else {
@@ -1295,723 +1294,711 @@ export function ObservabilityPanel({
     }
   }
 
+  const headerActions = alerts ? (
+    <>
+      {activeTab === "rules" && (
+        <Button onClick={() => setRuleModalOpen(true)}>
+          <PlusIcon data-icon="inline-start" />
+          New Rule
+        </Button>
+      )}
+      {activeTab === "channels" && (
+        <Button onClick={() => setChannelModalOpen(true)}>
+          <PlusIcon data-icon="inline-start" />
+          Add Channel
+        </Button>
+      )}
+    </>
+  ) : activeTab === "metrics" && nodes.length > 0 ? (
+    <>
+      <Select
+        value={effectiveNodeId}
+        onValueChange={(v) => setView("node", v ?? "")}
+      >
+        <SelectTrigger size="sm" className="w-44">
+          <SelectValue>{selectedNode?.node_name ?? "Select node"}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {nodes.map((n) => (
+              <SelectItem key={n.node_id} value={n.node_id}>
+                {n.node_name}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Select
+        value={String(metricLimit)}
+        onValueChange={(value) => setView("samples", value ?? "30")}
+      >
+        <SelectTrigger aria-label="Metric samples" size="sm">
+          <SelectValue>{metricLimit} samples</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            <SelectItem value="30">30 samples</SelectItem>
+            <SelectItem value="120">120 samples</SelectItem>
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={refreshing}
+        onClick={() => void loadData(true)}
+      >
+        {refreshing ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          <RefreshCwIcon data-icon="inline-start" />
+        )}
+        Refresh
+      </Button>
+    </>
+  ) : null
+
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-heading text-lg font-semibold tracking-tight">
-          {alerts ? "Alerts" : "Observability"}
-        </h1>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {activeTab === "metrics" && nodes.length > 0 && (
-            <>
-              <Select
-                value={effectiveNodeId}
-                onValueChange={(v) => {
-                  const next = v ?? ""
-                  setView("node", next)
-                }}
-              >
-                <SelectTrigger size="sm" className="w-44">
-                  <SelectValue>
-                    {selectedNode?.node_name ?? "Select node"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {nodes.map((n) => (
-                      <SelectItem key={n.node_id} value={n.node_id}>
-                        {n.node_name}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <Select
-                value={String(metricLimit)}
-                onValueChange={(value) => setView("samples", value ?? "30")}
-              >
-                <SelectTrigger aria-label="Metric samples" size="sm">
-                  <SelectValue>{metricLimit} samples</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="30">30 samples</SelectItem>
-                    <SelectItem value="120">120 samples</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={refreshing}
-                onClick={() => void loadData(true)}
-              >
-                {refreshing ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <RefreshCwIcon data-icon="inline-start" />
-                )}
-                Refresh
-              </Button>
-            </>
-          )}
-
-          {activeTab === "rules" && (
-            <Button size="sm" onClick={() => setRuleModalOpen(true)}>
-              <PlusIcon data-icon="inline-start" />
-              New Rule
-            </Button>
-          )}
-
-          {activeTab === "channels" && (
-            <Button size="sm" onClick={() => setChannelModalOpen(true)}>
-              <PlusIcon data-icon="inline-start" />
-              Add Channel
-            </Button>
-          )}
-        </div>
-      </div>
+    <div className="flex flex-1 flex-col gap-6">
+      <PageHeader
+        title={alerts ? "Alerts" : "Observability"}
+        description={
+          alerts
+            ? "Active incidents, threshold rules, event history, and notification channels."
+            : "Real-time host telemetry and HTTP uptime monitoring."
+        }
+        actions={headerActions}
+      />
 
       <Tabs
         value={activeTab}
         onValueChange={(v) => setActiveTab(String(v))}
-        className="gap-5"
+        className="flex flex-1 flex-col gap-5"
       >
         <div className="border-b">
-          <TabsList
-            variant="line"
-            className="h-auto min-h-9 flex-wrap gap-2 p-0"
-          >
-            {alerts && (
+          <TabsList variant="line" className="h-auto flex-wrap">
+            {alerts ? (
               <>
-                <TabsTrigger value="active" className="min-h-9 px-2">
-                  Active
-                </TabsTrigger>
-                <TabsTrigger value="resolved" className="min-h-9 px-2">
-                  Resolved
-                </TabsTrigger>
+                <TabsTrigger value="active">Active</TabsTrigger>
+                <TabsTrigger value="resolved">Resolved</TabsTrigger>
+                <TabsTrigger value="rules">Rules</TabsTrigger>
+                <TabsTrigger value="events">Events</TabsTrigger>
+                <TabsTrigger value="channels">Channels</TabsTrigger>
               </>
-            )}
-            {!alerts && (
-              <TabsTrigger value="metrics" className="min-h-9 px-2">
-                <ActivityIcon data-icon="inline-start" />
-                Metrics
-              </TabsTrigger>
-            )}
-            <TabsTrigger value="rules" className="px-2">
-              <ShieldAlertIcon data-icon="inline-start" />
-              Alert Rules
-            </TabsTrigger>
-            <TabsTrigger value="events" className="px-2">
-              <AlertTriangleIcon data-icon="inline-start" />
-              Alert Events
-            </TabsTrigger>
-            <TabsTrigger value="channels" className="px-2">
-              <BellIcon data-icon="inline-start" />
-              Channels
-            </TabsTrigger>
-            {!alerts && (
-              <TabsTrigger value="uptime" className="min-h-9 px-2">
-                <ActivityIcon data-icon="inline-start" />
-                Uptime
-              </TabsTrigger>
+            ) : (
+              <>
+                <TabsTrigger value="metrics">Metrics</TabsTrigger>
+                <TabsTrigger value="uptime">Uptime</TabsTrigger>
+              </>
             )}
           </TabsList>
         </div>
-        {alerts && (
+
+        {alerts ? (
           <>
-            <TabsContent value="active">
+            <TabsContent value="active" className="flex flex-1 flex-col">
               <AlertIncidentsPanel key="active" nodes={nodes} view="active" />
             </TabsContent>
-            <TabsContent value="resolved">
+
+            <TabsContent value="resolved" className="flex flex-1 flex-col">
               <AlertIncidentsPanel
                 key="resolved"
                 nodes={nodes}
                 view="resolved"
               />
             </TabsContent>
+
+            <TabsContent value="rules" className="flex flex-1 flex-col">
+              {alertStatus === "loading" ? (
+                <TableCardSkeleton
+                  headers={["Rule", "Metric", "Condition", "Status", ""]}
+                  columns={["text", "badge", "mono", "status", "action"]}
+                  rows={3}
+                  label="Loading alert rules…"
+                />
+              ) : alertStatus === "error" ? (
+                <Empty className="min-h-80 border md:max-h-[600px]">
+                  <EmptyHeader>
+                    <EmptyTitle>Unable to load alert rules</EmptyTitle>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button
+                      variant="outline"
+                      onClick={() => void loadData(true)}
+                    >
+                      Retry
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              ) : rules.length === 0 ? (
+                <Empty className="min-h-80 border md:max-h-[600px]">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <ShieldAlertIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>No alert rules configured</EmptyTitle>
+                    <EmptyDescription>
+                      Trigger alerts automatically when node CPU or memory
+                      crosses a threshold.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button
+                      variant="outline"
+                      onClick={() => setRuleModalOpen(true)}
+                    >
+                      <PlusIcon data-icon="inline-start" />
+                      New Rule
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              ) : (
+                <Card>
+                  <CardContent>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Rule</TableHead>
+                          <TableHead>Metric</TableHead>
+                          <TableHead>Condition</TableHead>
+                          <TableHead>Status</TableHead>
+                          <TableHead className="w-12" />
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {rules.map((r) => (
+                          <TableRow key={r.id}>
+                            <TableCell className="font-medium">
+                              {r.name}
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant="outline">
+                                {METRIC_LABELS[r.metric] ?? r.metric}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                              &ge; {r.threshold}
+                              {r.metric === "temperature_celsius" ? "°C" : "%"}
+                            </TableCell>
+                            <TableCell>
+                              <StatusIndicator
+                                status={r.enabled ? "active" : "offline"}
+                                label={r.enabled ? "Enabled" : "Disabled"}
+                              />
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label={`Delete ${r.name}`}
+                                onClick={() => setDeleteRuleTarget(r)}
+                              >
+                                <Trash2Icon />
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              )}
+            </TabsContent>
+
+            <TabsContent value="events" className="flex flex-1 flex-col">
+              {alertStatus === "loading" ? (
+                <TableCardSkeleton
+                  headers={["Time", "Node", "Metric", "Reading", "Message"]}
+                  columns={["mono", "text", "badge", "mono", "text"]}
+                  rows={3}
+                  label="Loading alert events…"
+                />
+              ) : alertStatus === "error" ? (
+                <Empty className="min-h-80 border md:max-h-[600px]">
+                  <EmptyHeader>
+                    <EmptyTitle>Unable to load alert events</EmptyTitle>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button
+                      variant="outline"
+                      onClick={() => void loadData(true)}
+                    >
+                      Retry
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              ) : events.length === 0 ? (
+                <Empty className="min-h-80 border md:max-h-[600px]">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <AlertTriangleIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>No alert events triggered</EmptyTitle>
+                    <EmptyDescription>
+                      {rules.length === 0
+                        ? "Set up an alert rule to start monitoring thresholds."
+                        : "Events appear here when an alert rule triggers."}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  {rules.length === 0 && (
+                    <EmptyContent>
+                      <Button
+                        variant="outline"
+                        onClick={() => setActiveTab("rules")}
+                      >
+                        Go to Rules
+                      </Button>
+                    </EmptyContent>
+                  )}
+                </Empty>
+              ) : (
+                <Card>
+                  <CardContent>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Time</TableHead>
+                          <TableHead>Node</TableHead>
+                          <TableHead>Metric</TableHead>
+                          <TableHead>Reading</TableHead>
+                          <TableHead>Message</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {events.map((ev) => (
+                          <TableRow key={ev.id}>
+                            <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                              {formatShortTime(ev.created_at)}
+                            </TableCell>
+                            <TableCell className="font-medium">
+                              <Link
+                                href={`/alerts/${ev.id}`}
+                                className="hover:underline"
+                              >
+                                {ev.node_name}
+                              </Link>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant="outline">
+                                {METRIC_LABELS[ev.metric] ?? ev.metric}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="font-mono text-xs text-destructive tabular-nums">
+                              {ev.value.toFixed(1)}
+                              {ev.metric === "temperature_celsius"
+                                ? "°C"
+                                : "%"}{" "}
+                              / {ev.threshold}
+                              {ev.metric === "temperature_celsius" ? "°C" : "%"}
+                            </TableCell>
+                            <TableCell className="max-w-md truncate text-xs text-muted-foreground">
+                              {ev.message}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              )}
+            </TabsContent>
+
+            <TabsContent value="channels" className="flex flex-1 flex-col">
+              {channelsStatus === "loading" ? (
+                <TableCardSkeleton
+                  headers={["Channel", "Type", "Signing", "Status", ""]}
+                  columns={["text", "badge", "mono", "status", "action"]}
+                  rows={3}
+                  label="Loading notification channels…"
+                />
+              ) : channelsStatus === "error" ? (
+                <Empty className="min-h-80 border md:max-h-[600px]">
+                  <EmptyHeader>
+                    <EmptyTitle>
+                      Unable to load notification channels
+                    </EmptyTitle>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button
+                      variant="outline"
+                      onClick={() => void loadData(true)}
+                    >
+                      Retry
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              ) : channels.length === 0 ? (
+                <Empty className="min-h-80 border md:max-h-[600px]">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <WebhookIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>No notification channels yet</EmptyTitle>
+                    <EmptyDescription>
+                      Connect Discord, Slack, or a signed webhook to receive
+                      alert deliveries.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button
+                      variant="outline"
+                      onClick={() => setChannelModalOpen(true)}
+                    >
+                      <PlusIcon data-icon="inline-start" />
+                      Add Channel
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              ) : (
+                <Card>
+                  <CardContent>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Channel</TableHead>
+                          <TableHead>Type</TableHead>
+                          <TableHead>Signing</TableHead>
+                          <TableHead>Status</TableHead>
+                          <TableHead className="w-28" />
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {channels.map((ch) => (
+                          <TableRow key={ch.id}>
+                            <TableCell className="font-medium">
+                              {ch.name}
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant="outline">
+                                {CHANNEL_LABELS[ch.kind] ?? ch.kind}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="font-mono text-xs text-muted-foreground">
+                              {ch.has_signing_secret ? "HMAC-SHA256" : "None"}
+                            </TableCell>
+                            <TableCell>
+                              <StatusIndicator
+                                status={ch.enabled ? "active" : "offline"}
+                                label={ch.enabled ? "Enabled" : "Disabled"}
+                              />
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => void sendTest(ch.id)}
+                                >
+                                  <SendIcon data-icon="inline-start" />
+                                  Test
+                                </Button>
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  aria-label={`Remove ${ch.name}`}
+                                  onClick={() => setDeleteChannelTarget(ch)}
+                                >
+                                  <Trash2Icon />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              )}
+            </TabsContent>
+          </>
+        ) : (
+          <>
+            <TabsContent value="metrics" className="flex flex-1 flex-col">
+              {effectiveMetricsStatus === "loading" ? (
+                <MetricsGridSkeleton
+                  count={6}
+                  label="Loading telemetry samples…"
+                />
+              ) : effectiveMetricsStatus === "error" ? (
+                <Empty className="min-h-80 border md:max-h-[600px]">
+                  <EmptyHeader>
+                    <EmptyTitle>Unable to load telemetry samples</EmptyTitle>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button
+                      variant="outline"
+                      disabled={refreshing}
+                      onClick={() => void loadData(true)}
+                    >
+                      {refreshing && <Spinner data-icon="inline-start" />}
+                      Retry
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              ) : samples.length === 0 ? (
+                <Empty className="min-h-80 border md:max-h-[600px]">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <ActivityIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>No telemetry samples yet</EmptyTitle>
+                    <EmptyDescription>
+                      Connect a node agent to collect CPU, Memory, Network,
+                      Load, and Disk metrics.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ) : (
+                <NodeMetricsGrid samples={samples} />
+              )}
+            </TabsContent>
+
+            <TabsContent value="uptime">
+              <UptimeChecksPanel />
+            </TabsContent>
           </>
         )}
-
-        {/* UPTIME TAB */}
-        <TabsContent value="uptime">
-          <UptimeChecksPanel />
-        </TabsContent>
-
-        {/* METRICS TAB */}
-        <TabsContent value="metrics">
-          {effectiveMetricsStatus === "loading" ? (
-            <MetricsGridSkeleton count={6} label="Loading telemetry samples…" />
-          ) : effectiveMetricsStatus === "error" ? (
-            <Empty className="border bg-card py-12">
-              <EmptyHeader>
-                <EmptyTitle>Unable to load telemetry samples</EmptyTitle>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={refreshing}
-                  onClick={() => void loadData(true)}
-                >
-                  {refreshing && <Spinner data-icon="inline-start" />}
-                  Retry
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : samples.length === 0 ? (
-            <Empty className="border bg-card py-12">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <ActivityIcon />
-                </EmptyMedia>
-                <EmptyTitle>No telemetry samples yet</EmptyTitle>
-                <EmptyDescription>
-                  Connect a node agent to collect CPU, Memory, Network, Load,
-                  and Disk metrics.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <NodeMetricsGrid samples={samples} />
-          )}
-        </TabsContent>
-
-        {/* ALERT RULES TAB */}
-        <TabsContent value="rules">
-          {alertStatus === "loading" ? (
-            <TableCardSkeleton
-              headers={["Rule", "Metric", "Condition", "Status", ""]}
-              columns={["text", "badge", "mono", "status", "action"]}
-              rows={3}
-              label="Loading alert rules…"
-            />
-          ) : alertStatus === "error" ? (
-            <Empty className="border bg-card py-12">
-              <EmptyHeader>
-                <EmptyTitle>Unable to load alert rules</EmptyTitle>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void loadData(true)}
-                >
-                  Retry
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : rules.length === 0 ? (
-            <Empty className="border bg-card py-12">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <ShieldAlertIcon />
-                </EmptyMedia>
-                <EmptyTitle>No alert rules configured</EmptyTitle>
-                <EmptyDescription>
-                  Trigger alerts automatically when node CPU or memory crosses a
-                  threshold.
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setRuleModalOpen(true)}
-                >
-                  <PlusIcon data-icon="inline-start" />
-                  New Rule
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : (
-            <div className="border bg-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Rule</TableHead>
-                    <TableHead>Metric</TableHead>
-                    <TableHead>Condition</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="w-12" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rules.map((r) => (
-                    <TableRow key={r.id}>
-                      <TableCell className="font-medium">{r.name}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline">
-                          {METRIC_LABELS[r.metric] ?? r.metric}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                        &ge; {r.threshold}
-                        {r.metric === "temperature_celsius" ? "°C" : "%"}
-                      </TableCell>
-                      <TableCell>
-                        <StatusIndicator
-                          status={r.enabled ? "active" : "offline"}
-                          label={r.enabled ? "Enabled" : "Disabled"}
-                        />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          size="icon-xs"
-                          variant="ghost"
-                          aria-label={`Delete ${r.name}`}
-                          onClick={() => setDeleteRuleTarget(r)}
-                        >
-                          <Trash2Icon />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </TabsContent>
-
-        {/* ALERT EVENTS TAB */}
-        <TabsContent value="events">
-          {alertStatus === "loading" ? (
-            <TableCardSkeleton
-              headers={["Time", "Node", "Metric", "Reading", "Message"]}
-              columns={["mono", "text", "badge", "mono", "text"]}
-              rows={3}
-              label="Loading alert events…"
-            />
-          ) : alertStatus === "error" ? (
-            <Empty className="border bg-card py-12">
-              <EmptyHeader>
-                <EmptyTitle>Unable to load alert events</EmptyTitle>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void loadData(true)}
-                >
-                  Retry
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : events.length === 0 ? (
-            <Empty className="border bg-card py-12">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <AlertTriangleIcon />
-                </EmptyMedia>
-                <EmptyTitle>No alert events triggered</EmptyTitle>
-                <EmptyDescription>
-                  {rules.length === 0
-                    ? "Set up an alert rule to start monitoring thresholds."
-                    : "Events appear here when an alert rule triggers."}
-                </EmptyDescription>
-              </EmptyHeader>
-              {rules.length === 0 && (
-                <EmptyContent>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setActiveTab("rules")}
-                  >
-                    Go to Alert Rules
-                  </Button>
-                </EmptyContent>
-              )}
-            </Empty>
-          ) : (
-            <div className="border bg-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Time</TableHead>
-                    <TableHead>Node</TableHead>
-                    <TableHead>Metric</TableHead>
-                    <TableHead>Reading</TableHead>
-                    <TableHead>Message</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {events.map((ev) => (
-                    <TableRow key={ev.id}>
-                      <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                        {formatShortTime(ev.created_at)}
-                      </TableCell>
-                      <TableCell className="font-medium">
-                        <Link
-                          href={`/alerts/${ev.id}`}
-                          className="hover:underline"
-                        >
-                          {ev.node_name}
-                        </Link>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">
-                          {METRIC_LABELS[ev.metric] ?? ev.metric}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-destructive tabular-nums">
-                        {ev.value.toFixed(1)}
-                        {ev.metric === "temperature_celsius"
-                          ? "°C"
-                          : "%"} / {ev.threshold}
-                        {ev.metric === "temperature_celsius" ? "°C" : "%"}
-                      </TableCell>
-                      <TableCell className="max-w-md truncate text-xs text-muted-foreground">
-                        {ev.message}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </TabsContent>
-
-        {/* NOTIFICATION CHANNELS TAB */}
-        <TabsContent value="channels">
-          {channelsStatus === "loading" ? (
-            <TableCardSkeleton
-              headers={["Channel", "Type", "Signing", "Status", ""]}
-              columns={["text", "badge", "mono", "status", "action"]}
-              rows={3}
-              label="Loading notification channels…"
-            />
-          ) : channelsStatus === "error" ? (
-            <Empty className="border bg-card py-12">
-              <EmptyHeader>
-                <EmptyTitle>Unable to load notification channels</EmptyTitle>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void loadData(true)}
-                >
-                  Retry
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : channels.length === 0 ? (
-            <Empty className="border bg-card py-12">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <WebhookIcon />
-                </EmptyMedia>
-                <EmptyTitle>No notification channels yet</EmptyTitle>
-                <EmptyDescription>
-                  Connect Discord, Slack, or a signed webhook to receive alert
-                  deliveries.
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setChannelModalOpen(true)}
-                >
-                  <PlusIcon data-icon="inline-start" />
-                  Add Channel
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : (
-            <div className="border bg-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Channel</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Signing</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="w-28" />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {channels.map((ch) => (
-                    <TableRow key={ch.id}>
-                      <TableCell className="font-medium">{ch.name}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline">
-                          {CHANNEL_LABELS[ch.kind] ?? ch.kind}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
-                        {ch.has_signing_secret ? "HMAC-SHA256" : "None"}
-                      </TableCell>
-                      <TableCell>
-                        <StatusIndicator
-                          status={ch.enabled ? "active" : "offline"}
-                          label={ch.enabled ? "Enabled" : "Disabled"}
-                        />
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            onClick={() => void sendTest(ch.id)}
-                          >
-                            <SendIcon data-icon="inline-start" />
-                            Test
-                          </Button>
-                          <Button
-                            size="icon-xs"
-                            variant="ghost"
-                            aria-label={`Remove ${ch.name}`}
-                            onClick={() => setDeleteChannelTarget(ch)}
-                          >
-                            <Trash2Icon />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </TabsContent>
       </Tabs>
 
       {/* New Alert Rule Modal */}
-      <Dialog open={ruleModalOpen} onOpenChange={setRuleModalOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>New Alert Rule</DialogTitle>
-            <DialogDescription>
-              Fire an alert event when a node metric exceeds the threshold.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={addRule} className="flex flex-col gap-4">
-            <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="rule-name">Rule Name</FieldLabel>
-                <Input
-                  id="rule-name"
-                  required
-                  placeholder="High CPU"
-                  value={ruleName}
-                  onChange={(e) => setRuleName(e.target.value)}
-                />
-              </Field>
-              <div className="grid grid-cols-2 gap-3">
-                <Field>
-                  <FieldLabel>Metric</FieldLabel>
-                  <Select
-                    value={ruleMetric}
-                    onValueChange={(v) => setRuleMetric(v ?? "cpu_percent")}
+      {alerts && (
+        <>
+          <Dialog open={ruleModalOpen} onOpenChange={setRuleModalOpen}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>New Alert Rule</DialogTitle>
+                <DialogDescription>
+                  Fire an alert event when a node metric exceeds the threshold.
+                </DialogDescription>
+              </DialogHeader>
+              <form onSubmit={addRule} className="flex flex-col gap-4">
+                <FieldGroup>
+                  <Field>
+                    <FieldLabel htmlFor="rule-name">Rule Name</FieldLabel>
+                    <Input
+                      id="rule-name"
+                      required
+                      placeholder="High CPU"
+                      value={ruleName}
+                      onChange={(e) => setRuleName(e.target.value)}
+                    />
+                  </Field>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field>
+                      <FieldLabel>Metric</FieldLabel>
+                      <Select
+                        value={ruleMetric}
+                        onValueChange={(v) => setRuleMetric(v ?? "cpu_percent")}
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue>
+                            {METRIC_LABELS[ruleMetric] ?? ruleMetric}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectItem value="cpu_percent">CPU %</SelectItem>
+                            <SelectItem value="memory_percent">
+                              Memory %
+                            </SelectItem>
+                            <SelectItem value="temperature_celsius">
+                              Temperature (°C)
+                            </SelectItem>
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="rule-threshold">
+                        Threshold (
+                        {ruleMetric === "temperature_celsius" ? "°C" : "%"})
+                      </FieldLabel>
+                      <Input
+                        id="rule-threshold"
+                        type="number"
+                        min={1}
+                        max={ruleMetric === "temperature_celsius" ? 150 : 100}
+                        required
+                        className="font-mono tabular-nums"
+                        value={ruleThreshold}
+                        onChange={(e) => setRuleThreshold(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                </FieldGroup>
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setRuleModalOpen(false)}
                   >
-                    <SelectTrigger className="w-full">
-                      <SelectValue>
-                        {METRIC_LABELS[ruleMetric] ?? ruleMetric}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        <SelectItem value="cpu_percent">CPU %</SelectItem>
-                        <SelectItem value="memory_percent">Memory %</SelectItem>
-                        <SelectItem value="temperature_celsius">
-                          Temperature (°C)
-                        </SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="rule-threshold">
-                    Threshold (
-                    {ruleMetric === "temperature_celsius" ? "°C" : "%"})
-                  </FieldLabel>
-                  <Input
-                    id="rule-threshold"
-                    type="number"
-                    min={1}
-                    max={ruleMetric === "temperature_celsius" ? 150 : 100}
-                    required
-                    className="font-mono tabular-nums"
-                    value={ruleThreshold}
-                    onChange={(e) => setRuleThreshold(e.target.value)}
-                  />
-                </Field>
-              </div>
-            </FieldGroup>
-            <DialogFooter>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setRuleModalOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={savingRule}>
-                {savingRule ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <PlusIcon data-icon="inline-start" />
-                )}
-                {savingRule ? "Saving…" : "Create Rule"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={savingRule}>
+                    {savingRule ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <PlusIcon data-icon="inline-start" />
+                    )}
+                    {savingRule ? "Saving…" : "Create Rule"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
 
-      {/* Add Notification Channel Modal */}
-      <Dialog open={channelModalOpen} onOpenChange={setChannelModalOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Add Notification Channel</DialogTitle>
-            <DialogDescription>
-              Deliver real-time alerts to Discord, Slack, or a custom webhook.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={addChannel} className="flex flex-col gap-4">
-            <FieldGroup>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field>
-                  <FieldLabel htmlFor="ch-name">Channel Name</FieldLabel>
-                  <Input
-                    id="ch-name"
-                    required
-                    placeholder="Ops Alerts"
-                    value={chName}
-                    onChange={(e) => setChName(e.target.value)}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel>Provider</FieldLabel>
-                  <Select
-                    value={chKind}
-                    onValueChange={(v) => setChKind(v ?? "discord")}
+          {/* Add Notification Channel Modal */}
+          <Dialog open={channelModalOpen} onOpenChange={setChannelModalOpen}>
+            <DialogContent className="sm:max-w-lg">
+              <DialogHeader>
+                <DialogTitle>Add Notification Channel</DialogTitle>
+                <DialogDescription>
+                  Deliver real-time alerts to Discord, Slack, or a custom
+                  webhook.
+                </DialogDescription>
+              </DialogHeader>
+              <form onSubmit={addChannel} className="flex flex-col gap-4">
+                <FieldGroup>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="ch-name">Channel Name</FieldLabel>
+                      <Input
+                        id="ch-name"
+                        required
+                        placeholder="Ops Alerts"
+                        value={chName}
+                        onChange={(e) => setChName(e.target.value)}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel>Provider</FieldLabel>
+                      <Select
+                        value={chKind}
+                        onValueChange={(v) => setChKind(v ?? "discord")}
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue>
+                            {CHANNEL_LABELS[chKind] ?? chKind}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectItem value="discord">Discord</SelectItem>
+                            <SelectItem value="slack">Slack</SelectItem>
+                            <SelectItem value="webhook">
+                              Signed Webhook
+                            </SelectItem>
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                  </div>
+
+                  <Field>
+                    <FieldLabel htmlFor="ch-url">Webhook URL</FieldLabel>
+                    <Input
+                      id="ch-url"
+                      type="url"
+                      required
+                      placeholder="https://discord.com/api/webhooks/..."
+                      className="font-mono"
+                      value={chUrl}
+                      onChange={(e) => setChUrl(e.target.value)}
+                    />
+                  </Field>
+
+                  <Field>
+                    <FieldLabel htmlFor="ch-secret">
+                      HMAC Signing Secret (optional)
+                    </FieldLabel>
+                    <Input
+                      id="ch-secret"
+                      type="password"
+                      placeholder="Used to sign X-Upberth-Signature"
+                      className="font-mono"
+                      value={chSecret}
+                      onChange={(e) => setChSecret(e.target.value)}
+                    />
+                  </Field>
+                </FieldGroup>
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setChannelModalOpen(false)}
                   >
-                    <SelectTrigger className="w-full">
-                      <SelectValue>
-                        {CHANNEL_LABELS[chKind] ?? chKind}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        <SelectItem value="discord">Discord</SelectItem>
-                        <SelectItem value="slack">Slack</SelectItem>
-                        <SelectItem value="webhook">Signed Webhook</SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </Field>
-              </div>
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={savingChannel}>
+                    {savingChannel ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <PlusIcon data-icon="inline-start" />
+                    )}
+                    {savingChannel ? "Adding…" : "Add Channel"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
 
-              <Field>
-                <FieldLabel htmlFor="ch-url">Webhook URL</FieldLabel>
-                <Input
-                  id="ch-url"
-                  type="url"
-                  required
-                  placeholder="https://discord.com/api/webhooks/..."
-                  className="font-mono"
-                  value={chUrl}
-                  onChange={(e) => setChUrl(e.target.value)}
-                />
-              </Field>
+          {/* Delete Rule Confirmation */}
+          <AlertDialog
+            open={Boolean(deleteRuleTarget)}
+            onOpenChange={(open) => {
+              if (!open) setDeleteRuleTarget(null)
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  Delete alert rule &ldquo;{deleteRuleTarget?.name}&rdquo;?
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  This rule will stop evaluating incoming node metrics.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  variant="destructive"
+                  onClick={() => void confirmDeleteRule()}
+                >
+                  Delete Rule
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
 
-              <Field>
-                <FieldLabel htmlFor="ch-secret">
-                  HMAC Signing Secret (optional)
-                </FieldLabel>
-                <Input
-                  id="ch-secret"
-                  type="password"
-                  placeholder="Used to sign X-Upberth-Signature"
-                  className="font-mono"
-                  value={chSecret}
-                  onChange={(e) => setChSecret(e.target.value)}
-                />
-              </Field>
-            </FieldGroup>
-            <DialogFooter>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setChannelModalOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={savingChannel}>
-                {savingChannel ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <PlusIcon data-icon="inline-start" />
-                )}
-                {savingChannel ? "Adding…" : "Add Channel"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Delete Rule Confirmation */}
-      <AlertDialog
-        open={Boolean(deleteRuleTarget)}
-        onOpenChange={(open) => {
-          if (!open) setDeleteRuleTarget(null)
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Delete alert rule &ldquo;{deleteRuleTarget?.name}&rdquo;?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              This rule will stop evaluating incoming node metrics.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              size="sm"
-              variant="destructive"
-              onClick={() => void confirmDeleteRule()}
-            >
-              Delete Rule
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Delete Channel Confirmation */}
-      <AlertDialog
-        open={Boolean(deleteChannelTarget)}
-        onOpenChange={(open) => {
-          if (!open) setDeleteChannelTarget(null)
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Remove channel &ldquo;{deleteChannelTarget?.name}&rdquo;?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              Alerts will no longer be delivered to this destination.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              size="sm"
-              variant="destructive"
-              onClick={() => void confirmDeleteChannel()}
-            >
-              Remove Channel
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+          {/* Delete Channel Confirmation */}
+          <AlertDialog
+            open={Boolean(deleteChannelTarget)}
+            onOpenChange={(open) => {
+              if (!open) setDeleteChannelTarget(null)
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  Remove channel &ldquo;{deleteChannelTarget?.name}&rdquo;?
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  Alerts will no longer be delivered to this destination.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  variant="destructive"
+                  onClick={() => void confirmDeleteChannel()}
+                >
+                  Remove Channel
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </>
+      )}
     </div>
   )
 }

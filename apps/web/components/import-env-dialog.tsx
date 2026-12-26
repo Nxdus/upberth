@@ -5,6 +5,7 @@ import { EyeIcon, EyeOffIcon, UploadIcon } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -23,6 +24,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Textarea } from "@/components/ui/textarea"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { toast } from "@/components/ui/toast"
 import type { EnvVarPublic } from "@/lib/api-types"
 import { parseDotEnv } from "@/lib/env-utils"
@@ -175,17 +178,14 @@ export function ImportEnvDialog({
 
         {step === "paste" ? (
           <div className="flex flex-col gap-3">
-            <textarea
+            <Textarea
               aria-label="Paste .env content"
               value={rawText}
               onChange={(event) => setRawText(event.target.value)}
               placeholder={"NODE_ENV=production\nPORT=3000\nDATABASE_URL=\"postgres://...\"\n# Comments and export prefixes are handled automatically"}
               rows={11}
               spellCheck={false}
-              className={cn(
-                "w-full resize-y border border-input bg-transparent px-3 py-2 font-mono text-xs outline-none",
-                "placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
-              )}
+              className="min-h-48 resize-y font-mono text-xs"
             />
           </div>
         ) : (
@@ -210,9 +210,9 @@ export function ImportEnvDialog({
               </Button>
             </div>
 
-            <div className="max-h-80 overflow-auto border bg-card">
+            <div className="max-h-80 overflow-auto rounded-lg border bg-card">
               <Table className="text-xs">
-                <TableHeader className="bg-muted/40">
+                <TableHeader>
                   <TableRow>
                     <TableHead className="w-8 pl-3">
                       <span className="sr-only">Include</span>
@@ -233,27 +233,23 @@ export function ImportEnvDialog({
                         className={cn(!willWrite && "opacity-60")}
                       >
                         <TableCell className="pl-3">
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             aria-label={`Include ${row.key}`}
                             checked={willWrite}
-                            onChange={(event) => {
-                              const checked = event.target.checked
+                            onCheckedChange={(checked) => {
+                              const next = Boolean(checked)
                               updateRow(row.key, {
-                                selected: checked,
-                                overwrite: row.exists ? checked : false,
+                                selected: next,
+                                overwrite: row.exists ? next : false,
                               })
                             }}
-                            className="size-3.5 accent-primary"
                           />
                         </TableCell>
                         <TableCell className="font-mono font-semibold wrap-anywhere">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span>{row.key}</span>
                             {row.duplicateInPaste && (
-                              <Badge variant="outline" className="text-xs">
-                                Duplicate
-                              </Badge>
+                              <Badge variant="outline">Duplicate</Badge>
                             )}
                           </div>
                         </TableCell>
@@ -264,34 +260,30 @@ export function ImportEnvDialog({
                         </TableCell>
                         <TableCell>
                           {row.exists ? (
-                            <div className="flex items-center gap-1">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant={!row.overwrite ? "secondary" : "ghost"}
-                                className="h-6 px-2 text-xs"
-                                onClick={() =>
-                                  updateRow(row.key, { overwrite: false, selected: false })
-                                }
-                              >
+                            <ToggleGroup
+                              variant="outline"
+                              size="sm"
+                              spacing={0}
+                              value={[row.overwrite ? "overwrite" : "skip"]}
+                              onValueChange={(next) => {
+                                const picked = next[0]
+                                if (!picked) return
+                                const overwrite = picked === "overwrite"
+                                updateRow(row.key, {
+                                  overwrite,
+                                  selected: overwrite,
+                                })
+                              }}
+                            >
+                              <ToggleGroupItem value="skip">
                                 Skip
-                              </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant={row.overwrite ? "default" : "ghost"}
-                                className="h-6 px-2 text-xs"
-                                onClick={() =>
-                                  updateRow(row.key, { overwrite: true, selected: true })
-                                }
-                              >
+                              </ToggleGroupItem>
+                              <ToggleGroupItem value="overwrite">
                                 Overwrite
-                              </Button>
-                            </div>
+                              </ToggleGroupItem>
+                            </ToggleGroup>
                           ) : (
-                            <Badge variant="outline" className="text-xs">
-                              New
-                            </Badge>
+                            <Badge variant="outline">New</Badge>
                           )}
                         </TableCell>
                         <TableCell className="text-center">

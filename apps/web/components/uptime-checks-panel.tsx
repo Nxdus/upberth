@@ -3,11 +3,32 @@
 import * as React from "react"
 import { ActivityIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
+import { StatusIndicator } from "@/components/status-indicator"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { toast } from "@/components/ui/toast"
 import type { UptimeCheckRecord } from "@/lib/api-types"
 
@@ -27,7 +48,9 @@ export function UptimeChecksPanel() {
   React.useEffect(() => {
     let active = true
     fetch("/api/upberth/uptime/checks", { cache: "no-store" })
-      .then((r) => (r.ok ? (r.json() as Promise<{ checks: UptimeCheckRecord[] }>) : null))
+      .then((r) =>
+        r.ok ? (r.json() as Promise<{ checks: UptimeCheckRecord[] }>) : null
+      )
       .then((data) => {
         if (active && data) setChecks(data.checks ?? [])
       })
@@ -49,10 +72,17 @@ export function UptimeChecksPanel() {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        toast.add({ type: "error", title: data.error ?? "Failed to add uptime check" })
+        toast.add({
+          type: "error",
+          title:
+            (data as { error?: string }).error ?? "Failed to add uptime check",
+        })
         return
       }
-      toast.add({ type: "success", title: `Monitoring ${data.name}` })
+      toast.add({
+        type: "success",
+        title: `Monitoring ${(data as { name?: string }).name ?? name.trim()}`,
+      })
       setName("")
       setUrl("")
       void refresh()
@@ -62,75 +92,117 @@ export function UptimeChecksPanel() {
   }
 
   async function handleDelete(id: string) {
-    const res = await fetch(`/api/upberth/uptime/checks/${id}`, { method: "DELETE" })
+    const res = await fetch(`/api/upberth/uptime/checks/${id}`, {
+      method: "DELETE",
+    })
     if (res.ok) void refresh()
   }
 
   return (
-    <Card className="p-4">
-      <div className="mb-3 flex items-center gap-2">
-        <ActivityIcon className="size-4 text-muted-foreground" />
-        <div>
-          <h3 className="text-sm font-medium">HTTP Uptime Monitoring</h3>
-          <p className="text-xs text-muted-foreground">
-            Periodically probe application URLs and track status codes and latency.
-          </p>
-        </div>
-      </div>
-      <form onSubmit={handleAdd} className="mb-3 flex flex-wrap gap-2">
-        <Input
-          className="min-w-40 flex-1"
-          placeholder="Check name (e.g. API Health)"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <Input
-          className="min-w-56 flex-[2] font-mono"
-          placeholder="https://api.example.com/health"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-        />
-        <Button type="submit" size="sm" disabled={saving}>
-          {saving ? <Spinner data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
-          Add Check
-        </Button>
-      </form>
-      {checks.length === 0 ? (
-        <p className="text-xs text-muted-foreground">No HTTP uptime checks configured yet.</p>
-      ) : (
-        <div className="divide-y border">
-          {checks.map((c) => (
-            <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 font-medium">
-                  <span>{c.name}</span>
-                  <Badge
-                    variant={
-                      c.last_status === "up"
-                        ? "secondary"
-                        : c.last_status === "down"
-                          ? "destructive"
-                          : "outline"
-                    }
-                    className="text-[10px]"
-                  >
-                    {c.last_status}
-                  </Badge>
-                  {c.last_latency_ms !== null && (
-                    <span className="font-mono text-muted-foreground tabular-nums">
-                      {c.last_latency_ms} ms
-                    </span>
-                  )}
-                </div>
-                <div className="truncate font-mono text-[11px] text-muted-foreground">{c.url}</div>
-              </div>
-              <Button size="icon-sm" variant="ghost" onClick={() => void handleDelete(c.id)}>
-                <Trash2Icon className="size-3.5 text-destructive" />
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <ActivityIcon className="size-4 text-muted-foreground" />
+          HTTP Uptime Monitoring
+        </CardTitle>
+        <CardDescription>
+          Periodically probe application URLs and track status codes and
+          latency.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="gap-4">
+        <form onSubmit={handleAdd} className="flex flex-wrap gap-2">
+          <Input
+            aria-label="Check name"
+            className="min-w-40 flex-1"
+            placeholder="Check name (e.g. API Health)"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <Input
+            aria-label="Endpoint URL"
+            className="min-w-56 flex-[2] font-mono"
+            placeholder="https://api.example.com/health"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+          />
+          <Button type="submit" disabled={saving}>
+            {saving ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <PlusIcon data-icon="inline-start" />
+            )}
+            Add Check
+          </Button>
+        </form>
+
+        {checks.length === 0 ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ActivityIcon />
+              </EmptyMedia>
+              <EmptyTitle>No HTTP uptime checks yet</EmptyTitle>
+              <EmptyDescription>
+                Add an endpoint URL above to start periodic availability checks.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Check</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="hidden sm:table-cell">Latency</TableHead>
+                <TableHead className="w-12" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {checks.map((c) => (
+                <TableRow key={c.id}>
+                  <TableCell>
+                    <div className="flex min-w-0 flex-col">
+                      <span className="font-medium">{c.name}</span>
+                      <span className="max-w-md truncate font-mono text-xs text-muted-foreground">
+                        {c.url}
+                      </span>
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <StatusIndicator
+                      status={
+                        c.last_status === "up"
+                          ? "healthy"
+                          : c.last_status === "down"
+                            ? "unhealthy"
+                            : "pending"
+                      }
+                      label={c.last_status}
+                    />
+                  </TableCell>
+                  <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums sm:table-cell">
+                    {c.last_latency_ms !== null
+                      ? `${c.last_latency_ms} ms`
+                      : "—"}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`Delete ${c.name}`}
+                      className="text-destructive hover:text-destructive"
+                      onClick={() => void handleDelete(c.id)}
+                    >
+                      <Trash2Icon />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
     </Card>
   )
 }

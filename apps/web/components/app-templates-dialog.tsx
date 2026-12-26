@@ -23,6 +23,11 @@ import {
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
+import {
   Select,
   SelectContent,
   SelectGroup,
@@ -351,12 +356,11 @@ export function AppTemplatesDialog({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 onClick={() => setSelected(null)}
               >
                 Back
               </Button>
-              <Button type="submit" size="sm" disabled={deploying}>
+              <Button type="submit" disabled={deploying}>
                 {deploying ? (
                   <Spinner data-icon="inline-start" />
                 ) : (
@@ -368,45 +372,44 @@ export function AppTemplatesDialog({
           </form>
         ) : (
           <div className="flex flex-col gap-3">
-            <div className="relative">
-              <SearchIcon className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground" />
-              <Input
-                className="pl-8"
+            <InputGroup>
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              <InputGroupInput
                 placeholder="Search templates (e.g. Uptime Kuma, n8n, PocketBase)…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
-            </div>
+            </InputGroup>
 
             {loading ? (
-              <div className="flex items-center gap-2 py-8 text-xs text-muted-foreground">
+              <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
                 <Spinner /> Loading templates…
               </div>
             ) : filtered.length === 0 ? (
-              <p className="py-8 text-center text-xs text-muted-foreground">
+              <p className="py-8 text-center text-sm text-muted-foreground">
                 No templates match your search.
               </p>
             ) : (
-              <div className="grid max-h-[380px] gap-2 overflow-y-auto sm:grid-cols-2">
+              <div className="grid max-h-[380px] gap-3 overflow-y-auto sm:grid-cols-2">
                 {filtered.map((tpl) => (
                   <button
                     type="button"
                     key={tpl.id}
-                    className="flex cursor-pointer flex-col justify-between gap-2 border p-3 text-left transition-colors hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:outline-none"
+                    className="flex cursor-pointer flex-col justify-between gap-2 rounded-lg border bg-card p-4 text-left transition-colors hover:border-foreground/25 hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     onClick={() => selectTemplate(tpl)}
                   >
                     <div className="flex flex-col gap-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-medium">{tpl.name}</span>
-                        <Badge variant="outline" className="text-xs">
-                          {tpl.category}
-                        </Badge>
+                        <Badge variant="secondary">{tpl.category}</Badge>
                       </div>
                       <p className="text-xs text-muted-foreground">
                         {tpl.description}
                       </p>
                     </div>
-                    <div className="flex w-full items-center justify-between text-xs font-mono text-muted-foreground">
+                    <div className="flex w-full items-center justify-between font-mono text-xs text-muted-foreground">
                       <span className="truncate">{tpl.image}</span>
                       <span>:{tpl.container_port}</span>
                     </div>

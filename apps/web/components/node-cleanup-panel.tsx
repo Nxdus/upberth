@@ -21,6 +21,7 @@ import {
   Card,
   CardAction,
   CardContent,
+  CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
@@ -35,6 +36,7 @@ import {
 } from "@/components/ui/dialog"
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldGroup,
   FieldLabel,
@@ -107,7 +109,9 @@ function parseDockerPruneOutput(text: string): {
       currentSection = null
       continue
     }
-    const reclaimedMatch = line.match(/^(?:Total\s+)?(?:Total\s+)?reclaimed space:\s*(.+)$/i)
+    const reclaimedMatch = line.match(
+      /^(?:Total\s+)?(?:Total\s+)?reclaimed space:\s*(.+)$/i
+    )
     if (reclaimedMatch?.[1]) {
       reclaimed = reclaimedMatch[1].trim()
       currentSection = null
@@ -120,7 +124,6 @@ function parseDockerPruneOutput(text: string): {
       continue
     }
     if (currentSection) {
-      // Count deleted items (skip untagged duplicates when counting images)
       if (currentSection === "Images" && /^untagged:/i.test(line)) {
         continue
       }
@@ -140,7 +143,6 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
     null
   )
 
-  // Schedule form state
   const [enabled, setEnabled] = React.useState(false)
   const [scheduleCron, setScheduleCron] = React.useState("0 3 * * *")
   const [thresholdPct, setThresholdPct] = React.useState("80")
@@ -148,7 +150,6 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
   const [schedVolumes, setSchedVolumes] = React.useState(false)
   const [savingPolicy, setSavingPolicy] = React.useState(false)
 
-  // Manual run modal state
   const [manualOpen, setManualOpen] = React.useState(false)
   const [manualBuildCache, setManualBuildCache] = React.useState(true)
   const [manualVolumes, setManualVolumes] = React.useState(false)
@@ -315,7 +316,7 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-heading text-sm font-medium">Docker Cleanup</h2>
+        <h2 className="text-base font-medium">Docker Cleanup</h2>
         <Button
           size="sm"
           variant="outline"
@@ -331,47 +332,55 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
         </Button>
       </div>
 
-      {/* Top 3-column status strip */}
-      <section className="grid grid-cols-1 gap-px border bg-border sm:grid-cols-3">
-        <div className="flex flex-col justify-between gap-2.5 bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Disk Usage</span>
-            <HardDriveIcon className="size-3.5" />
-          </div>
-          {diskPct !== null && metrics ? (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-heading text-xl font-semibold tabular-nums">
-                  {diskPct.toFixed(1)}%
-                </span>
-                <span className="truncate font-mono text-xs text-muted-foreground tabular-nums">
-                  {formatGiB(metrics.disk_used_bytes)} /{" "}
-                  {formatGiB(metrics.disk_total_bytes)}
-                </span>
-              </div>
-              <Progress
-                value={Math.round(diskPct)}
-                aria-label="Node disk usage"
-                className="gap-0"
+      {/* Top 3-column status cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <Card size="sm">
+          <CardHeader>
+            <CardDescription>Disk Usage</CardDescription>
+            <CardAction>
+              <HardDriveIcon className="size-4 text-muted-foreground" />
+            </CardAction>
+          </CardHeader>
+          <CardContent className="gap-2">
+            {diskPct !== null && metrics ? (
+              <>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xl font-semibold tabular-nums">
+                    {diskPct.toFixed(1)}%
+                  </span>
+                  <span className="truncate font-mono text-xs text-muted-foreground tabular-nums">
+                    {formatGiB(metrics.disk_used_bytes)} /{" "}
+                    {formatGiB(metrics.disk_total_bytes)}
+                  </span>
+                </div>
+                <Progress
+                  value={Math.round(diskPct)}
+                  aria-label="Node disk usage"
+                  className="gap-0"
+                />
+              </>
+            ) : (
+              <span className="text-xl font-semibold text-muted-foreground">
+                N/A
+              </span>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card size="sm">
+          <CardHeader>
+            <CardDescription>Auto-Cleanup</CardDescription>
+            <CardAction>
+              <CalendarClockIcon className="size-4 text-muted-foreground" />
+            </CardAction>
+          </CardHeader>
+          <CardContent className="gap-1.5">
+            <div>
+              <StatusIndicator
+                status={policy?.enabled ? "active" : "offline"}
+                label={policy?.enabled ? "Scheduled" : "Disabled"}
               />
             </div>
-          ) : (
-            <span className="font-heading text-xl font-semibold text-muted-foreground">
-              N/A
-            </span>
-          )}
-        </div>
-
-        <div className="flex flex-col justify-between gap-2.5 bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Auto-Cleanup</span>
-            <CalendarClockIcon className="size-3.5" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <StatusIndicator
-              status={policy?.enabled ? "active" : "offline"}
-              label={policy?.enabled ? "Scheduled" : "Disabled"}
-            />
             <span className="font-mono text-xs text-muted-foreground tabular-nums">
               {policy
                 ? policy.threshold_percent > 0
@@ -379,42 +388,59 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
                   : `${policy.schedule_cron} · always`
                 : "—"}
             </span>
-          </div>
-        </div>
+          </CardContent>
+        </Card>
 
-        <div className="flex flex-col justify-between gap-2.5 bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Last Cleanup</span>
-            <ClockIcon className="size-3.5" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <StatusIndicator
-              status={outputStatus ?? "idle"}
-              label={outputStatus ?? "Never run"}
-            />
+        <Card size="sm">
+          <CardHeader>
+            <CardDescription>Last Cleanup</CardDescription>
+            <CardAction>
+              <ClockIcon className="size-4 text-muted-foreground" />
+            </CardAction>
+          </CardHeader>
+          <CardContent className="gap-1.5">
+            <div>
+              <StatusIndicator
+                status={outputStatus ?? "idle"}
+                label={outputStatus ?? "Never run"}
+              />
+            </div>
             <span className="font-mono text-xs text-muted-foreground tabular-nums">
               {formatTime(policy?.last_run_at ?? null)}
             </span>
-          </div>
-        </div>
-      </section>
+          </CardContent>
+        </Card>
+      </div>
 
       {/* Scheduled Cleanup */}
       <form onSubmit={handleSavePolicy}>
         <Card>
           <CardHeader>
             <CardTitle>Scheduled Cleanup</CardTitle>
+            <CardDescription>
+              Automatically prune unused Docker resources when disk usage
+              crosses your threshold.
+            </CardDescription>
             <CardAction>
-              <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                <Switch checked={enabled} onCheckedChange={setEnabled} />
-                <span>{enabled ? "Enabled" : "Disabled"}</span>
-              </label>
+              <Field orientation="horizontal" className="w-auto gap-2">
+                <Switch
+                  id="cleanup-enabled"
+                  checked={enabled}
+                  onCheckedChange={setEnabled}
+                />
+                <FieldLabel
+                  htmlFor="cleanup-enabled"
+                  className="text-xs font-normal text-muted-foreground"
+                >
+                  {enabled ? "Enabled" : "Disabled"}
+                </FieldLabel>
+              </Field>
             </CardAction>
           </CardHeader>
 
-          <CardContent className="flex flex-col gap-4">
+          <CardContent className="gap-5">
             <FieldGroup>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                 <Field>
                   <FieldLabel>Frequency</FieldLabel>
                   <Select
@@ -475,39 +501,51 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
                 Skip scheduled runs while disk usage stays below the threshold.
                 Set 0 to always run on schedule.
               </FieldDescription>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <Field
+                  orientation="horizontal"
+                  className="justify-between rounded-lg border p-3.5"
+                >
+                  <FieldContent>
+                    <FieldLabel htmlFor="sched-build-cache">
+                      Prune build cache
+                    </FieldLabel>
+                    <FieldDescription className="font-mono text-xs">
+                      docker builder prune -f
+                    </FieldDescription>
+                  </FieldContent>
+                  <Switch
+                    id="sched-build-cache"
+                    checked={schedBuildCache}
+                    onCheckedChange={setSchedBuildCache}
+                  />
+                </Field>
+
+                <Field
+                  orientation="horizontal"
+                  className="justify-between rounded-lg border p-3.5"
+                >
+                  <FieldContent>
+                    <FieldLabel htmlFor="sched-volumes">
+                      Prune unused volumes
+                    </FieldLabel>
+                    <FieldDescription className="text-xs text-destructive">
+                      Deletes volumes not attached to a running container
+                    </FieldDescription>
+                  </FieldContent>
+                  <Switch
+                    id="sched-volumes"
+                    checked={schedVolumes}
+                    onCheckedChange={setSchedVolumes}
+                  />
+                </Field>
+              </div>
             </FieldGroup>
-
-            <div className="grid grid-cols-1 gap-px border bg-border md:grid-cols-2">
-              <label className="flex cursor-pointer items-center justify-between gap-3 bg-card px-3.5 py-2.5 text-xs">
-                <div className="flex flex-col gap-0.5">
-                  <span className="font-medium">Prune build cache</span>
-                  <span className="font-mono text-muted-foreground">
-                    docker builder prune -f
-                  </span>
-                </div>
-                <Switch
-                  checked={schedBuildCache}
-                  onCheckedChange={setSchedBuildCache}
-                />
-              </label>
-
-              <label className="flex cursor-pointer items-center justify-between gap-3 bg-card px-3.5 py-2.5 text-xs">
-                <div className="flex flex-col gap-0.5">
-                  <span className="font-medium">Prune unused volumes</span>
-                  <span className="text-destructive">
-                    Deletes volumes not attached to a running container
-                  </span>
-                </div>
-                <Switch
-                  checked={schedVolumes}
-                  onCheckedChange={setSchedVolumes}
-                />
-              </label>
-            </div>
           </CardContent>
 
           <CardFooter className="justify-end">
-            <Button type="submit" size="sm" disabled={savingPolicy}>
+            <Button type="submit" disabled={savingPolicy}>
               <SaveIcon data-icon="inline-start" />
               {savingPolicy ? "Saving…" : "Save Schedule"}
             </Button>
@@ -517,25 +555,22 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
 
       {/* Full-width Cleanup Output Console */}
       {outputText !== null && (
-        <div className="flex flex-col border bg-card">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 font-heading text-xs font-medium">
-                <TerminalIcon className="size-3.5 text-muted-foreground" />
-                Last Output
-              </span>
+        <Card>
+          <CardHeader className="border-b">
+            <CardTitle className="flex flex-wrap items-center gap-2.5">
+              <TerminalIcon className="size-4 text-muted-foreground" />
+              <span>Last Output</span>
               {outputStatus && <StatusIndicator status={outputStatus} />}
               {policy?.last_run_at && (
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                <span className="font-mono text-xs font-normal text-muted-foreground tabular-nums">
                   {formatTime(policy.last_run_at)}
                 </span>
               )}
-            </div>
-
-            <div className="flex items-center gap-1.5">
+            </CardTitle>
+            <CardAction className="flex items-center gap-1.5">
               {hasStructuredSummary && outputStatus !== "failed" && (
                 <Button
-                  size="xs"
+                  size="sm"
                   variant="ghost"
                   onClick={() => setShowRawOutput((v) => !v)}
                 >
@@ -544,79 +579,76 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
                   ) : (
                     <ChevronDownIcon data-icon="inline-start" />
                   )}
-                  {rawVisible
-                    ? "Hide logs"
-                    : `Logs (${outputLines.length})`}
+                  {rawVisible ? "Hide logs" : `Logs (${outputLines.length})`}
                 </Button>
               )}
               <Button
-                size="xs"
+                size="sm"
                 variant="ghost"
                 onClick={() => copyOutput(outputText)}
               >
                 <CopyIcon data-icon="inline-start" />
                 Copy
               </Button>
-            </div>
-          </div>
+            </CardAction>
+          </CardHeader>
 
-          {hasStructuredSummary && (
-            <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-3.5 py-2.5 text-xs">
-              {pruneSummary.sections.map((s) => (
-                <Badge
-                  key={s.label}
-                  variant="outline"
-                  className="font-mono tabular-nums"
-                >
-                  {s.label}: {s.count}
-                </Badge>
-              ))}
-              {pruneSummary.reclaimed && (
-                <Badge
-                  variant="secondary"
-                  className="font-mono tabular-nums"
-                >
-                  Reclaimed {pruneSummary.reclaimed}
-                </Badge>
-              )}
-            </div>
-          )}
-
-          {rawVisible && (
-            <ScrollArea className="h-64 overflow-hidden bg-background/40">
-              <div className="flex flex-col gap-0.5 p-3.5 font-mono text-xs leading-relaxed">
-                {outputLines.map((line, idx) => {
-                  const isHeading =
-                    /^(Deleted\s|Total\s+reclaimed\s+space:|Total:)/i.test(
-                      line.trim()
-                    )
-                  return (
-                    <div
-                      key={`${idx}-${line}`}
-                      className="grid grid-cols-[2.25rem_1fr] gap-2"
-                    >
-                      <span className="text-right text-muted-foreground/40 tabular-nums select-none">
-                        {idx + 1}
-                      </span>
-                      <span
-                        className={cn(
-                          "break-all whitespace-pre-wrap",
-                          outputStatus === "failed"
-                            ? "text-destructive"
-                            : isHeading
-                              ? "font-medium text-foreground"
-                              : "text-muted-foreground"
-                        )}
-                      >
-                        {line || " "}
-                      </span>
-                    </div>
-                  )
-                })}
+          <CardContent className="gap-3">
+            {hasStructuredSummary && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {pruneSummary.sections.map((s) => (
+                  <Badge
+                    key={s.label}
+                    variant="outline"
+                    className="font-mono tabular-nums"
+                  >
+                    {s.label}: {s.count}
+                  </Badge>
+                ))}
+                {pruneSummary.reclaimed && (
+                  <Badge variant="secondary" className="font-mono tabular-nums">
+                    Reclaimed {pruneSummary.reclaimed}
+                  </Badge>
+                )}
               </div>
-            </ScrollArea>
-          )}
-        </div>
+            )}
+
+            {rawVisible && (
+              <ScrollArea className="h-64 rounded-lg border bg-muted/30">
+                <div className="flex flex-col gap-0.5 p-3.5 font-mono text-xs leading-relaxed">
+                  {outputLines.map((line, idx) => {
+                    const isHeading =
+                      /^(Deleted\s|Total\s+reclaimed\s+space:|Total:)/i.test(
+                        line.trim()
+                      )
+                    return (
+                      <div
+                        key={`${idx}-${line}`}
+                        className="grid grid-cols-[2.25rem_1fr] gap-2"
+                      >
+                        <span className="text-right text-muted-foreground/40 tabular-nums select-none">
+                          {idx + 1}
+                        </span>
+                        <span
+                          className={cn(
+                            "break-all whitespace-pre-wrap",
+                            outputStatus === "failed"
+                              ? "text-destructive"
+                              : isHeading
+                                ? "font-medium text-foreground"
+                                : "text-muted-foreground"
+                          )}
+                        >
+                          {line || " "}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </ScrollArea>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       <Dialog open={manualOpen} onOpenChange={setManualOpen}>
@@ -629,44 +661,51 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col divide-y border text-xs">
-            <label className="flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5">
-              <div className="flex flex-col gap-0.5">
-                <span className="font-medium">Include build cache</span>
-                <span className="font-mono text-muted-foreground">
+          <FieldGroup className="gap-3">
+            <Field
+              orientation="horizontal"
+              className="justify-between rounded-lg border p-3.5"
+            >
+              <FieldContent>
+                <FieldLabel htmlFor="manual-build-cache">
+                  Include build cache
+                </FieldLabel>
+                <FieldDescription className="font-mono text-xs">
                   docker builder prune -f
-                </span>
-              </div>
+                </FieldDescription>
+              </FieldContent>
               <Switch
+                id="manual-build-cache"
                 checked={manualBuildCache}
                 onCheckedChange={setManualBuildCache}
               />
-            </label>
+            </Field>
 
-            <label className="flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5">
-              <div className="flex flex-col gap-0.5">
-                <span className="font-medium">Prune unused volumes</span>
-                <span className="text-destructive">
+            <Field
+              orientation="horizontal"
+              className="justify-between rounded-lg border p-3.5"
+            >
+              <FieldContent>
+                <FieldLabel htmlFor="manual-volumes">
+                  Prune unused volumes
+                </FieldLabel>
+                <FieldDescription className="text-xs text-destructive">
                   Permanently deletes unattached volumes (--volumes)
-                </span>
-              </div>
+                </FieldDescription>
+              </FieldContent>
               <Switch
+                id="manual-volumes"
                 checked={manualVolumes}
                 onCheckedChange={setManualVolumes}
               />
-            </label>
-          </div>
+            </Field>
+          </FieldGroup>
 
           <DialogFooter>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setManualOpen(false)}
-            >
+            <Button variant="outline" onClick={() => setManualOpen(false)}>
               Cancel
             </Button>
             <Button
-              size="sm"
               variant={manualVolumes ? "destructive" : "default"}
               disabled={!isOnline || pruning}
               onClick={() => void executeManualPrune()}

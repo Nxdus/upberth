@@ -2,16 +2,29 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { ArrowLeftIcon, BellIcon } from "lucide-react"
 
 import { PageHeader } from "@/components/layout/page-header"
 import { TableCardSkeleton } from "@/components/loading-states"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
 import {
@@ -100,85 +113,93 @@ export function AlertIncidentsPanel({
       : !item.resolved_at && item.rule_id
   )
   return (
-    <>
+    <div className="flex flex-col gap-4">
       {error && (
-        <Alert>
+        <Alert variant="destructive">
           <AlertTitle>Unable to refresh incidents</AlertTitle>
           <AlertDescription>
+            Check control plane connectivity and try again.
+          </AlertDescription>
+          <AlertAction>
             <Button size="sm" variant="outline" onClick={reload}>
               Retry
             </Button>
-          </AlertDescription>
+          </AlertAction>
         </Alert>
       )}
       {!value && !error ? (
         <TableCardSkeleton
-          headers={["Node", "Reading", "State", "Last seen"]}
-          columns={["text", "mono", "status", "mono"]}
+          headers={["Node", "State", "Latest reading", "Last observed"]}
+          columns={["text", "status", "mono", "mono"]}
         />
       ) : items?.length === 0 ? (
-        <Empty className="border">
+        <Empty className="min-h-80 border md:max-h-[600px]">
           <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <BellIcon />
+            </EmptyMedia>
             <EmptyTitle>
               {view === "active"
                 ? "No active incidents"
                 : "No resolved incidents"}
             </EmptyTitle>
             <EmptyDescription>
-              Historical events are available under Alert Events.
+              Historical events are available under Events.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
         items && (
-          <div className="border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Node</TableHead>
-                  <TableHead>State</TableHead>
-                  <TableHead className="hidden sm:table-cell">
-                    Latest reading
-                  </TableHead>
-                  <TableHead className="hidden md:table-cell">
-                    Last observed
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell>
-                      <Link
-                        className="font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                        href={`/alerts/${item.id}`}
-                      >
-                        {item.node_name}
-                      </Link>
-                      <p className="text-xs text-muted-foreground">
-                        {item.metric.replaceAll("_", " ")}
-                      </p>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline">
-                        {incidentStatus(item, nodes)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="hidden font-mono sm:table-cell">
-                      {item.value.toFixed(1)}
-                      {item.metric === "temperature_celsius" ? "°C" : "%"}
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      {formatTime(item.last_seen_at ?? item.created_at)}
-                    </TableCell>
+          <Card>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Node</TableHead>
+                    <TableHead>State</TableHead>
+                    <TableHead className="hidden sm:table-cell">
+                      Latest reading
+                    </TableHead>
+                    <TableHead className="hidden md:table-cell">
+                      Last observed
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+                </TableHeader>
+                <TableBody>
+                  {items.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell>
+                        <Link
+                          className="font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                          href={`/alerts/${item.id}`}
+                        >
+                          {item.node_name}
+                        </Link>
+                        <p className="text-xs text-muted-foreground">
+                          {item.metric.replaceAll("_", " ")}
+                        </p>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline">
+                          {incidentStatus(item, nodes)}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="hidden font-mono text-xs tabular-nums sm:table-cell">
+                        {item.value.toFixed(1)}
+                        {item.metric === "temperature_celsius" ? "°C" : "%"}
+                      </TableCell>
+                      <TableCell className="hidden font-mono text-xs text-muted-foreground tabular-nums md:table-cell">
+                        {formatTime(item.last_seen_at ?? item.created_at)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
         )
       )}
-    </>
+    </div>
   )
 }
 
@@ -194,9 +215,14 @@ export function AlertDetailPanel({
     false
   )
   return (
-    <>
+    <div className="flex flex-col gap-6">
       <PageHeader
-        title="Alert details"
+        title={value?.message ?? "Alert details"}
+        description={
+          value
+            ? `${value.node_name} · ${value.metric.replaceAll("_", " ")}`
+            : undefined
+        }
         status={
           value && (
             <Badge variant="outline">{incidentStatus(value, nodes)}</Badge>
@@ -204,18 +230,22 @@ export function AlertDetailPanel({
         }
         actions={
           <Button variant="outline" render={<Link href="/alerts" />}>
+            <ArrowLeftIcon data-icon="inline-start" />
             Back to Alerts
           </Button>
         }
       />
       {error && (
-        <Alert>
+        <Alert variant="destructive">
           <AlertTitle>Alert could not be loaded</AlertTitle>
           <AlertDescription>
+            Could not fetch this incident from the control plane.
+          </AlertDescription>
+          <AlertAction>
             <Button size="sm" variant="outline" onClick={reload}>
               Retry
             </Button>
-          </AlertDescription>
+          </AlertAction>
         </Alert>
       )}
       {!error && !value && (
@@ -225,42 +255,51 @@ export function AlertDetailPanel({
         />
       )}
       {value && (
-        <section className="flex flex-col gap-4 border p-4">
-          <h2 className="font-heading text-base font-semibold">
-            {value.message}
-          </h2>
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-sm [&_dd]:min-w-0 [&_dd]:break-words">
-            <dt>Node</dt>
-            <dd>
-              <Link
-                className="underline focus-visible:outline-2 focus-visible:outline-ring"
-                href={`/nodes/${value.node_id}/metrics`}
-              >
-                {value.node_name}
-              </Link>
-            </dd>
-            <dt>Opened</dt>
-            <dd>{formatTime(value.created_at)}</dd>
-            {value.last_seen_at && (
-              <>
-                <dt>Last observed</dt>
-                <dd>{formatTime(value.last_seen_at)}</dd>
-              </>
-            )}
-            {value.resolved_at && (
-              <>
-                <dt>Resolved</dt>
-                <dd>{formatTime(value.resolved_at)}</dd>
-              </>
-            )}
-            <dt>Reading</dt>
-            <dd>
-              {value.value.toFixed(1)} / threshold {value.threshold.toFixed(1)}{" "}
-              {value.metric === "temperature_celsius" ? "°C" : "%"}
-            </dd>
-          </dl>
-        </section>
+        <Card>
+          <CardHeader>
+            <CardTitle>Incident Details</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-3 text-sm [&_dd]:min-w-0 [&_dd]:break-words [&_dt]:text-muted-foreground">
+              <dt>Node</dt>
+              <dd>
+                <Link
+                  className="font-medium underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
+                  href={`/nodes/${value.node_id}/metrics`}
+                >
+                  {value.node_name}
+                </Link>
+              </dd>
+              <dt>Opened</dt>
+              <dd className="font-mono text-xs tabular-nums">
+                {formatTime(value.created_at)}
+              </dd>
+              {value.last_seen_at && (
+                <>
+                  <dt>Last observed</dt>
+                  <dd className="font-mono text-xs tabular-nums">
+                    {formatTime(value.last_seen_at)}
+                  </dd>
+                </>
+              )}
+              {value.resolved_at && (
+                <>
+                  <dt>Resolved</dt>
+                  <dd className="font-mono text-xs tabular-nums">
+                    {formatTime(value.resolved_at)}
+                  </dd>
+                </>
+              )}
+              <dt>Reading</dt>
+              <dd className="font-mono text-xs tabular-nums">
+                {value.value.toFixed(1)} / threshold{" "}
+                {value.threshold.toFixed(1)}{" "}
+                {value.metric === "temperature_celsius" ? "°C" : "%"}
+              </dd>
+            </dl>
+          </CardContent>
+        </Card>
       )}
-    </>
+    </div>
   )
 }

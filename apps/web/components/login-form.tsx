@@ -12,6 +12,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { UpberthLogo } from "@/components/upberth-logo"
 import type { AuthState } from "@/lib/api-types"
@@ -236,14 +237,12 @@ export function LoginForm({
       {...props}
     >
       <FieldGroup>
-        <div className="flex flex-col items-center gap-1 text-center">
-          <div className="mb-2 flex size-10 items-center justify-center bg-primary text-primary-foreground">
+        <div className="flex flex-col items-center gap-1.5 text-center">
+          <div className="mb-2 flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
             <UpberthLogo className="size-5" />
           </div>
-          <h1 className="font-heading text-xl font-semibold tracking-tight">
-            {title}
-          </h1>
-          <p className="text-xs text-balance text-muted-foreground">
+          <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+          <p className="text-sm text-balance text-muted-foreground">
             {subtitle}
           </p>
         </div>
@@ -366,17 +365,19 @@ export function LoginForm({
                 {activeMode === "reset" ? "New password" : "Password"}
               </FieldLabel>
               {activeMode === "login" && (
-                <button
+                <Button
                   type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-xs text-muted-foreground hover:text-foreground"
                   onClick={() => {
                     setError(null)
                     setNotice(null)
                     setMode("forgot")
                   }}
-                  className="-my-1 inline-flex min-h-8 items-center text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
                 >
                   Forgot password?
-                </button>
+                </Button>
               )}
             </div>
             <Input
@@ -396,6 +397,7 @@ export function LoginForm({
 
         <Field>
           <Button type="submit" disabled={submitting} className="w-full">
+            {submitting && <Spinner data-icon="inline-start" />}
             {submitting
               ? "Please wait..."
               : activeMode === "setup"
@@ -447,32 +449,36 @@ export function LoginForm({
               {activeMode === "login" ? (
                 <>
                   Have an invitation token?{" "}
-                  <button
+                  <Button
                     type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0"
                     onClick={() => {
                       setError(null)
                       setNotice(null)
                       setMode("invite")
                     }}
-                    className="-my-1 inline-flex min-h-8 items-center underline underline-offset-4 hover:text-foreground"
                   >
                     Sign up
-                  </button>
+                  </Button>
                 </>
               ) : (
                 <>
                   Already have an account?{" "}
-                  <button
+                  <Button
                     type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0"
                     onClick={() => {
                       setError(null)
                       setNotice(null)
                       setMode("login")
                     }}
-                    className="-my-1 inline-flex min-h-8 items-center underline underline-offset-4 hover:text-foreground"
                   >
                     Sign in
-                  </button>
+                  </Button>
                 </>
               )}
             </FieldDescription>

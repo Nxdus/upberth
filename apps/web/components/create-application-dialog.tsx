@@ -5,11 +5,16 @@ import Link from "next/link"
 import { AppTemplatesDialog } from "@/components/app-templates-dialog"
 import { PageHeader } from "@/components/layout/page-header"
 import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  ChevronRightIcon,
   ContainerIcon,
   ExternalLinkIcon,
   GitBranchIcon,
   GlobeIcon,
   KeyRoundIcon,
+  LayoutTemplateIcon,
   LinkIcon,
   LockIcon,
   RefreshCwIcon,
@@ -21,8 +26,23 @@ import {
   RepoPickerSkeleton,
   SelectLoadingLabel,
 } from "@/components/loading-states"
+import { StatusIndicator } from "@/components/status-indicator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import {
   Dialog,
   DialogContent,
@@ -39,6 +59,7 @@ import {
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import {
   Select,
@@ -50,6 +71,7 @@ import {
 } from "@/components/ui/select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
+import { cn } from "@/lib/utils"
 import type {
   ApplicationRecord,
   BuildStrategy,
@@ -108,6 +130,7 @@ export function CreateApplicationDialog({
 }) {
   const [step, setStep] = React.useState(1)
   const [showTemplates, setShowTemplates] = React.useState(false)
+  const [buildOptionsOpen, setBuildOptionsOpen] = React.useState(false)
   const [createdApp, setCreatedApp] = React.useState<ApplicationRecord | null>(
     null
   )
@@ -622,6 +645,163 @@ export function CreateApplicationDialog({
     }
   }
 
+  const placementSection = (
+    <div className="flex flex-col gap-3">
+      <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+        Placement
+      </h3>
+      <div
+        className={cn(
+          "grid grid-cols-1 gap-3",
+          page && environments.length > 0 ? "sm:grid-cols-3" : "sm:grid-cols-2"
+        )}
+      >
+        <Field>
+          <FieldLabel>Project</FieldLabel>
+          <Select
+            value={projectId}
+            onValueChange={(v) => setProjectIdOverride(v ?? "")}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue>
+                {selectedProject?.name ?? "Select project"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {projects.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+
+        {page && environments.length > 0 && (
+          <Field>
+            <FieldLabel>Environment</FieldLabel>
+            <Select
+              value={environmentId ?? null}
+              onValueChange={(id) => {
+                if (id) setEnvironmentChoice({ project: projectId, id })
+              }}
+            >
+              <SelectTrigger aria-label="Environment" className="w-full">
+                <SelectValue>
+                  {environments.find((env) => env.id === environmentId)?.name}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {environments.map((env) => (
+                    <SelectItem value={env.id} key={env.id}>
+                      {env.name}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+        )}
+
+        <Field>
+          <FieldLabel>Target Node</FieldLabel>
+          <Select
+            value={nodeId}
+            onValueChange={(v) => setNodeIdOverride(v ?? "none")}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue>
+                {selectedNode ? (
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full",
+                        selectedNode.status === "online"
+                          ? "bg-status-success"
+                          : "bg-muted-foreground/60"
+                      )}
+                    />
+                    <span className="truncate">{selectedNode.node_name}</span>
+                  </span>
+                ) : (
+                  "Unassigned"
+                )}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="none">Unassigned</SelectItem>
+                {nodes.map((n) => (
+                  <SelectItem key={n.node_id} value={n.node_id}>
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          n.status === "online"
+                            ? "bg-status-success"
+                            : "bg-muted-foreground/60"
+                        )}
+                      />
+                      <span>{n.node_name}</span>
+                      {n.status !== "online" && (
+                        <span className="text-xs text-muted-foreground">
+                          offline
+                        </span>
+                      )}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+      </div>
+    </div>
+  )
+
+  const renderFormFooter = () =>
+    page ? (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setStep(1)
+            setSubmitError(null)
+          }}
+        >
+          <ArrowLeftIcon data-icon="inline-start" />
+          Back to source
+        </Button>
+        <Button type="submit" disabled={submitting}>
+          {submitting && <Spinner data-icon="inline-start" />}
+          Review application
+          <ArrowRightIcon data-icon="inline-end" />
+        </Button>
+      </div>
+    ) : (
+      <DialogFooter>
+        {sourceTab === "github" && selectedRepo && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setSelectedRepo(null)}
+          >
+            Back
+          </Button>
+        )}
+        <Button type="submit" disabled={submitting}>
+          {submitting && <Spinner data-icon="inline-start" />}
+          {submitting ? "Creating" : "Create Application"}
+        </Button>
+      </DialogFooter>
+    )
+
   const fields = (
     <Tabs
       value={sourceTab}
@@ -630,8 +810,9 @@ export function CreateApplicationDialog({
         setSourceTab(next)
         setSubmitError(null)
       }}
+      className="gap-4"
     >
-      {(!page || step === 1) && (
+      {!page && (
         <TabsList
           variant="line"
           className="h-auto w-full flex-wrap justify-start border-b"
@@ -651,18 +832,81 @@ export function CreateApplicationDialog({
         </TabsList>
       )}
       {page && step === 1 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" onClick={() => setStep(2)}>
-            Continue
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setShowTemplates(true)}
+        <TabsList className="grid h-auto w-full grid-cols-1 gap-3 bg-transparent p-0 group-data-horizontal/tabs:h-auto sm:grid-cols-2">
+          <TabsTrigger
+            value="github"
+            className="h-full min-h-24 flex-col items-start justify-start gap-1.5 rounded-xl border border-border bg-card p-4 text-left whitespace-normal shadow-none transition-colors hover:border-foreground/30 hover:bg-muted/40 data-active:border-foreground/50 data-active:bg-muted/40 data-active:text-foreground dark:data-active:border-foreground/50 dark:data-active:bg-muted/40"
           >
-            Use template
-          </Button>
-        </div>
+            <div className="flex min-h-5 w-full items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+                <GitBranchIcon className="size-4 text-muted-foreground" />
+                GitHub
+              </span>
+              {sourceTab === "github" && (
+                <Badge variant="secondary" className="font-normal">
+                  Selected
+                </Badge>
+              )}
+            </div>
+            <span className="text-xs font-normal text-muted-foreground">
+              Import a repository from a connected GitHub App or PAT.
+            </span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="git_url"
+            className="h-full min-h-24 flex-col items-start justify-start gap-1.5 rounded-xl border border-border bg-card p-4 text-left whitespace-normal shadow-none transition-colors hover:border-foreground/30 hover:bg-muted/40 data-active:border-foreground/50 data-active:bg-muted/40 data-active:text-foreground dark:data-active:border-foreground/50 dark:data-active:bg-muted/40"
+          >
+            <div className="flex min-h-5 w-full items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+                <LinkIcon className="size-4 text-muted-foreground" />
+                Git URL
+              </span>
+              {sourceTab === "git_url" && (
+                <Badge variant="secondary" className="font-normal">
+                  Selected
+                </Badge>
+              )}
+            </div>
+            <span className="text-xs font-normal text-muted-foreground">
+              Clone any public or private Git repository by URL.
+            </span>
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="image"
+            className="h-full min-h-24 flex-col items-start justify-start gap-1.5 rounded-xl border border-border bg-card p-4 text-left whitespace-normal shadow-none transition-colors hover:border-foreground/30 hover:bg-muted/40 data-active:border-foreground/50 data-active:bg-muted/40 data-active:text-foreground dark:data-active:border-foreground/50 dark:data-active:bg-muted/40"
+          >
+            <div className="flex min-h-5 w-full items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+                <ContainerIcon className="size-4 text-muted-foreground" />
+                Docker Image
+              </span>
+              {sourceTab === "image" && (
+                <Badge variant="secondary" className="font-normal">
+                  Selected
+                </Badge>
+              )}
+            </div>
+            <span className="text-xs font-normal text-muted-foreground">
+              Deploy a prebuilt container image from any registry.
+            </span>
+          </TabsTrigger>
+
+          <button
+            type="button"
+            onClick={() => setShowTemplates(true)}
+            className="flex h-full min-h-24 cursor-pointer flex-col items-start justify-start gap-1.5 rounded-xl border border-dashed bg-card p-4 text-left transition-colors outline-none hover:border-foreground/30 hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="inline-flex min-h-5 items-center gap-2 text-sm font-medium text-foreground">
+              <LayoutTemplateIcon className="size-4 text-muted-foreground" />
+              Template
+            </span>
+            <span className="text-xs font-normal text-muted-foreground">
+              Start quickly from a ready-made application blueprint.
+            </span>
+          </button>
+        </TabsList>
       )}
       {(!page || step === 2) && (
         <>
@@ -679,7 +923,7 @@ export function CreateApplicationDialog({
                 {pendingConnections.length > 0 ? (
                   <div className="flex flex-col gap-3">
                     <div className="flex flex-col gap-1">
-                      <span className="font-heading text-xs font-medium">
+                      <span className="text-sm font-medium">
                         Finish installing {pendingConnections[0]!.name}
                       </span>
                       <p className="text-xs text-muted-foreground">
@@ -718,7 +962,7 @@ export function CreateApplicationDialog({
                 ) : (
                   <>
                     <div className="flex flex-col gap-1">
-                      <span className="font-heading text-xs font-medium">
+                      <span className="text-sm font-medium">
                         Import Git Repository
                       </span>
                       <p className="text-xs text-muted-foreground">
@@ -874,7 +1118,7 @@ export function CreateApplicationDialog({
                   </Alert>
                 )}
 
-                <ScrollArea className="h-64 overflow-hidden border bg-card">
+                <ScrollArea className="h-64 overflow-hidden rounded-lg border bg-card">
                   {isReposLoading ? (
                     <RepoPickerSkeleton rows={4} showSearch={false} />
                   ) : filteredRepos.length === 0 ? (
@@ -882,7 +1126,7 @@ export function CreateApplicationDialog({
                       <span>No matching repositories found.</span>
                       {selectedConnection?.install_url && (
                         <Button
-                          size="xs"
+                          size="sm"
                           variant="outline"
                           render={
                             <a
@@ -907,9 +1151,9 @@ export function CreateApplicationDialog({
                           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <div className="flex items-center gap-1.5">
                               {repo.private ? (
-                                <LockIcon className="size-3 shrink-0 text-muted-foreground" />
+                                <LockIcon className="size-3.5 shrink-0 text-muted-foreground" />
                               ) : (
-                                <GlobeIcon className="size-3 shrink-0 text-muted-foreground" />
+                                <GlobeIcon className="size-3.5 shrink-0 text-muted-foreground" />
                               )}
                               <span className="truncate font-mono text-xs font-medium">
                                 {repo.full_name}
@@ -920,18 +1164,15 @@ export function CreateApplicationDialog({
                                 {repo.default_branch}
                               </span>
                               {repo.updated_at && (
-                                <>
-                                  <span>·</span>
-                                  <span>
-                                    {formatRelativeTime(repo.updated_at)}
-                                  </span>
-                                </>
+                                <span>
+                                  {formatRelativeTime(repo.updated_at)}
+                                </span>
                               )}
                             </div>
                           </div>
                           <Button
                             type="button"
-                            size="xs"
+                            size="sm"
                             onClick={() => void handleSelectRepo(repo)}
                           >
                             Import
@@ -961,13 +1202,13 @@ export function CreateApplicationDialog({
             ) : (
               /* STEP 2: CONFIGURE IMPORTED REPO */
               <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-                <div className="flex items-center justify-between gap-2 border bg-muted/20 px-3 py-2">
+                <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2">
                   <div className="flex min-w-0 flex-col">
                     <div className="flex items-center gap-1.5">
                       {selectedRepo.private ? (
-                        <LockIcon className="size-3 shrink-0 text-muted-foreground" />
+                        <LockIcon className="size-3.5 shrink-0 text-muted-foreground" />
                       ) : (
-                        <GlobeIcon className="size-3 shrink-0 text-muted-foreground" />
+                        <GlobeIcon className="size-3.5 shrink-0 text-muted-foreground" />
                       )}
                       <span className="truncate font-mono text-xs font-medium">
                         {selectedRepo.full_name}
@@ -975,14 +1216,14 @@ export function CreateApplicationDialog({
                     </div>
                     {detectedHint && (
                       <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                        <SparklesIcon className="size-3" />
+                        <SparklesIcon className="size-3.5" />
                         {detectedHint}
                       </span>
                     )}
                   </div>
                   <Button
                     type="button"
-                    size="xs"
+                    size="sm"
                     variant="outline"
                     onClick={() => setSelectedRepo(null)}
                   >
@@ -990,15 +1231,18 @@ export function CreateApplicationDialog({
                   </Button>
                 </div>
 
-                {submitError && (
+                {!page && submitError && (
                   <Alert variant="destructive">
                     <AlertTitle>Error</AlertTitle>
                     <AlertDescription>{submitError}</AlertDescription>
                   </Alert>
                 )}
 
-                <FieldGroup>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <FieldGroup className="gap-5">
+                  <div className="flex flex-col gap-3">
+                    <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                      Application
+                    </h3>
                     <Field>
                       <FieldLabel htmlFor="gh-app-name-input">Name</FieldLabel>
                       <Input
@@ -1009,64 +1253,228 @@ export function CreateApplicationDialog({
                         onChange={(e) => setAppName(e.target.value)}
                       />
                     </Field>
-                    <Field>
-                      <FieldLabel>Project</FieldLabel>
-                      <Select
-                        value={projectId}
-                        onValueChange={(v) => setProjectIdOverride(v ?? "")}
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue>
-                            {selectedProject?.name ?? "Select project"}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            {projects.map((p) => (
-                              <SelectItem key={p.id} value={p.id}>
-                                {p.name}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </Field>
                   </div>
 
+                  <Separator />
+
+                  {placementSection}
+
+                  <Separator />
+
+                  <div className="flex flex-col gap-3">
+                    <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                      Build &amp; Port
+                    </h3>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <Field>
+                        <FieldLabel htmlFor="gh-app-port">
+                          Container Port
+                        </FieldLabel>
+                        <Input
+                          id="gh-app-port"
+                          type="number"
+                          min={1}
+                          max={65535}
+                          className="font-mono tabular-nums"
+                          value={containerPort}
+                          onChange={(e) => setContainerPort(e.target.value)}
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel>Build Strategy</FieldLabel>
+                        <Select
+                          value={
+                            strategy === "prebuilt_image"
+                              ? "dockerfile"
+                              : strategy
+                          }
+                          onValueChange={(v) =>
+                            setStrategy((v as BuildStrategy) ?? "dockerfile")
+                          }
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue>
+                              {
+                                STRATEGY_LABELS[
+                                  strategy === "prebuilt_image"
+                                    ? "dockerfile"
+                                    : strategy
+                                ]
+                              }
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              <SelectItem value="dockerfile">
+                                Dockerfile
+                              </SelectItem>
+                              <SelectItem value="compose">
+                                Docker Compose
+                              </SelectItem>
+                              <SelectItem value="nixpacks">
+                                Nixpacks (Zero-Config)
+                              </SelectItem>
+                              <SelectItem value="railpack">
+                                Railpack (Zero-Config)
+                              </SelectItem>
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                    </div>
+
+                    <Collapsible
+                      open={buildOptionsOpen}
+                      onOpenChange={setBuildOptionsOpen}
+                      className="flex flex-col gap-3"
+                    >
+                      <CollapsibleTrigger className="flex w-fit items-center gap-2 rounded-sm text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        <ChevronRightIcon
+                          aria-hidden="true"
+                          className={cn(
+                            "size-4 shrink-0 text-muted-foreground transition-transform",
+                            buildOptionsOpen && "rotate-90"
+                          )}
+                        />
+                        <span>Build options</span>
+                        <span className="font-mono text-xs font-normal text-muted-foreground">
+                          {gitBranch || "main"} ·{" "}
+                          {strategy === "compose"
+                            ? composePath
+                            : dockerfilePath}
+                        </span>
+                      </CollapsibleTrigger>
+                      <CollapsibleContent className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <Field>
+                          <FieldLabel>Branch</FieldLabel>
+                          <Select
+                            value={gitBranch}
+                            onValueChange={(v) => setGitBranch(v ?? "main")}
+                            disabled={inspectingRepo}
+                          >
+                            <SelectTrigger className="w-full font-mono">
+                              <SelectValue>
+                                {inspectingRepo ? (
+                                  <SelectLoadingLabel />
+                                ) : (
+                                  gitBranch
+                                )}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectGroup>
+                                {(branches.length > 0
+                                  ? branches
+                                  : [gitBranch || "main"]
+                                ).map((b) => (
+                                  <SelectItem
+                                    key={b}
+                                    value={b}
+                                    className="font-mono"
+                                  >
+                                    {b}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            </SelectContent>
+                          </Select>
+                        </Field>
+                        <Field>
+                          <FieldLabel htmlFor="gh-build-path">
+                            {strategy === "compose"
+                              ? "Compose File"
+                              : "Dockerfile Path"}
+                          </FieldLabel>
+                          <Input
+                            id="gh-build-path"
+                            className="font-mono"
+                            value={
+                              strategy === "compose"
+                                ? composePath
+                                : dockerfilePath
+                            }
+                            onChange={(e) =>
+                              strategy === "compose"
+                                ? setComposePath(e.target.value)
+                                : setDockerfilePath(e.target.value)
+                            }
+                          />
+                        </Field>
+                      </CollapsibleContent>
+                    </Collapsible>
+                  </div>
+                </FieldGroup>
+
+                {renderFormFooter()}
+              </form>
+            )}
+          </TabsContent>
+
+          {/* MANUAL GIT URL TAB */}
+          <TabsContent value="git_url" className="pt-1">
+            <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+              {!page && submitError && (
+                <Alert variant="destructive">
+                  <AlertTitle>Error</AlertTitle>
+                  <AlertDescription>{submitError}</AlertDescription>
+                </Alert>
+              )}
+              <FieldGroup className="gap-5">
+                <div className="flex flex-col gap-3">
+                  <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                    Source details
+                  </h3>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field>
-                      <FieldLabel>Branch</FieldLabel>
-                      <Select
-                        value={gitBranch}
-                        onValueChange={(v) => setGitBranch(v ?? "main")}
-                        disabled={inspectingRepo}
-                      >
-                        <SelectTrigger className="w-full font-mono">
-                          <SelectValue>
-                            {inspectingRepo ? (
-                              <SelectLoadingLabel />
-                            ) : (
-                              gitBranch
-                            )}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            {(branches.length > 0
-                              ? branches
-                              : [gitBranch || "main"]
-                            ).map((b) => (
-                              <SelectItem
-                                key={b}
-                                value={b}
-                                className="font-mono"
-                              >
-                                {b}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
+                      <FieldLabel htmlFor="url-app-name">Name</FieldLabel>
+                      <Input
+                        id="url-app-name"
+                        required
+                        placeholder="api-server"
+                        value={appName}
+                        onChange={(e) => setAppName(e.target.value)}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="url-git-repo">
+                        Git Repository URL
+                      </FieldLabel>
+                      <Input
+                        id="url-git-repo"
+                        required
+                        placeholder="https://github.com/org/repo.git"
+                        className="font-mono"
+                        value={gitUrl}
+                        onChange={(e) => setGitUrl(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                </div>
+
+                <Separator />
+
+                {placementSection}
+
+                <Separator />
+
+                <div className="flex flex-col gap-3">
+                  <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                    Build &amp; Port
+                  </h3>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="url-app-port">
+                        Container Port
+                      </FieldLabel>
+                      <Input
+                        id="url-app-port"
+                        type="number"
+                        min={1}
+                        max={65535}
+                        className="font-mono tabular-nums"
+                        value={containerPort}
+                        onChange={(e) => setContainerPort(e.target.value)}
+                      />
                     </Field>
                     <Field>
                       <FieldLabel>Build Strategy</FieldLabel>
@@ -1111,334 +1519,94 @@ export function CreateApplicationDialog({
                     </Field>
                   </div>
 
-                  <Field>
-                    <FieldLabel htmlFor="gh-build-path">
-                      {strategy === "compose"
-                        ? "Compose File"
-                        : "Dockerfile Path"}
-                    </FieldLabel>
-                    <Input
-                      id="gh-build-path"
-                      className="font-mono"
-                      value={
-                        strategy === "compose" ? composePath : dockerfilePath
-                      }
-                      onChange={(e) =>
-                        strategy === "compose"
-                          ? setComposePath(e.target.value)
-                          : setDockerfilePath(e.target.value)
-                      }
-                    />
-                  </Field>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <Field>
-                      <FieldLabel>Target Node</FieldLabel>
-                      <Select
-                        value={nodeId}
-                        onValueChange={(v) => setNodeIdOverride(v ?? "none")}
-                      >
-                        <SelectTrigger className="w-full">
-                          <SelectValue>
-                            {selectedNode?.node_name ?? "Unassigned"}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            <SelectItem value="none">Unassigned</SelectItem>
-                            {nodes.map((n) => (
-                              <SelectItem key={n.node_id} value={n.node_id}>
-                                {n.node_name}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="gh-app-port">
-                        Container Port
-                      </FieldLabel>
-                      <Input
-                        id="gh-app-port"
-                        type="number"
-                        min={1}
-                        max={65535}
-                        className="font-mono"
-                        value={containerPort}
-                        onChange={(e) => setContainerPort(e.target.value)}
-                      />
-                    </Field>
-                  </div>
-                </FieldGroup>
-
-                <DialogFooter>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setSelectedRepo(null)}
+                  <Collapsible
+                    open={buildOptionsOpen}
+                    onOpenChange={setBuildOptionsOpen}
+                    className="flex flex-col gap-3"
                   >
-                    Back
-                  </Button>
-                  <Button type="submit" size="sm" disabled={submitting}>
-                    {submitting && <Spinner data-icon="inline-start" />}
-                    {page
-                      ? "Review application"
-                      : submitting
-                        ? "Creating"
-                        : "Create Application"}
-                  </Button>
-                </DialogFooter>
-              </form>
-            )}
-          </TabsContent>
-
-          {/* MANUAL GIT URL TAB */}
-          <TabsContent value="git_url" className="pt-4">
-            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              {submitError && (
-                <Alert variant="destructive">
-                  <AlertTitle>Error</AlertTitle>
-                  <AlertDescription>{submitError}</AlertDescription>
-                </Alert>
-              )}
-              <FieldGroup>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="url-app-name">Name</FieldLabel>
-                    <Input
-                      id="url-app-name"
-                      required
-                      placeholder="api-server"
-                      value={appName}
-                      onChange={(e) => setAppName(e.target.value)}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel>Project</FieldLabel>
-                    <Select
-                      value={projectId}
-                      onValueChange={(v) => setProjectIdOverride(v ?? "")}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue>
-                          {selectedProject?.name ?? "Select project"}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {projects.map((p) => (
-                            <SelectItem key={p.id} value={p.id}>
-                              {p.name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                </div>
-
-                <Field>
-                  <FieldLabel htmlFor="url-git-repo">
-                    Git Repository URL
-                  </FieldLabel>
-                  <Input
-                    id="url-git-repo"
-                    required
-                    placeholder="https://github.com/org/repo.git"
-                    className="font-mono"
-                    value={gitUrl}
-                    onChange={(e) => setGitUrl(e.target.value)}
-                  />
-                </Field>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="url-git-branch">Branch</FieldLabel>
-                    <Input
-                      id="url-git-branch"
-                      placeholder="main"
-                      className="font-mono"
-                      value={gitBranch}
-                      onChange={(e) => setGitBranch(e.target.value)}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel>Build Strategy</FieldLabel>
-                    <Select
-                      value={
-                        strategy === "prebuilt_image" ? "dockerfile" : strategy
-                      }
-                      onValueChange={(v) =>
-                        setStrategy((v as BuildStrategy) ?? "dockerfile")
-                      }
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue>
-                          {
-                            STRATEGY_LABELS[
-                              strategy === "prebuilt_image"
-                                ? "dockerfile"
-                                : strategy
-                            ]
-                          }
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="dockerfile">Dockerfile</SelectItem>
-                          <SelectItem value="compose">
-                            Docker Compose
-                          </SelectItem>
-                          <SelectItem value="nixpacks">
-                            Nixpacks (Zero-Config)
-                          </SelectItem>
-                          <SelectItem value="railpack">
-                            Railpack (Zero-Config)
-                          </SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <Field>
-                    <FieldLabel>Target Node</FieldLabel>
-                    <Select
-                      value={nodeId}
-                      onValueChange={(v) => setNodeIdOverride(v ?? "none")}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue>
-                          {selectedNode?.node_name ?? "Unassigned"}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="none">Unassigned</SelectItem>
-                          {nodes.map((n) => (
-                            <SelectItem key={n.node_id} value={n.node_id}>
-                              {n.node_name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="url-app-port">
-                      Container Port
-                    </FieldLabel>
-                    <Input
-                      id="url-app-port"
-                      type="number"
-                      min={1}
-                      max={65535}
-                      className="font-mono"
-                      value={containerPort}
-                      onChange={(e) => setContainerPort(e.target.value)}
-                    />
-                  </Field>
+                    <CollapsibleTrigger className="flex w-fit items-center gap-2 rounded-sm text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <ChevronRightIcon
+                        aria-hidden="true"
+                        className={cn(
+                          "size-4 shrink-0 text-muted-foreground transition-transform",
+                          buildOptionsOpen && "rotate-90"
+                        )}
+                      />
+                      <span>Build options</span>
+                      <span className="font-mono text-xs font-normal text-muted-foreground">
+                        {gitBranch || "main"}
+                      </span>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <Field className="sm:max-w-xs">
+                        <FieldLabel htmlFor="url-git-branch">Branch</FieldLabel>
+                        <Input
+                          id="url-git-branch"
+                          placeholder="main"
+                          className="font-mono"
+                          value={gitBranch}
+                          onChange={(e) => setGitBranch(e.target.value)}
+                        />
+                      </Field>
+                    </CollapsibleContent>
+                  </Collapsible>
                 </div>
               </FieldGroup>
 
-              <DialogFooter>
-                <Button type="submit" size="sm" disabled={submitting}>
-                  {submitting && <Spinner data-icon="inline-start" />}
-                  {page
-                    ? "Review application"
-                    : submitting
-                      ? "Creating"
-                      : "Create Application"}
-                </Button>
-              </DialogFooter>
+              {renderFormFooter()}
             </form>
           </TabsContent>
 
           {/* PREBUILT DOCKER IMAGE TAB */}
-          <TabsContent value="image" className="pt-4">
-            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              {submitError && (
+          <TabsContent value="image" className="pt-1">
+            <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+              {!page && submitError && (
                 <Alert variant="destructive">
                   <AlertTitle>Error</AlertTitle>
                   <AlertDescription>{submitError}</AlertDescription>
                 </Alert>
               )}
-              <FieldGroup>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="img-app-name">Name</FieldLabel>
-                    <Input
-                      id="img-app-name"
-                      required
-                      placeholder="nginx-edge"
-                      value={appName}
-                      onChange={(e) => setAppName(e.target.value)}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel>Project</FieldLabel>
-                    <Select
-                      value={projectId}
-                      onValueChange={(v) => setProjectIdOverride(v ?? "")}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue>
-                          {selectedProject?.name ?? "Select project"}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {projects.map((p) => (
-                            <SelectItem key={p.id} value={p.id}>
-                              {p.name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
+              <FieldGroup className="gap-5">
+                <div className="flex flex-col gap-3">
+                  <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                    Source details
+                  </h3>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="img-app-name">Name</FieldLabel>
+                      <Input
+                        id="img-app-name"
+                        required
+                        placeholder="nginx-edge"
+                        value={appName}
+                        onChange={(e) => setAppName(e.target.value)}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="img-ref">Docker Image</FieldLabel>
+                      <Input
+                        id="img-ref"
+                        required
+                        placeholder="nginx:alpine"
+                        className="font-mono"
+                        value={image}
+                        onChange={(e) => setImage(e.target.value)}
+                      />
+                    </Field>
+                  </div>
                 </div>
 
-                <Field>
-                  <FieldLabel htmlFor="img-ref">Docker Image</FieldLabel>
-                  <Input
-                    id="img-ref"
-                    required
-                    placeholder="nginx:alpine"
-                    className="font-mono"
-                    value={image}
-                    onChange={(e) => setImage(e.target.value)}
-                  />
-                </Field>
+                <Separator />
 
-                <div className="grid grid-cols-2 gap-3">
-                  <Field>
-                    <FieldLabel>Target Node</FieldLabel>
-                    <Select
-                      value={nodeId}
-                      onValueChange={(v) => setNodeIdOverride(v ?? "none")}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue>
-                          {selectedNode?.node_name ?? "Unassigned"}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="none">Unassigned</SelectItem>
-                          {nodes.map((n) => (
-                            <SelectItem key={n.node_id} value={n.node_id}>
-                              {n.node_name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <Field>
+                {placementSection}
+
+                <Separator />
+
+                <div className="flex flex-col gap-3">
+                  <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                    Port
+                  </h3>
+                  <Field className="sm:max-w-xs">
                     <FieldLabel htmlFor="img-app-port">
                       Container Port
                     </FieldLabel>
@@ -1447,7 +1615,7 @@ export function CreateApplicationDialog({
                       type="number"
                       min={1}
                       max={65535}
-                      className="font-mono"
+                      className="font-mono tabular-nums"
                       value={containerPort}
                       onChange={(e) => setContainerPort(e.target.value)}
                     />
@@ -1455,16 +1623,7 @@ export function CreateApplicationDialog({
                 </div>
               </FieldGroup>
 
-              <DialogFooter>
-                <Button type="submit" size="sm" disabled={submitting}>
-                  {submitting && <Spinner data-icon="inline-start" />}
-                  {page
-                    ? "Review application"
-                    : submitting
-                      ? "Creating"
-                      : "Create Application"}
-                </Button>
-              </DialogFooter>
+              {renderFormFooter()}
             </form>
           </TabsContent>
         </>
@@ -1477,6 +1636,7 @@ export function CreateApplicationDialog({
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
         <PageHeader
           title="Create Application"
+          description="Connect a repository or container image and deploy to a node."
           actions={
             <Button
               variant="outline"
@@ -1496,69 +1656,61 @@ export function CreateApplicationDialog({
         />
         <nav
           aria-label="Creation progress"
-          className="flex flex-wrap items-center gap-3 border-b pb-3"
+          className="flex items-center gap-3"
         >
           {["Select source", "Configure", "Review & deploy"].map(
-            (name, index) => (
-              <span
-                key={name}
-                aria-current={step === index + 1 ? "step" : undefined}
-                className={
-                  step === index + 1
-                    ? "text-sm font-semibold"
-                    : "text-sm text-muted-foreground"
-                }
-              >
-                {index + 1}. {name}
-              </span>
-            )
+            (name, index) => {
+              const num = index + 1
+              const isDone = step > num
+              const isCurrent = step === num
+              return (
+                <React.Fragment key={name}>
+                  {index > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "h-px flex-1 transition-colors",
+                        step > index ? "bg-foreground/50" : "bg-border"
+                      )}
+                    />
+                  )}
+                  <div
+                    aria-current={isCurrent ? "step" : undefined}
+                    className="flex shrink-0 items-center gap-2"
+                  >
+                    <span
+                      className={cn(
+                        "flex size-6 items-center justify-center rounded-full border text-xs font-medium tabular-nums transition-colors",
+                        isDone &&
+                          "border-primary bg-primary text-primary-foreground",
+                        isCurrent &&
+                          "border-foreground bg-foreground text-background",
+                        !isDone && !isCurrent && "text-muted-foreground"
+                      )}
+                    >
+                      {isDone ? (
+                        <CheckIcon aria-hidden="true" className="size-3.5" />
+                      ) : (
+                        num
+                      )}
+                    </span>
+                    <span
+                      className={cn(
+                        "hidden text-sm sm:inline",
+                        isCurrent
+                          ? "font-medium text-foreground"
+                          : "text-muted-foreground"
+                      )}
+                    >
+                      {name}
+                    </span>
+                  </div>
+                </React.Fragment>
+              )
+            }
           )}
         </nav>
-        {step === 2 && (
-          <>
-            <Button
-              className="self-start"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setStep(1)
-                setSubmitError(null)
-              }}
-            >
-              Back to source
-            </Button>
-            {environments.length > 0 && (
-              <Field>
-                <FieldLabel>Environment</FieldLabel>
-                <Select
-                  value={environmentId ?? null}
-                  onValueChange={(id) => {
-                    if (id) setEnvironmentChoice({ project: projectId, id })
-                  }}
-                >
-                  <SelectTrigger aria-label="Environment">
-                    <SelectValue>
-                      {
-                        environments.find((env) => env.id === environmentId)
-                          ?.name
-                      }
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {environments.map((env) => (
-                        <SelectItem value={env.id} key={env.id}>
-                          {env.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </Field>
-            )}
-          </>
-        )}
-        {step < 3 && fields}
+
         {submitError && (
           <Alert variant="destructive">
             <AlertTitle>
@@ -1569,32 +1721,128 @@ export function CreateApplicationDialog({
             <AlertDescription>{submitError}</AlertDescription>
           </Alert>
         )}
+
+        {step === 1 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Choose a source</CardTitle>
+              <CardDescription>
+                Pick where your application code or container image lives.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>{fields}</CardContent>
+            <CardFooter className="justify-end border-t">
+              <Button type="button" onClick={() => setStep(2)}>
+                Continue
+                <ArrowRightIcon data-icon="inline-end" />
+              </Button>
+            </CardFooter>
+          </Card>
+        )}
+
+        {step === 2 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Configure application</CardTitle>
+              <CardDescription>
+                Set your source details, target placement, and container port.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>{fields}</CardContent>
+            {sourceTab === "github" && !selectedRepo && (
+              <CardFooter className="border-t">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setStep(1)
+                    setSubmitError(null)
+                  }}
+                >
+                  <ArrowLeftIcon data-icon="inline-start" />
+                  Back to source
+                </Button>
+              </CardFooter>
+            )}
+          </Card>
+        )}
+
         {step === 3 && (
-          <div className="flex flex-col gap-4">
-            <dl className="grid grid-cols-[max-content_1fr] gap-3 border p-4 text-sm [&_dd]:min-w-0 [&_dd]:break-words">
-              <dt>Application</dt>
-              <dd>{appName}</dd>
-              <dt>Source</dt>
-              <dd>
-                {sourceTab === "image"
-                  ? image
-                  : sourceTab === "git_url"
-                    ? gitUrl
-                    : selectedRepo?.full_name}
-              </dd>
-              <dt>Project</dt>
-              <dd>{chosenProject?.name}</dd>
-              <dt>Environment</dt>
-              <dd>
-                {environments.find((env) => env.id === environmentId)?.name ??
-                  "Project default"}
-              </dd>
-              <dt>Target node</dt>
-              <dd>{selectedNode?.node_name ?? "Unassigned"}</dd>
-            </dl>
-            <div className="flex flex-wrap gap-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>Review &amp; deploy</CardTitle>
+              <CardDescription>
+                Confirm your settings before creating the application.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="gap-4">
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <dt className="text-xs text-muted-foreground">Application</dt>
+                  <dd className="truncate font-medium">{appName}</dd>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <dt className="text-xs text-muted-foreground">Source</dt>
+                  <dd className="flex min-w-0 items-center gap-1.5 font-mono text-xs">
+                    {sourceTab === "image" ? (
+                      <ContainerIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    ) : sourceTab === "git_url" ? (
+                      <LinkIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <GitBranchIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="truncate">
+                      {sourceTab === "image"
+                        ? image
+                        : sourceTab === "git_url"
+                          ? gitUrl
+                          : selectedRepo?.full_name}
+                    </span>
+                  </dd>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <dt className="text-xs text-muted-foreground">Project</dt>
+                  <dd className="truncate">{chosenProject?.name}</dd>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <dt className="text-xs text-muted-foreground">Environment</dt>
+                  <dd className="truncate">
+                    {environments.find((env) => env.id === environmentId)
+                      ?.name ?? "Project default"}
+                  </dd>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <dt className="text-xs text-muted-foreground">Target node</dt>
+                  <dd className="flex flex-wrap items-center gap-2">
+                    <span>{selectedNode?.node_name ?? "Unassigned"}</span>
+                    {selectedNode && (
+                      <StatusIndicator status={selectedNode.status} />
+                    )}
+                  </dd>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <dt className="text-xs text-muted-foreground">
+                    Build &amp; Port
+                  </dt>
+                  <dd className="font-mono text-xs tabular-nums">
+                    {sourceTab === "image"
+                      ? `prebuilt_image · :${containerPort}`
+                      : `${strategy} · ${gitBranch || "main"} · :${containerPort}`}
+                  </dd>
+                </div>
+              </dl>
+              {!createdApp && selectedNode?.status !== "online" && (
+                <p className="text-xs text-muted-foreground">
+                  Select an online node to deploy immediately.
+                </p>
+              )}
+            </CardContent>
+            <CardFooter className="flex-wrap justify-between gap-2 border-t">
               {createdApp ? (
-                <Button onClick={() => onCreated(createdApp)}>
+                <Button
+                  className="ml-auto"
+                  onClick={() => onCreated(createdApp)}
+                >
                   Open application
                 </Button>
               ) : (
@@ -1604,30 +1852,29 @@ export function CreateApplicationDialog({
                     disabled={submitting}
                     onClick={() => setStep(2)}
                   >
+                    <ArrowLeftIcon data-icon="inline-start" />
                     Back to configuration
                   </Button>
-                  <Button
-                    variant="outline"
-                    disabled={submitting}
-                    onClick={() => void submitApplication(false)}
-                  >
-                    Create only
-                  </Button>
-                  <Button
-                    disabled={submitting || selectedNode?.status !== "online"}
-                    onClick={() => void submitApplication(true)}
-                  >
-                    Create and deploy
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="outline"
+                      disabled={submitting}
+                      onClick={() => void submitApplication(false)}
+                    >
+                      Create only
+                    </Button>
+                    <Button
+                      disabled={submitting || selectedNode?.status !== "online"}
+                      onClick={() => void submitApplication(true)}
+                    >
+                      {submitting && <Spinner data-icon="inline-start" />}
+                      Create and deploy
+                    </Button>
+                  </div>
                 </>
               )}
-            </div>
-            {!createdApp && selectedNode?.status !== "online" && (
-              <p className="text-sm text-muted-foreground">
-                Select an online node to deploy immediately.
-              </p>
-            )}
-          </div>
+            </CardFooter>
+          </Card>
         )}
         <AppTemplatesDialog
           open={showTemplates}

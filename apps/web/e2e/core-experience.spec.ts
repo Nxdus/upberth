@@ -27,16 +27,11 @@ test("separates the active release and the latest deployment", async ({
   page,
 }) => {
   await page.goto("/applications/catalog/storefront")
-  const active = page
-    .getByRole("heading", { name: "Active release" })
-    .locator("..")
-  const latest = page
-    .getByRole("heading", { name: "Latest deployment" })
-    .locator("..")
-  await expect(active).toContainText("a1b2c3d")
-  await expect(latest).toContainText("f1e2d3c")
+  const active = page.getByRole("button", { name: /a1b2c3d/ })
+  const latest = page.getByRole("button", { name: /f1e2d3c/ })
+  await expect(active).toContainText("Active")
   await expect(latest).toContainText(/failed/i)
-  await expect(active).toContainText("Runtime status unknown")
+  await expect(latest).not.toContainText("Active")
 })
 
 test("keeps the old Ops URL and exposes project services and search", async ({
@@ -48,7 +43,7 @@ test("keeps the old Ops URL and exposes project services and search", async ({
   ).toHaveAttribute("aria-selected", "true")
   await page.goto("/applications/catalog?environment=obsolete")
   await expect(
-    page.getByRole("link", { name: "Catalog database" })
+    page.getByRole("link", { name: "Catalog database" }).first()
   ).toBeVisible()
   await expect(page.getByRole("cell", { name: /Storefront/ })).toBeVisible()
   await page
