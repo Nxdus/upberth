@@ -6,7 +6,10 @@ import type {
   ManagedServiceRecord,
   ProjectRecord,
 } from "../lib/api-types"
-import type { NodeSnapshot } from "../lib/control-plane"
+import type {
+  NodeContainersResponse,
+  NodeSnapshot,
+} from "../lib/control-plane"
 
 const date = "2026-01-01T12:00:00Z"
 const workspace = {
@@ -304,6 +307,158 @@ Bun.serve({
       },
       "/applications/storefront/previews": { previews: [] },
       "/nodes/edge-1/routes": { routes: [] },
+      "/nodes/edge-1/containers": (empty || isLab
+        ? { node_id: node.node_id, containers: [], conflicts: [] }
+        : {
+            node_id: node.node_id,
+            containers: [
+              {
+                id: "c-legacy-web-1234567890",
+                name: "legacy-web",
+                image: "nginx:1.27-alpine",
+                state: "running",
+                status: "Up 2 days (healthy)",
+                health: "healthy",
+                compose_project: "legacy-stack",
+                compose_service: "web",
+                ports: [
+                  {
+                    host_ip: "0.0.0.0",
+                    host_port: 8081,
+                    container_port: 80,
+                    protocol: "tcp",
+                  },
+                  {
+                    host_ip: "::",
+                    host_port: 8081,
+                    container_port: 80,
+                    protocol: "tcp",
+                  },
+                ],
+                mounts: [
+                  {
+                    mount_type: "bind",
+                    source: "/srv/shared-data",
+                    destination: "/usr/share/nginx/html",
+                    rw: false,
+                  },
+                ],
+                is_core_protected: false,
+                category: "orphaned",
+                conflicts: [
+                  {
+                    kind: "bind_mount",
+                    value: "/srv/shared-data",
+                    other_containers: ["legacy-worker"],
+                  },
+                ],
+              },
+              {
+                id: "c-legacy-worker-1234567890",
+                name: "legacy-worker",
+                image: "alpine:3.20",
+                state: "running",
+                status: "Up 2 days",
+                compose_project: "legacy-stack",
+                compose_service: "worker",
+                ports: [],
+                mounts: [
+                  {
+                    mount_type: "bind",
+                    source: "/srv/shared-data",
+                    destination: "/data",
+                    rw: true,
+                  },
+                ],
+                is_core_protected: false,
+                category: "orphaned",
+                conflicts: [
+                  {
+                    kind: "bind_mount",
+                    value: "/srv/shared-data",
+                    other_containers: ["legacy-web"],
+                  },
+                ],
+              },
+              {
+                id: "c-solo-db-1234567890",
+                name: "upberth-dev-postgres",
+                image: "postgres:17-alpine",
+                state: "running",
+                status: "Up 3 hours (healthy)",
+                health: "healthy",
+                compose_project: "solo-db",
+                compose_service: "postgres",
+                ports: [
+                  {
+                    host_ip: "0.0.0.0",
+                    host_port: 5434,
+                    container_port: 5432,
+                    protocol: "tcp",
+                  },
+                  {
+                    host_ip: "::",
+                    host_port: 5434,
+                    container_port: 5432,
+                    protocol: "tcp",
+                  },
+                ],
+                mounts: [
+                  {
+                    mount_type: "volume",
+                    name: "upberth_pg_data",
+                    source: "/var/lib/docker/volumes/upberth_pg_data/_data",
+                    destination: "/var/lib/postgresql/data",
+                    rw: true,
+                  },
+                ],
+                is_core_protected: false,
+                category: "external",
+                conflicts: [],
+              },
+              {
+                id: "c-storefront-1234567890",
+                name: "storefront-web",
+                image: "storefront:stable",
+                state: "running",
+                status: "Up 1 hour",
+                ports: [],
+                mounts: [],
+                is_core_protected: false,
+                category: "managed",
+                owner_type: "application",
+                owner_id: app.id,
+                owner_name: app.name,
+                conflicts: [],
+              },
+              {
+                id: "c-proxy-1234567890",
+                name: "upberth-proxy",
+                image: "caddy:2-alpine",
+                state: "running",
+                status: "Up 5 days",
+                ports: [
+                  {
+                    host_ip: "0.0.0.0",
+                    host_port: 443,
+                    container_port: 443,
+                    protocol: "tcp",
+                  },
+                ],
+                mounts: [],
+                is_core_protected: true,
+                category: "upberth_core",
+                conflicts: [],
+              },
+            ],
+            conflicts: [
+              {
+                kind: "bind_mount",
+                value: "/srv/shared-data",
+                containers: ["legacy-web", "legacy-worker"],
+              },
+            ],
+          }) satisfies NodeContainersResponse,
       "/services": { services: empty || isLab ? [] : [service] },
       "/alerts/events": {
         events: empty || isLab || scenario === "healthy" ? [] : [alert],

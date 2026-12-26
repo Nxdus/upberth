@@ -92,3 +92,63 @@ test("keeps infrastructure credentials and restore actions out of the viewer UI"
   ).toBeDisabled()
   await expect(page.getByRole("alertdialog")).toHaveCount(0)
 })
+
+test("groups multi-container stacks, filters containers, and opens inspect sheet", async ({
+  page,
+}) => {
+  await page.goto("/nodes/edge-1/containers")
+  await expect(
+    page.getByRole("heading", { name: "Unmanaged / Orphaned (3)" })
+  ).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Managed (1)" })
+  ).toBeVisible()
+
+  // Multi-container Compose stack shows group header with stack actions;
+  // single-container project ("solo-db") does not render a stack header.
+  await expect(page.getByText("2 containers")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Stop all" })).toHaveCount(1)
+  await expect(page.getByRole("button", { name: "Remove stack" })).toHaveCount(
+    1
+  )
+
+  // Wildcard IPv4/IPv6 ports collapse into a single compact port chip.
+  const pgRow = page.getByRole("row", { name: /upberth-dev-postgres/ })
+  await expect(pgRow).toContainText(":5434")
+  await expect(pgRow).toContainText("1 vol")
+  await expect(pgRow).toContainText("External")
+
+  // Core containers stay collapsed under All and show when expanded or filtered.
+  await expect(
+    page.getByRole("row", { name: /upberth-proxy/ })
+  ).toHaveCount(0)
+  await page
+    .getByRole("group", { name: "Container categories" })
+    .getByRole("button", { name: /Core/ })
+    .click()
+  await expect(page.getByRole("row", { name: /upberth-proxy/ })).toBeVisible()
+
+  // Search filters across all categories.
+  await page
+    .getByRole("group", { name: "Container categories" })
+    .getByRole("button", { name: /^All/ })
+    .click()
+  await page
+    .getByRole("textbox", { name: "Search containers" })
+    .fill("legacy-web")
+  await expect(page.getByRole("row", { name: /legacy-web/ })).toBeVisible()
+  await expect(
+    page.getByRole("row", { name: /upberth-dev-postgres/ })
+  ).toHaveCount(0)
+  await expect(page.getByRole("heading", { name: /Managed/ })).toHaveCount(0)
+
+  // Clicking container name opens right-side detail Sheet with full mounts/ports/conflict.
+  await page.getByRole("button", { name: "legacy-web", exact: true }).click()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet).toContainText("c-legacy-web-1234567890")
+  await expect(sheet).toContainText("8081 → 80/tcp")
+  await expect(sheet).toContainText("/srv/shared-data")
+  await expect(sheet).toContainText("bind · ro")
+  await expect(sheet).toContainText("shared with legacy-worker")
+})
+
