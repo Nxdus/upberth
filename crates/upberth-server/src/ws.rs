@@ -318,6 +318,12 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                     Ok(AgentMessage::AppTailscaleSidecarResult(res)) => {
                         state.resolve_pending_sidecar(res).await;
                     }
+                    Ok(AgentMessage::HostContainersResult(res)) => {
+                        state.resolve_pending_host_containers(res).await;
+                    }
+                    Ok(AgentMessage::HostContainerControlResult(res)) => {
+                        state.resolve_pending_host_container_control(res).await;
+                    }
                     Ok(AgentMessage::ExecTaskResult(res)) => {
                         let st = state.clone();
                         tokio::spawn(async move {
