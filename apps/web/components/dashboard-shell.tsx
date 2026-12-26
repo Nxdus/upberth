@@ -59,7 +59,11 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { Card, CardContent } from "@/components/ui/card"
 import {
   Dialog,
@@ -233,8 +237,7 @@ function parseDashboardRoute(pathname: string): {
       nodeSection: "general",
       serviceId: null,
       serviceSection: "config",
-      settingsSection:
-        sub && VALID_SETTINGS_SECTIONS.has(sub) ? sub : "team",
+      settingsSection: sub && VALID_SETTINGS_SECTIONS.has(sub) ? sub : "team",
     }
   }
 
@@ -268,6 +271,26 @@ export function DashboardShell({
   initialOverview: ControlPlaneOverview
   initialAuth: AuthState
 }) {
+  const [auth, setAuth] = React.useState(initialAuth)
+  return (
+    <WorkspaceDashboard
+      key={JSON.stringify([auth.user?.id, auth.workspace?.id])}
+      initialOverview={initialOverview}
+      auth={auth}
+      setAuth={setAuth}
+    />
+  )
+}
+
+function WorkspaceDashboard({
+  initialOverview,
+  auth,
+  setAuth,
+}: {
+  initialOverview: ControlPlaneOverview
+  auth: AuthState
+  setAuth: React.Dispatch<React.SetStateAction<AuthState>>
+}) {
   const pathname = usePathname()
   const router = useRouter()
   const route = parseDashboardRoute(pathname)
@@ -280,9 +303,10 @@ export function DashboardShell({
   const routeServiceId = route.serviceId
   const serviceSection = route.serviceSection
 
-  const [overview, setOverview] =
-    React.useState<ControlPlaneOverview>(initialOverview)
-  const [auth, setAuth] = React.useState<AuthState>(initialAuth)
+  const [overview, setOverview] = React.useState<ControlPlaneOverview>(() => ({
+    ...initialOverview,
+    nodes: [],
+  }))
   const onboardingExit = React.useRef(false)
   const [finishingOnboarding, setFinishingOnboarding] = React.useState(false)
   const workspaceId = auth.workspace?.id
@@ -298,10 +322,17 @@ export function DashboardShell({
     DeploymentRecord[]
   >([])
   const [services, setServices] = React.useState<ManagedServiceRecord[]>([])
-  const [servicesStatus, setServicesStatus] = React.useState<"loading" | "ready" | "error">("loading")
-  const [workspaceStatus, setWorkspaceStatus] = React.useState<"loading" | "ready">("loading")
+  const [servicesStatus, setServicesStatus] = React.useState<
+    "loading" | "ready" | "error"
+  >("loading")
+  const [workspaceStatus, setWorkspaceStatus] = React.useState<
+    "loading" | "ready"
+  >("loading")
   const servicesRequest = React.useRef(0)
   const workspaceRequest = React.useRef(0)
+  const workspaceController = React.useRef<AbortController | null>(null)
+  const changingSession = React.useRef(false)
+  const [workspaceLoadError, setWorkspaceLoadError] = React.useState(false)
   const [alertEvents, setAlertEvents] = React.useState<AlertEventRecord[]>([])
   const [workspaces, setWorkspaces] = React.useState<WorkspaceSummary[]>([])
   const [newWsOpen, setNewWsOpen] = React.useState(false)
@@ -327,18 +358,24 @@ export function DashboardShell({
   const [hasSystemUpdate, setHasSystemUpdate] = React.useState(false)
 
   const fetchWorkspaceData = React.useCallback(async () => {
+    workspaceController.current?.abort()
+    const controller = new AbortController()
+    workspaceController.current = controller
+    const options = { cache: "no-store" as const, signal: controller.signal }
     const request = ++servicesRequest.current
     const wsReq = ++workspaceRequest.current
     const loadServices = async () => {
       try {
-        const res = await fetch("/api/upberth/services", { cache: "no-store" })
+        const res = await fetch("/api/upberth/services", options)
         if (!res.ok) throw new Error("Unable to load services")
         const data = (await res.json()) as { services: ManagedServiceRecord[] }
-        if (request !== servicesRequest.current) return
+        if (controller.signal.aborted || request !== servicesRequest.current)
+          return
         setServices(data.services)
         setServicesStatus("ready")
       } catch {
-        if (request === servicesRequest.current) setServicesStatus("error")
+        if (!controller.signal.aborted && request === servicesRequest.current)
+          setServicesStatus("error")
       }
     }
 
@@ -353,18 +390,19 @@ export function DashboardShell({
         wsRes,
         updatesRes,
       ] = await Promise.all([
-        fetch("/api/overview", { cache: "no-store" }),
-        fetch("/api/upberth/workspace/nodes", { cache: "no-store" }),
-        fetch("/api/upberth/projects", { cache: "no-store" }),
-        fetch("/api/upberth/applications", { cache: "no-store" }),
-        fetch("/api/upberth/deployments?limit=10", { cache: "no-store" }),
-        fetch("/api/upberth/alerts/events", { cache: "no-store" }),
-        fetch("/api/upberth/workspaces", { cache: "no-store" }),
-        fetch("/api/upberth/system/updates", { cache: "no-store" }),
+        fetch("/api/overview", options),
+        fetch("/api/upberth/workspace/nodes", options),
+        fetch("/api/upberth/projects", options),
+        fetch("/api/upberth/applications", options),
+        fetch("/api/upberth/deployments?limit=10", options),
+        fetch("/api/upberth/alerts/events", options),
+        fetch("/api/upberth/workspaces", options),
+        fetch("/api/upberth/system/updates", options),
         loadServices(),
       ])
 
-      if (wsReq !== workspaceRequest.current) return
+      if (controller.signal.aborted || wsReq !== workspaceRequest.current)
+        return
 
       const [
         ovData,
@@ -405,7 +443,13 @@ export function DashboardShell({
           : Promise.resolve(null),
       ])
 
-      if (wsReq !== workspaceRequest.current) return
+      if (controller.signal.aborted || wsReq !== workspaceRequest.current)
+        return
+      setWorkspaceLoadError(
+        [ovRes, nodesRes, projRes, appsRes, depsRes, alertsRes, wsRes].some(
+          (res) => !res.ok
+        )
+      )
 
       if (ovData) setOverview(ovData)
       if (nodesData) setNodes(nodesData.nodes)
@@ -421,46 +465,55 @@ export function DashboardShell({
         setHasSystemUpdate(
           Boolean(
             updatesData.update_available ||
-              (updatesData.outdated_agents ?? 0) > 0
+            (updatesData.outdated_agents ?? 0) > 0
           )
         )
       }
+    } catch {
+      if (!controller.signal.aborted && wsReq === workspaceRequest.current)
+        setWorkspaceLoadError(true)
     } finally {
-      if (wsReq === workspaceRequest.current) setWorkspaceStatus("ready")
+      if (!controller.signal.aborted && wsReq === workspaceRequest.current) {
+        setWorkspaceStatus("ready")
+        setRefreshing(false)
+      }
     }
   }, [])
 
   const loadWorkspaceData = React.useCallback(async () => {
     setRefreshing(true)
-    try {
-      await fetchWorkspaceData()
-    } catch {
-      toast.add({ type: "error", title: "Unable to refresh workspace" })
-    } finally {
-      setRefreshing(false)
-    }
+    await fetchWorkspaceData()
   }, [fetchWorkspaceData])
 
   React.useEffect(() => {
     if (!auth.user) return
     const timer = window.setTimeout(() => void loadWorkspaceData(), 0)
-    return () => window.clearTimeout(timer)
+    return () => {
+      window.clearTimeout(timer)
+      workspaceController.current?.abort()
+    }
   }, [auth.user, auth.workspace?.id, loadWorkspaceData])
 
   React.useEffect(() => {
     if (!auth.user || activeSection !== "applications") return
     if (typeof window === "undefined") return
     const params = new URLSearchParams(window.location.search)
-    if (params.get("create_project") === "1") {
-      window.history.replaceState({}, "", window.location.pathname)
-      const timer = window.setTimeout(() => setProjectOpen(true), 0)
-      return () => window.clearTimeout(timer)
-    }
-    if (params.get("create_app") !== "1") return
-    window.history.replaceState({}, "", window.location.pathname)
-    const timer = window.setTimeout(() => setAppOpen(true), 0)
+    const mode =
+      params.get("create_project") === "1"
+        ? "create_project"
+        : params.get("create_app") === "1"
+          ? "create_app"
+          : null
+    if (!mode) return
+    const timer = window.setTimeout(() => {
+      const url = new URL(window.location.href)
+      url.searchParams.delete(mode)
+      window.history.replaceState(null, "", url)
+      if (mode === "create_project") setProjectOpen(true)
+      else setAppOpen(true)
+    }, 0)
     return () => window.clearTimeout(timer)
-  }, [auth.user, activeSection])
+  }, [auth.user, activeSection, pathname])
 
   React.useEffect(() => {
     if (!workspaceId) return
@@ -492,7 +545,7 @@ export function DashboardShell({
         // Keep the legacy marker so it can sync the next time the workspace opens.
       })
     return () => controller.abort()
-  }, [auth.onboarding_completed, canCompleteOnboarding, workspaceId])
+  }, [auth.onboarding_completed, canCompleteOnboarding, setAuth, workspaceId])
 
   React.useEffect(() => {
     if (pathname !== "/onboarding") {
@@ -600,40 +653,44 @@ export function DashboardShell({
   }
 
   async function handleLogout() {
-    await fetch("/api/upberth/auth/logout", { method: "POST" })
-    servicesRequest.current++
-    workspaceRequest.current++
-    setServices([])
-    setServicesStatus("loading")
-    setWorkspaceStatus("loading")
-    setAuth({
-      initialized: true,
-      user: null,
-      workspace: null,
-      onboarding_completed: false,
-    })
+    if (changingSession.current) return
+    changingSession.current = true
+    try {
+      const response = await fetch("/api/upberth/auth/logout", {
+        method: "POST",
+      })
+      if (!response.ok) throw new Error("Sign-out failed")
+      setAuth({
+        initialized: true,
+        user: null,
+        workspace: null,
+        onboarding_completed: false,
+      })
+    } catch {
+      changingSession.current = false
+      toast.add({ type: "error", title: "Unable to sign out" })
+    }
   }
 
   async function handleSwitchWorkspace(workspaceId: string) {
-    const res = await fetch(`/api/upberth/workspaces/${workspaceId}/switch`, {
-      method: "POST",
-    })
-    if (res.ok) {
+    if (changingSession.current || workspaceId === auth.workspace?.id) return
+    changingSession.current = true
+    try {
+      const res = await fetch(`/api/upberth/workspaces/${workspaceId}/switch`, {
+        method: "POST",
+      })
+      if (!res.ok) throw new Error("Workspace switch failed")
       const nextAuth = (await res.json()) as AuthState
-      servicesRequest.current++
-      workspaceRequest.current++
-      setServices([])
-      setServicesStatus("loading")
-      setWorkspaceStatus("loading")
       setAuth(nextAuth)
-      if (pathname.startsWith("/applications/")) {
-        router.push("/applications")
+      if (routeProjectId || routeNodeId || routeServiceId) {
+        router.push(NAV_SECTION_HREFS[activeSection])
       }
       toast.add({
         type: "info",
         title: `Switched to ${nextAuth.workspace?.name ?? "workspace"}`,
       })
-    } else {
+    } catch {
+      changingSession.current = false
       toast.add({ type: "error", title: "Failed to switch workspace" })
     }
   }
@@ -765,13 +822,23 @@ export function DashboardShell({
         hasUpdate={hasSystemUpdate}
       />
 
-      <SidebarInset className={cn("min-w-0", activeSection === "applications" && selectedApp && "md:h-svh md:min-h-[36rem]")}>
+      <SidebarInset
+        className={cn(
+          "min-w-0",
+          activeSection === "applications" &&
+            selectedApp &&
+            "md:h-svh md:min-h-[36rem]"
+        )}
+      >
         <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-between gap-2 border-b bg-background px-4">
           <div className="flex min-w-0 items-center gap-2">
             <SidebarTrigger className="-ml-1" />
-            <Separator orientation="vertical" className="h-4 data-vertical:self-center" />
-            <Breadcrumb>
-              <BreadcrumbList>
+            <Separator
+              orientation="vertical"
+              className="h-4 data-vertical:self-center"
+            />
+            <Breadcrumb className="min-w-0">
+              <BreadcrumbList className="flex-nowrap overflow-hidden [&_[data-slot=breadcrumb-page]]:truncate [&_a]:truncate [&>li]:min-w-0">
                 <BreadcrumbItem className="hidden sm:inline-flex">
                   <BreadcrumbLink render={<Link href="/" />}>
                     {auth.workspace?.name ?? "Personal"}
@@ -781,7 +848,9 @@ export function DashboardShell({
                 {activeSection === "applications" && selectedProject ? (
                   <>
                     <BreadcrumbItem>
-                      <BreadcrumbLink render={<Link href="/applications" />}>
+                      <BreadcrumbLink
+                        render={<Link href={NAV_SECTION_HREFS.applications} />}
+                      >
                         {NAV_SECTION_LABELS.applications}
                       </BreadcrumbLink>
                     </BreadcrumbItem>
@@ -813,7 +882,9 @@ export function DashboardShell({
                 ) : activeSection === "nodes" && selectedNode ? (
                   <>
                     <BreadcrumbItem>
-                      <BreadcrumbLink render={<Link href="/nodes" />}>
+                      <BreadcrumbLink
+                        render={<Link href={NAV_SECTION_HREFS.nodes} />}
+                      >
                         {NAV_SECTION_LABELS.nodes}
                       </BreadcrumbLink>
                     </BreadcrumbItem>
@@ -837,14 +908,18 @@ export function DashboardShell({
                 ) : activeSection === "services" && selectedService ? (
                   <>
                     <BreadcrumbItem>
-                      <BreadcrumbLink render={<Link href="/services" />}>
+                      <BreadcrumbLink
+                        render={<Link href={NAV_SECTION_HREFS.services} />}
+                      >
                         {NAV_SECTION_LABELS.services}
                       </BreadcrumbLink>
                     </BreadcrumbItem>
                     <BreadcrumbSeparator />
                     <BreadcrumbItem>
                       <BreadcrumbLink
-                        render={<Link href={`/services/${selectedService.id}`} />}
+                        render={
+                          <Link href={`/services/${selectedService.id}`} />
+                        }
                       >
                         {selectedService.name}
                       </BreadcrumbLink>
@@ -859,7 +934,9 @@ export function DashboardShell({
                 ) : activeSection === "settings" ? (
                   <>
                     <BreadcrumbItem>
-                      <BreadcrumbLink render={<Link href="/settings" />}>
+                      <BreadcrumbLink
+                        render={<Link href={NAV_SECTION_HREFS.settings} />}
+                      >
                         {NAV_SECTION_LABELS.settings}
                       </BreadcrumbLink>
                     </BreadcrumbItem>
@@ -894,7 +971,10 @@ export function DashboardShell({
                     <StatusIndicator
                       status={databaseStatus.indicator}
                       label={databaseStatus.label}
-                      className={cn("transition-colors", databaseStatus.className)}
+                      className={cn(
+                        "transition-colors",
+                        databaseStatus.className
+                      )}
                     />
                   </span>
                 }
@@ -934,6 +1014,14 @@ export function DashboardShell({
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col gap-6 p-4 md:p-6">
+          {workspaceLoadError && (
+            <Alert>
+              <AlertTitle>Some workspace data could not be loaded</AlertTitle>
+              <AlertDescription>
+                Refresh the workspace to try again.
+              </AlertDescription>
+            </Alert>
+          )}
           {activeSection === "overview" && (
             <OverviewPanel
               nodes={nodes}
@@ -994,13 +1082,17 @@ export function DashboardShell({
                 setAppProjectId((cur) =>
                   cur === deletedId ? (nextId ?? "") : cur
                 )
-                router.push(nextId ? `/applications/${nextId}` : "/applications")
+                router.push(
+                  nextId ? `/applications/${nextId}` : "/applications"
+                )
               }}
               onAppDeleted={(deletedId) => {
                 const deleted = apps.find((a) => a.id === deletedId)
                 setApps((prev) => prev.filter((a) => a.id !== deletedId))
                 const projId = deleted?.project_id ?? selectedProjectId
-                router.push(projId ? `/applications/${projId}` : "/applications")
+                router.push(
+                  projId ? `/applications/${projId}` : "/applications"
+                )
               }}
               onRefreshApps={() => void fetchWorkspaceData()}
             />
@@ -1049,8 +1141,24 @@ export function DashboardShell({
                   <CardContent className="pt-4">
                     {workspaceStatus === "loading" && nodes.length === 0 ? (
                       <TableCardSkeleton
-                        headers={["Node", "Status", "Network", "Platform", "CPU", "Memory", "Uptime"]}
-                        columns={["text", "status", "mono", "mono", "short", "mono", "short"]}
+                        headers={[
+                          "Node",
+                          "Status",
+                          "Network",
+                          "Platform",
+                          "CPU",
+                          "Memory",
+                          "Uptime",
+                        ]}
+                        columns={[
+                          "text",
+                          "status",
+                          "mono",
+                          "mono",
+                          "short",
+                          "mono",
+                          "short",
+                        ]}
                         rows={2}
                         label="Loading nodes…"
                       />
@@ -1077,11 +1185,19 @@ export function DashboardShell({
                           <TableRow>
                             <TableHead>Node</TableHead>
                             <TableHead>Status</TableHead>
-                            <TableHead className="hidden md:table-cell">Network</TableHead>
-                            <TableHead className="hidden lg:table-cell">Platform</TableHead>
+                            <TableHead className="hidden md:table-cell">
+                              Network
+                            </TableHead>
+                            <TableHead className="hidden lg:table-cell">
+                              Platform
+                            </TableHead>
                             <TableHead>CPU</TableHead>
-                            <TableHead className="hidden sm:table-cell">Memory</TableHead>
-                            <TableHead className="hidden xl:table-cell">Uptime</TableHead>
+                            <TableHead className="hidden sm:table-cell">
+                              Memory
+                            </TableHead>
+                            <TableHead className="hidden xl:table-cell">
+                              Uptime
+                            </TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -1216,7 +1332,9 @@ export function DashboardShell({
             ))}
 
           {activeSection === "services" &&
-            (routeServiceId && servicesStatus === "loading" && !selectedService ? (
+            (routeServiceId &&
+            servicesStatus === "loading" &&
+            !selectedService ? (
               <Card role="status" aria-label="Loading service…">
                 <CardContent className="flex flex-col gap-4 pt-6">
                   <div className="flex items-center gap-3">
@@ -1229,7 +1347,8 @@ export function DashboardShell({
                   <Skeleton className="h-32 w-full" />
                 </CardContent>
               </Card>
-            ) : routeServiceId && (!selectedService || servicesStatus === "error") ? (
+            ) : routeServiceId &&
+              (!selectedService || servicesStatus === "error") ? (
               <Alert variant="destructive">
                 <AlertTitle>
                   {servicesStatus === "error"
@@ -1238,11 +1357,22 @@ export function DashboardShell({
                 </AlertTitle>
                 <AlertDescription>
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void loadWorkspaceData()}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={refreshing}
+                      onClick={() => void loadWorkspaceData()}
+                    >
                       {refreshing && <Spinner data-icon="inline-start" />}
                       Retry
                     </Button>
-                    <Button size="sm" variant="outline" render={<Link href="/services" />}>Back to services</Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      render={<Link href={NAV_SECTION_HREFS.services} />}
+                    >
+                      Back to services
+                    </Button>
                   </div>
                 </AlertDescription>
               </Alert>
@@ -1396,7 +1526,9 @@ export function DashboardShell({
         onOpenChange={setAppOpen}
         projects={projects}
         nodes={nodes}
-        defaultProjectId={appProjectId || selectedProjectId || projects[0]?.id || ""}
+        defaultProjectId={
+          appProjectId || selectedProjectId || projects[0]?.id || ""
+        }
         onCreated={(created) => {
           setApps((prev) => [created, ...prev])
           router.push(`/applications/${created.project_id}/${created.id}`)
