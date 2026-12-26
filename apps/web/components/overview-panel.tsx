@@ -19,7 +19,11 @@ import {
   ServerIcon,
 } from "lucide-react"
 
-import { KpiStripSkeleton, TableCardSkeleton } from "@/components/loading-states"
+import {
+  KpiStripSkeleton,
+  TableCardSkeleton,
+} from "@/components/loading-states"
+import { PageHeader } from "@/components/layout/page-header"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -201,163 +205,165 @@ export function OverviewPanel({
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <h1 className="font-heading text-lg font-semibold tracking-tight">
-            Workspace Overview
-          </h1>
-          <Separator orientation="vertical" className="h-4" />
+      <PageHeader
+        title="Workspace Overview"
+        status={
           <StatusIndicator
             status={clusterStatus.status}
             label={clusterStatus.label}
           />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant={hasProjects ? "outline" : "default"}
-            onClick={onOpenNewProject}
-          >
-            <FolderPlusIcon data-icon="inline-start" />
-            New Project
-          </Button>
-          <Button size="sm" variant="outline" onClick={onOpenEnrollNode}>
-            <ServerIcon data-icon="inline-start" />
-            Enroll Node
-          </Button>
-          {hasProjects && (
+        }
+        actions={
+          <>
             <Button
               size="sm"
-              className="order-first sm:order-none"
-              onClick={onOpenNewApp}
+              variant={hasProjects ? "outline" : "default"}
+              onClick={onOpenNewProject}
             >
-              <PlusIcon data-icon="inline-start" />
-              New Application
+              <FolderPlusIcon data-icon="inline-start" />
+              New Project
             </Button>
-          )}
-        </div>
-      </div>
+            <Button size="sm" variant="outline" onClick={onOpenEnrollNode}>
+              <ServerIcon data-icon="inline-start" />
+              Enroll Node
+            </Button>
+            {hasProjects && (
+              <Button
+                size="sm"
+                className="order-first sm:order-none"
+                onClick={onOpenNewApp}
+              >
+                <PlusIcon data-icon="inline-start" />
+                New Application
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {/* Unified 4-column KPI strip */}
       {workspaceLoading ? (
         <KpiStripSkeleton count={4} />
       ) : (
-      <section className="grid grid-cols-2 gap-px border bg-border lg:grid-cols-4">
-        <Link
-          href="/nodes"
-          className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
-        >
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Nodes</span>
-            <ServerIcon className="size-3.5" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <div className="font-heading text-2xl font-semibold tabular-nums">
-              {onlineNodes.length}
-              <span className="ml-1 font-sans text-xs font-normal text-muted-foreground">
-                / {nodes.length} online
+        <section className="grid grid-cols-2 gap-px border bg-border lg:grid-cols-4">
+          <Link
+            href="/nodes"
+            className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
+          >
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>Nodes</span>
+              <ServerIcon className="size-3.5" />
+            </div>
+            <div className="flex flex-col gap-1">
+              <div className="font-heading text-2xl font-semibold tabular-nums">
+                {onlineNodes.length}
+                <span className="ml-1 font-sans text-xs font-normal text-muted-foreground">
+                  / {nodes.length} online
+                </span>
+              </div>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {totalContainers} running container
+                {totalContainers === 1 ? "" : "s"}
               </span>
             </div>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {totalContainers} running container
-              {totalContainers === 1 ? "" : "s"}
-            </span>
-          </div>
-        </Link>
+          </Link>
 
-        <Link
-          href="/applications"
-          className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
-        >
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Applications</span>
-            <BoxIcon className="size-3.5" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <div className="font-heading text-2xl font-semibold tabular-nums">
-              {apps.length}
+          <Link
+            href="/applications"
+            className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
+          >
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>Applications</span>
+              <BoxIcon className="size-3.5" />
             </div>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {projects.length} project{projects.length === 1 ? "" : "s"}
-            </span>
-          </div>
-        </Link>
-
-        <Link
-          href="/services"
-          className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
-        >
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Services</span>
-            <DatabaseIcon className="size-3.5" />
-          </div>
-          <div className="flex flex-col gap-1">
-            {servicesStatus === "loading" ? (
-              <div className="flex flex-col gap-1.5" role="status" aria-label="Loading services…">
-                <Skeleton className="h-7 w-16" />
-                <Skeleton className="h-3.5 w-24" />
+            <div className="flex flex-col gap-1">
+              <div className="font-heading text-2xl font-semibold tabular-nums">
+                {apps.length}
               </div>
-            ) : (
-              <>
-                <div className="font-heading text-2xl font-semibold tabular-nums">
-                  {servicesStatus === "ready" ? runningServices : "—"}
-                  {servicesStatus === "ready" && (
-                    <span className="ml-1 font-sans text-xs font-normal text-muted-foreground">
-                      / {services.length}
-                    </span>
-                  )}
-                </div>
-                <span className="text-xs text-muted-foreground">
-                  {servicesStatus === "error"
-                    ? "services unavailable"
-                    : services.length === 0
-                      ? "none provisioned"
-                      : "managed instances"}
-                </span>
-              </>
-            )}
-          </div>
-        </Link>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {projects.length} project{projects.length === 1 ? "" : "s"}
+              </span>
+            </div>
+          </Link>
 
-        <Link
-          href="/observability"
-          className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
-        >
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Cluster Load</span>
-            <ActivityIcon className="size-3.5" />
-          </div>
-          <div className="flex flex-col gap-2">
-            {avgCpu !== null && memPercent !== null ? (
-              <>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-heading text-2xl font-semibold tabular-nums">
-                    {avgCpu.toFixed(1)}%
-                  </span>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    RAM {memPercent.toFixed(0)}%
-                  </span>
+          <Link
+            href="/services"
+            className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
+          >
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>Services</span>
+              <DatabaseIcon className="size-3.5" />
+            </div>
+            <div className="flex flex-col gap-1">
+              {servicesStatus === "loading" ? (
+                <div
+                  className="flex flex-col gap-1.5"
+                  role="status"
+                  aria-label="Loading services…"
+                >
+                  <Skeleton className="h-7 w-16" />
+                  <Skeleton className="h-3.5 w-24" />
                 </div>
-                <Progress
-                  value={Math.round(memPercent)}
-                  aria-label="Cluster memory utilization"
-                  className="gap-0"
-                />
-              </>
-            ) : (
-              <>
-                <div className="font-heading text-2xl font-semibold text-muted-foreground">
-                  N/A
-                </div>
-                <span className="text-xs text-muted-foreground">
-                  awaiting telemetry
-                </span>
-              </>
-            )}
-          </div>
-        </Link>
-      </section>
+              ) : (
+                <>
+                  <div className="font-heading text-2xl font-semibold tabular-nums">
+                    {servicesStatus === "ready" ? runningServices : "—"}
+                    {servicesStatus === "ready" && (
+                      <span className="ml-1 font-sans text-xs font-normal text-muted-foreground">
+                        / {services.length}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    {servicesStatus === "error"
+                      ? "services unavailable"
+                      : services.length === 0
+                        ? "none provisioned"
+                        : "managed instances"}
+                  </span>
+                </>
+              )}
+            </div>
+          </Link>
+
+          <Link
+            href="/observability"
+            className="flex flex-col justify-between gap-3 bg-card p-4 transition-colors hover:bg-muted/40"
+          >
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>Cluster Load</span>
+              <ActivityIcon className="size-3.5" />
+            </div>
+            <div className="flex flex-col gap-2">
+              {avgCpu !== null && memPercent !== null ? (
+                <>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-heading text-2xl font-semibold tabular-nums">
+                      {avgCpu.toFixed(1)}%
+                    </span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      RAM {memPercent.toFixed(0)}%
+                    </span>
+                  </div>
+                  <Progress
+                    value={Math.round(memPercent)}
+                    aria-label="Cluster memory utilization"
+                    className="gap-0"
+                  />
+                </>
+              ) : (
+                <>
+                  <div className="font-heading text-2xl font-semibold text-muted-foreground">
+                    N/A
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    awaiting telemetry
+                  </span>
+                </>
+              )}
+            </div>
+          </Link>
+        </section>
       )}
 
       {/* Main asymmetric operational workspace */}
@@ -410,8 +416,12 @@ export function OverviewPanel({
                     <TableRow>
                       <TableHead>Application</TableHead>
                       <TableHead>Status</TableHead>
-                      <TableHead className="hidden md:table-cell">Release</TableHead>
-                      <TableHead className="hidden sm:table-cell">Time</TableHead>
+                      <TableHead className="hidden md:table-cell">
+                        Release
+                      </TableHead>
+                      <TableHead className="hidden sm:table-cell">
+                        Time
+                      </TableHead>
                       <TableHead className="w-10" />
                     </TableRow>
                   </TableHeader>
@@ -528,7 +538,11 @@ export function OverviewPanel({
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               {workspaceLoading ? (
-                <div className="flex flex-col gap-2.5" role="status" aria-label="Loading nodes…">
+                <div
+                  className="flex flex-col gap-2.5"
+                  role="status"
+                  aria-label="Loading nodes…"
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex flex-col gap-1.5">
                       <Skeleton className="h-4 w-28" />
@@ -658,7 +672,11 @@ export function OverviewPanel({
             </CardHeader>
             <CardContent>
               {workspaceLoading || servicesStatus === "loading" ? (
-                <div className="flex flex-col gap-2.5" role="status" aria-label="Loading services…">
+                <div
+                  className="flex flex-col gap-2.5"
+                  role="status"
+                  aria-label="Loading services…"
+                >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Skeleton className="size-3.5 shrink-0" />
@@ -678,7 +696,9 @@ export function OverviewPanel({
               ) : servicesStatus === "error" ? (
                 <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>Unable to load services</span>
-                  <Button size="xs" variant="outline" onClick={onRetryServices}>Retry</Button>
+                  <Button size="xs" variant="outline" onClick={onRetryServices}>
+                    Retry
+                  </Button>
                 </div>
               ) : services.length === 0 ? (
                 <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">

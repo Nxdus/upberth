@@ -19,6 +19,7 @@ import { AppDetailPanel } from "@/components/app-detail-panel"
 import { AppTemplatesDialog } from "@/components/app-templates-dialog"
 import { ProjectEnvironmentsDialog } from "@/components/project-environments-dialog"
 import { StatusSkeleton, TableCardSkeleton } from "@/components/loading-states"
+import { PageHeader } from "@/components/layout/page-header"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -138,7 +139,11 @@ async function fetchContainerStats(
   appId: string,
   signal: AbortSignal,
   service?: string
-): Promise<{ cpu: number; memBytes: number | null; memLabel: string | null } | null> {
+): Promise<{
+  cpu: number
+  memBytes: number | null
+  memLabel: string | null
+} | null> {
   const query = service ? `?service=${encodeURIComponent(service)}` : ""
   const response = await fetch(
     `/api/upberth/applications/${appId}/container/stats${query}`,
@@ -175,7 +180,9 @@ async function fetchLatestDeploymentStatus(
   if (!response.ok) {
     return { status: "offline", statusLabel: "Stopped" }
   }
-  const deployments = (await response.json().catch(() => [])) as DeploymentRecord[]
+  const deployments = (await response
+    .json()
+    .catch(() => [])) as DeploymentRecord[]
   const latest = deployments[0]
   if (!latest) {
     return { status: "idle", statusLabel: "Not deployed" }
@@ -214,7 +221,9 @@ async function fetchAppTelemetry(
       { cache: "no-store", signal }
     )
     if (response.ok) {
-      const services = (await response.json().catch(() => [])) as ComposeServiceSummary[]
+      const services = (await response
+        .json()
+        .catch(() => [])) as ComposeServiceSummary[]
       const running = services.filter((s) => Boolean(s.container_id))
       if (running.length > 0) {
         const statsList = await Promise.all(
@@ -282,7 +291,10 @@ function useProjectAppTelemetry(apps: ApplicationRecord[], enabled: boolean) {
   >({})
 
   const appSignature = apps
-    .map((a) => `${a.id}:${a.node_id ?? ""}:${a.active_deployment_id ?? ""}:${a.build_strategy}`)
+    .map(
+      (a) =>
+        `${a.id}:${a.node_id ?? ""}:${a.active_deployment_id ?? ""}:${a.build_strategy}`
+    )
     .join("|")
 
   React.useEffect(() => {
@@ -513,46 +525,50 @@ export function ApplicationsWorkspace({
   }
 
   return (
-    <div className={cn("flex flex-col gap-5", selectedApp && "md:min-h-0 md:flex-1")}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-heading text-lg font-semibold tracking-tight">
-          Applications
-        </h1>
-
-        {projects.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" onClick={onOpenNewProject}>
-              <FolderPlusIcon data-icon="inline-start" />
-              New Project
-            </Button>
-            {selectedProject && (
+    <div
+      className={cn(
+        "flex flex-col gap-5",
+        selectedApp && "md:min-h-0 md:flex-1"
+      )}
+    >
+      <PageHeader
+        title="Projects"
+        actions={
+          projects.length > 0 ? (
+            <>
+              <Button size="sm" variant="outline" onClick={onOpenNewProject}>
+                <FolderPlusIcon data-icon="inline-start" />
+                New Project
+              </Button>
+              {selectedProject && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setEnvironmentsOpen(true)}
+                >
+                  <LayersIcon data-icon="inline-start" />
+                  Environments
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => setEnvironmentsOpen(true)}
+                onClick={() => setTemplatesOpen(true)}
               >
-                <LayersIcon data-icon="inline-start" />
-                Environments
+                <LayoutTemplateIcon data-icon="inline-start" />
+                Templates
               </Button>
-            )}
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setTemplatesOpen(true)}
-            >
-              <LayoutTemplateIcon data-icon="inline-start" />
-              Templates
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => onOpenNewApp(selectedProject?.id)}
-            >
-              <PlusIcon data-icon="inline-start" />
-              New Application
-            </Button>
-          </div>
-        )}
-      </div>
+              <Button
+                size="sm"
+                onClick={() => onOpenNewApp(selectedProject?.id)}
+              >
+                <PlusIcon data-icon="inline-start" />
+                New Application
+              </Button>
+            </>
+          ) : null
+        }
+      />
 
       <Separator />
 
@@ -570,7 +586,14 @@ export function ApplicationsWorkspace({
           <div className="flex min-w-0 flex-1 flex-col gap-4">
             <Skeleton className="h-5 w-32" />
             <TableCardSkeleton
-              headers={["Application", "Status", "Metrics", "Source", "Node", "Port"]}
+              headers={[
+                "Application",
+                "Status",
+                "Metrics",
+                "Source",
+                "Node",
+                "Port",
+              ]}
               columns={["text", "status", "mono", "mono", "text", "short"]}
               rows={3}
               label="Loading applications…"
@@ -603,7 +626,12 @@ export function ApplicationsWorkspace({
             selectedApp ? "md:min-h-0 md:flex-1" : "md:items-start"
           )}
         >
-          <aside className={cn("w-full shrink-0 md:w-60 md:border-r md:pr-4", selectedApp && "md:overflow-y-auto")}>
+          <aside
+            className={cn(
+              "w-full shrink-0 md:w-60 md:border-r md:pr-4",
+              selectedApp && "md:overflow-y-auto"
+            )}
+          >
             <div className="mb-2 flex items-center justify-between px-1">
               <span className="text-xs font-medium text-muted-foreground">
                 Projects ({projects.length})
@@ -629,8 +657,7 @@ export function ApplicationsWorkspace({
                 )
                 const isProjectSelected =
                   selectedProject?.id === project.id && !selectedApp
-                const isProjectActiveBranch =
-                  selectedProject?.id === project.id
+                const isProjectActiveBranch = selectedProject?.id === project.id
 
                 return (
                   <div key={project.id} className="flex flex-col gap-0.5">
@@ -792,7 +819,14 @@ export function ApplicationsWorkspace({
                       "Node",
                       "Port",
                     ]}
-                    columns={["text", "status", "mono", "mono", "text", "short"]}
+                    columns={[
+                      "text",
+                      "status",
+                      "mono",
+                      "mono",
+                      "text",
+                      "short",
+                    ]}
                     rows={3}
                     label="Loading applications…"
                   />
@@ -829,10 +863,18 @@ export function ApplicationsWorkspace({
                           <TableRow>
                             <TableHead>Application</TableHead>
                             <TableHead>Status</TableHead>
-                            <TableHead className="hidden lg:table-cell">Metrics</TableHead>
-                            <TableHead className="hidden md:table-cell">Source</TableHead>
-                            <TableHead className="hidden sm:table-cell">Node</TableHead>
-                            <TableHead className="hidden sm:table-cell">Port</TableHead>
+                            <TableHead className="hidden lg:table-cell">
+                              Metrics
+                            </TableHead>
+                            <TableHead className="hidden md:table-cell">
+                              Source
+                            </TableHead>
+                            <TableHead className="hidden sm:table-cell">
+                              Node
+                            </TableHead>
+                            <TableHead className="hidden sm:table-cell">
+                              Port
+                            </TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -861,11 +903,17 @@ export function ApplicationsWorkspace({
                                       >
                                         {app.name}
                                       </button>
-                                      {projectEnvs.length > 1 && envNameById.get(app.environment_id) && (
-                                        <Badge variant="outline" className="text-[10px]">
-                                          {envNameById.get(app.environment_id)}
-                                        </Badge>
-                                      )}
+                                      {projectEnvs.length > 1 &&
+                                        envNameById.get(app.environment_id) && (
+                                          <Badge
+                                            variant="outline"
+                                            className="text-[10px]"
+                                          >
+                                            {envNameById.get(
+                                              app.environment_id
+                                            )}
+                                          </Badge>
+                                        )}
                                     </div>
                                     <span className="truncate font-mono text-xs font-normal text-muted-foreground sm:hidden">
                                       :{app.container_port}

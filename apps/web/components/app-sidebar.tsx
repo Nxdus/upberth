@@ -58,11 +58,11 @@ export type NavSection =
 
 export const NAV_SECTION_LABELS: Record<NavSection, string> = {
   overview: "Overview",
-  applications: "Applications",
+  applications: "Projects",
   nodes: "Nodes",
   services: "Services",
   backups: "Backups",
-  observability: "Observability & Alerts",
+  observability: "Observability",
   settings: "Settings",
 }
 
@@ -75,6 +75,23 @@ export const NAV_SECTION_HREFS: Record<NavSection, string> = {
   observability: "/observability",
   settings: "/settings",
 }
+
+const NAV_GROUPS: { label?: string; sections: NavSection[] }[] = [
+  { sections: ["overview"] },
+  { label: "Workspace", sections: ["applications", "services"] },
+  { label: "Infrastructure", sections: ["nodes", "backups"] },
+  { label: "Monitoring", sections: ["observability"] },
+  { sections: ["settings"] },
+]
+const NAV_ICONS = {
+  overview: LayoutDashboardIcon,
+  applications: BoxIcon,
+  nodes: ServerIcon,
+  services: DatabaseIcon,
+  backups: HardDriveIcon,
+  observability: BellIcon,
+  settings: SettingsIcon,
+} satisfies Record<NavSection, typeof BoxIcon>
 
 function getInitials(value: string): string {
   const cleaned = value.trim()
@@ -203,115 +220,47 @@ export function AppSidebar({
       </SidebarHeader>
 
       <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupLabel>Platform</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={activeSection === "overview"}
-                  tooltip="Overview"
-                  render={<Link href={NAV_SECTION_HREFS.overview} />}
-                  onClick={closeMobileSidebar}
-                >
-                  <LayoutDashboardIcon />
-                  <span>Overview</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={activeSection === "applications"}
-                  tooltip="Applications"
-                  render={<Link href={NAV_SECTION_HREFS.applications} />}
-                  onClick={closeMobileSidebar}
-                >
-                  <BoxIcon />
-                  <span>Applications</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={activeSection === "nodes"}
-                  tooltip="Nodes"
-                  render={<Link href={NAV_SECTION_HREFS.nodes} />}
-                  onClick={closeMobileSidebar}
-                >
-                  <ServerIcon />
-                  <span>Nodes</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={activeSection === "services"}
-                  tooltip="Services"
-                  render={<Link href={NAV_SECTION_HREFS.services} />}
-                  onClick={closeMobileSidebar}
-                >
-                  <DatabaseIcon />
-                  <span>Services</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarGroup>
-          <SidebarGroupLabel>Operations</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={activeSection === "backups"}
-                  tooltip="Backups"
-                  render={<Link href={NAV_SECTION_HREFS.backups} />}
-                  onClick={closeMobileSidebar}
-                >
-                  <HardDriveIcon />
-                  <span>Backups</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={activeSection === "observability"}
-                  tooltip="Observability & Alerts"
-                  render={<Link href={NAV_SECTION_HREFS.observability} />}
-                  onClick={closeMobileSidebar}
-                >
-                  <BellIcon />
-                  <span>Observability</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarGroup>
-          <SidebarGroupLabel>Workspace</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={activeSection === "settings"}
-                  tooltip={hasUpdate ? "Settings (Update available)" : "Settings"}
-                  render={<Link href={NAV_SECTION_HREFS.settings} />}
-                  onClick={closeMobileSidebar}
-                >
-                  <SettingsIcon />
-                  <span>Settings</span>
-                  {hasUpdate && (
-                    <span className="ml-auto inline-flex items-center gap-1 bg-status-warning/15 px-1.5 py-0.5 text-xs font-medium text-status-warning group-data-[collapsible=icon]:hidden">
-                      Update
-                    </span>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        {NAV_GROUPS.map(({ label, sections }, index) => (
+          <SidebarGroup key={label ?? index}>
+            {label && <SidebarGroupLabel>{label}</SidebarGroupLabel>}
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {sections.map((section) => {
+                  const Icon = NAV_ICONS[section]
+                  const title = NAV_SECTION_LABELS[section]
+                  const showUpdate = section === "settings" && hasUpdate
+                  return (
+                    <SidebarMenuItem key={section}>
+                      <SidebarMenuButton
+                        isActive={activeSection === section}
+                        tooltip={
+                          showUpdate ? "Settings (Update available)" : title
+                        }
+                        render={
+                          <Link
+                            href={NAV_SECTION_HREFS[section]}
+                            aria-current={
+                              activeSection === section ? "page" : undefined
+                            }
+                          />
+                        }
+                        onClick={closeMobileSidebar}
+                      >
+                        <Icon aria-hidden="true" />
+                        <span>{title}</span>
+                        {showUpdate && (
+                          <span className="ml-auto bg-status-warning/15 px-1.5 py-0.5 text-xs font-medium text-status-warning group-data-[collapsible=icon]:hidden">
+                            Update
+                          </span>
+                        )}
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ))}
       </SidebarContent>
 
       <SidebarFooter>
