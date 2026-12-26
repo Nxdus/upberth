@@ -14,7 +14,6 @@ import {
 } from "lucide-react"
 
 import { AppDetailPanel } from "@/components/app-detail-panel"
-import { AppTemplatesDialog } from "@/components/app-templates-dialog"
 import { PageHeader } from "@/components/layout/page-header"
 import { StatusSkeleton, TableCardSkeleton } from "@/components/loading-states"
 import { ProjectEnvironmentsDialog } from "@/components/project-environments-dialog"
@@ -96,6 +95,7 @@ import type {
   ManagedServiceRecord,
   ProjectRecord,
 } from "@/lib/api-types"
+import { appTemplatesHref } from "@/lib/app-template-paths"
 import type { NodeSnapshot } from "@/lib/control-plane"
 
 interface ComposeServiceSummary {
@@ -472,7 +472,6 @@ export function ApplicationsWorkspace({
   const [deleteOpen, setDeleteOpen] = React.useState(false)
   const [deleteError, setDeleteError] = React.useState<string | null>(null)
   const [deleting, setDeleting] = React.useState(false)
-  const [templatesOpen, setTemplatesOpen] = React.useState(false)
   const [environmentsOpen, setEnvironmentsOpen] = React.useState(false)
   const search = useSearchParams()
   const [environmentData, setEnvironmentData] = React.useState<{
@@ -744,7 +743,7 @@ export function ApplicationsWorkspace({
                             <span>New Project</span>
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            onClick={() => setTemplatesOpen(true)}
+                            render={<Link href={appTemplatesHref()} />}
                           >
                             <LayoutTemplateIcon />
                             <span>Deploy from Template</span>
@@ -916,7 +915,7 @@ export function ApplicationsWorkspace({
                     <DropdownMenuContent align="end">
                       <DropdownMenuGroup>
                         <DropdownMenuItem
-                          onClick={() => setTemplatesOpen(true)}
+                          render={<Link href={appTemplatesHref(selectedProject.id)} />}
                         >
                           <LayoutTemplateIcon />
                           <span>Deploy from Template</span>
@@ -1366,18 +1365,6 @@ export function ApplicationsWorkspace({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <AppTemplatesDialog
-        open={templatesOpen}
-        onOpenChange={setTemplatesOpen}
-        projects={projects}
-        defaultProjectId={selectedProject?.id}
-        nodes={nodes}
-        onDeployed={(res) => {
-          onRefreshApps?.()
-          onSelectApp(res.application)
-        }}
-      />
 
       <ProjectEnvironmentsDialog
         open={environmentsOpen}

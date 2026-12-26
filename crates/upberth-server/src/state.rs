@@ -5,9 +5,9 @@ use serde::Serialize;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use upberth_protocol::{
     AgentHello, AgentUpdateResponse, AppTailscaleSidecarResponse, ContainerActionResponse,
-    DeployLogChunk, DockerPruneResponse, FanControlResponse, HostMetrics, NodeCapabilities,
-    ProxyControlResponse, ReconcileRoutesResult, ServerMessage, TailscaleControlResponse,
-    TailscaleStatus,
+    DeployLogChunk, DockerPruneResponse, FanControlResponse, HostContainerControlResponse,
+    HostContainersResponse, HostMetrics, NodeCapabilities, ProxyControlResponse,
+    ReconcileRoutesResult, ServerMessage, TailscaleControlResponse, TailscaleStatus,
 };
 use uuid::Uuid;
 
@@ -96,6 +96,9 @@ pub struct AppState {
     pub pending_tailscale_controls:
         Arc<RwLock<HashMap<Uuid, oneshot::Sender<TailscaleControlResponse>>>>,
     pub pending_sidecars: Arc<RwLock<HashMap<Uuid, oneshot::Sender<AppTailscaleSidecarResponse>>>>,
+    pub pending_host_containers: Arc<RwLock<HashMap<Uuid, oneshot::Sender<HostContainersResponse>>>>,
+    pub pending_host_container_controls:
+        Arc<RwLock<HashMap<Uuid, oneshot::Sender<HostContainerControlResponse>>>>,
     pub pending_agent_updates: Arc<RwLock<HashMap<Uuid, oneshot::Sender<AgentUpdateResponse>>>>,
     pub pending_reconciles: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ReconcileRoutesResult>>>>,
     pub route_reconcile_state: Arc<RwLock<HashMap<Uuid, RouteReconcileState>>>,
@@ -136,6 +139,8 @@ impl AppState {
             pending_fan_controls: Arc::new(RwLock::new(HashMap::new())),
             pending_tailscale_controls: Arc::new(RwLock::new(HashMap::new())),
             pending_sidecars: Arc::new(RwLock::new(HashMap::new())),
+            pending_host_containers: Arc::new(RwLock::new(HashMap::new())),
+            pending_host_container_controls: Arc::new(RwLock::new(HashMap::new())),
             pending_agent_updates: Arc::new(RwLock::new(HashMap::new())),
             pending_reconciles: Arc::new(RwLock::new(HashMap::new())),
             route_reconcile_state: Arc::new(RwLock::new(HashMap::new())),
@@ -405,6 +410,55 @@ impl AppState {
     pub async fn resolve_pending_sidecar(&self, resp: AppTailscaleSidecarResponse) {
         if let Some(tx) = self
             .pending_sidecars
+            .write()
+            .await
+            .remove(&resp.request_id)
+        {
+            let _ = tx.send(resp);
+        }
+    }
+
+    pub async fn register_pending_host_containers(
+        &self,
+        request_id: Uuid,
+    ) -> oneshot::Receiver<HostContainersResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_host_containers
+            .write()
+            .await
+            .insert(request_id, tx);
+        rx
+    }
+
+    pub async fn resolve_pending_host_containers(&self, resp: HostContainersResponse) {
+        if let Some(tx) = self
+            .pending_host_containers
+            .write()
+            .await
+            .remove(&resp.request_id)
+        {
+            let _ = tx.send(resp);
+        }
+    }
+
+    pub async fn register_pending_host_container_control(
+        &self,
+        request_id: Uuid,
+    ) -> oneshot::Receiver<HostContainerControlResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_host_container_controls
+            .write()
+            .await
+            .insert(request_id, tx);
+        rx
+    }
+
+    pub async fn resolve_pending_host_container_control(
+        &self,
+        resp: HostContainerControlResponse,
+    ) {
+        if let Some(tx) = self
+            .pending_host_container_controls
             .write()
             .await
             .remove(&resp.request_id)

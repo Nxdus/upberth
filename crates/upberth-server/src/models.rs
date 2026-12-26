@@ -111,6 +111,10 @@ pub struct ApplicationRecord {
     pub image: Option<String>,
     pub dockerfile_path: Option<String>,
     pub compose_path: Option<String>,
+    #[serde(default)]
+    pub inline_compose_yaml: Option<String>,
+    #[serde(default)]
+    pub inline_compose_files_json: Option<String>,
     pub healthcheck_path: Option<String>,
     pub container_port: u16,
     pub has_webhook_secret: bool,
@@ -181,6 +185,8 @@ pub struct ReleaseConfigSnapshot {
     pub image: Option<String>,
     pub dockerfile_path: Option<String>,
     pub compose_path: Option<String>,
+    #[serde(default)]
+    pub inline_compose_sha256: Option<String>,
     pub healthcheck_path: Option<String>,
     pub container_port: u16,
     pub domains: Vec<String>,

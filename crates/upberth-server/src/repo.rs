@@ -148,6 +148,8 @@ pub struct CreateApplicationInput {
     pub image: Option<String>,
     pub dockerfile_path: Option<String>,
     pub compose_path: Option<String>,
+    pub inline_compose_yaml: Option<String>,
+    pub inline_compose_files_json: Option<String>,
     pub healthcheck_path: Option<String>,
     pub container_port: u16,
     pub webhook_secret: Option<EncryptedSecret>,
@@ -1850,7 +1852,7 @@ impl Repository {
                     "SELECT a.id, a.workspace_id, e.project_id, a.environment_id, a.node_id,
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
                             a.github_connection_id, a.github_repo_full_name,
-                            a.image, a.dockerfile_path, a.compose_path, a.healthcheck_path,
+                            a.image, a.dockerfile_path, a.compose_path, a.inline_compose_yaml, a.inline_compose_files_json, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
                             a.active_deployment_id, a.memory_limit_mb, a.cpu_limit, a.pids_limit,
@@ -1894,7 +1896,7 @@ impl Repository {
                     "SELECT a.id, a.workspace_id, e.project_id, a.environment_id, a.node_id,
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
                             a.github_connection_id, a.github_repo_full_name,
-                            a.image, a.dockerfile_path, a.compose_path, a.healthcheck_path,
+                            a.image, a.dockerfile_path, a.compose_path, a.inline_compose_yaml, a.inline_compose_files_json, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
                             a.active_deployment_id, a.memory_limit_mb, a.cpu_limit, a.pids_limit,
@@ -1934,7 +1936,7 @@ impl Repository {
                     "SELECT a.id, a.workspace_id, e.project_id, a.environment_id, a.node_id,
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
                             a.github_connection_id, a.github_repo_full_name,
-                            a.image, a.dockerfile_path, a.compose_path, a.healthcheck_path,
+                            a.image, a.dockerfile_path, a.compose_path, a.inline_compose_yaml, a.inline_compose_files_json, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
                             a.webhook_secret_ciphertext, a.webhook_secret_nonce,
@@ -1983,9 +1985,9 @@ impl Repository {
                     "INSERT INTO applications (
                         workspace_id, environment_id, node_id, slug, name, build_strategy,
                         git_repository, git_branch, github_connection_id, github_repo_full_name,
-                        image, dockerfile_path, compose_path,
+                        image, dockerfile_path, compose_path, inline_compose_yaml, inline_compose_files_json,
                         healthcheck_path, container_port, webhook_secret_ciphertext, webhook_secret_nonce
-                     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
                      RETURNING id, created_at",
                 )
                 .bind(input.workspace_id)
@@ -2001,6 +2003,8 @@ impl Repository {
                 .bind(&input.image)
                 .bind(&input.dockerfile_path)
                 .bind(&input.compose_path)
+                .bind(&input.inline_compose_yaml)
+                .bind(&input.inline_compose_files_json)
                 .bind(&input.healthcheck_path)
                 .bind(i32::from(input.container_port))
                 .bind(ct)
@@ -2025,6 +2029,8 @@ impl Repository {
                     image: input.image,
                     dockerfile_path: input.dockerfile_path,
                     compose_path: input.compose_path,
+                    inline_compose_yaml: input.inline_compose_yaml,
+                    inline_compose_files_json: input.inline_compose_files_json,
                     healthcheck_path: input.healthcheck_path,
                     container_port: input.container_port,
                     has_webhook_secret: input.webhook_secret.is_some(),
@@ -2062,6 +2068,8 @@ impl Repository {
                     image: input.image,
                     dockerfile_path: input.dockerfile_path,
                     compose_path: input.compose_path,
+                    inline_compose_yaml: input.inline_compose_yaml,
+                    inline_compose_files_json: input.inline_compose_files_json,
                     healthcheck_path: input.healthcheck_path,
                     container_port: input.container_port,
                     has_webhook_secret: input.webhook_secret.is_some(),
@@ -4257,6 +4265,8 @@ fn row_to_application(r: sqlx::postgres::PgRow) -> ApplicationRecord {
         image: r.get("image"),
         dockerfile_path: r.get("dockerfile_path"),
         compose_path: r.get("compose_path"),
+        inline_compose_yaml: r.get("inline_compose_yaml"),
+        inline_compose_files_json: r.get("inline_compose_files_json"),
         healthcheck_path: r.get("healthcheck_path"),
         container_port: r.get::<i32, _>("container_port").clamp(1, 65535) as u16,
         has_webhook_secret: r.get("has_webhook_secret"),

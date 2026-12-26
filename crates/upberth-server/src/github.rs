@@ -1933,6 +1933,8 @@ mod tests {
                 image: None,
                 dockerfile_path: None,
                 compose_path: None,
+                inline_compose_yaml: None,
+                inline_compose_files_json: None,
                 healthcheck_path: None,
                 container_port: 3000,
                 webhook_secret: None,

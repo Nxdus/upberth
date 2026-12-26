@@ -556,7 +556,7 @@ export function DomainSetup({
         <CardContent className="gap-5">
           <fieldset disabled={saving} className="flex min-w-0 flex-col gap-5">
             <div className="flex flex-col gap-4">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(13rem,1.3fr)_minmax(0,1fr)]">
                 <Field>
                   <FieldLabel htmlFor="domain-base" className="min-h-5">
                     Apps domain
@@ -598,9 +598,12 @@ export function DomainSetup({
                 </Field>
 
                 <Field>
-                  <FieldLabel htmlFor="domain-panel" className="min-h-5">
+                  <FieldLabel
+                    htmlFor="domain-panel"
+                    className="min-h-5 flex-nowrap whitespace-nowrap"
+                  >
                     Upberth panel{" "}
-                    <Badge variant="outline" className="font-normal">
+                    <Badge variant="outline" className="shrink-0 font-normal">
                       Recommended
                     </Badge>
                   </FieldLabel>

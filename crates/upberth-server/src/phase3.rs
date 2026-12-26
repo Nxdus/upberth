@@ -35,7 +35,7 @@ fn err_json(status: StatusCode, msg: impl Into<String>) -> ApiErr {
     (status, Json(serde_json::json!({ "error": msg.into() })))
 }
 
-fn require_infrastructure_editor(role: &str) -> Result<(), ApiErr> {
+pub(crate) fn require_infrastructure_editor(role: &str) -> Result<(), ApiErr> {
     if crate::team_store::role_rank(role) < crate::team_store::role_rank("developer") {
         return Err(err_json(StatusCode::FORBIDDEN, "This action requires a developer role or higher"));
     }

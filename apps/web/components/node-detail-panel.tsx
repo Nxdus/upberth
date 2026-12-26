@@ -30,6 +30,7 @@ import {
   TableCardSkeleton,
 } from "@/components/loading-states"
 import { NodeCleanupPanel } from "@/components/node-cleanup-panel"
+import { NodeContainersPanel } from "@/components/node-containers-panel"
 import { NodeFanControlCard } from "@/components/node-fan-control-card"
 import { NodeMetricsGrid } from "@/components/node-metrics-chart"
 import { StatusIndicator } from "@/components/status-indicator"
@@ -88,6 +89,7 @@ import { cn } from "@/lib/utils"
 export type NodeDetailSection =
   | "general"
   | "resources"
+  | "containers"
   | "proxy"
   | "metrics"
   | "cleanup"
@@ -95,6 +97,7 @@ export type NodeDetailSection =
 export const NODE_SECTION_LABELS: Record<NodeDetailSection, string> = {
   general: "General",
   resources: "Resources",
+  containers: "Containers",
   proxy: "Proxy",
   metrics: "Metrics",
   cleanup: "Docker Cleanup",
@@ -103,6 +106,7 @@ export const NODE_SECTION_LABELS: Record<NodeDetailSection, string> = {
 const NODE_SECTIONS: NodeDetailSection[] = [
   "general",
   "resources",
+  "containers",
   "proxy",
   "metrics",
   "cleanup",
@@ -288,6 +292,7 @@ export function NodeDetailPanel({
   onSelectSection,
   onRefresh,
   refreshing,
+  canManage = true,
 }: {
   node: NodeSnapshot
   activeSection: NodeDetailSection
@@ -298,6 +303,7 @@ export function NodeDetailPanel({
   onSelectSection: (section: NodeDetailSection) => void
   onRefresh: () => void
   refreshing: boolean
+  canManage?: boolean
 }) {
   const [samples, setSamples] = React.useState<MetricSampleRecord[]>([])
   const [metricsStatus, setMetricsStatus] = React.useState<
@@ -1192,6 +1198,18 @@ export function NodeDetailPanel({
               )}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* HOST CONTAINERS SECTION */}
+        <TabsContent value="containers" className="flex flex-col gap-5">
+          <NodeContainersPanel
+            nodeId={node.node_id}
+            nodeOnline={isOnline}
+            canManage={canManage}
+            appsProjectMap={Object.fromEntries(
+              apps.map((a) => [a.id, a.project_id])
+            )}
+          />
         </TabsContent>
 
         {/* PROXY (CADDY) SECTION */}

@@ -5,6 +5,7 @@ pub mod compose;
 mod domains;
 mod env_detection;
 pub mod github;
+pub mod host_containers;
 pub mod mailer;
 pub mod models;
 pub mod mtls;
@@ -384,6 +385,14 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/nodes/{id}/prune",
             post(phase3::prune_node_docker),
+        )
+        .route(
+            "/api/v1/nodes/{id}/containers",
+            get(host_containers::list_node_containers),
+        )
+        .route(
+            "/api/v1/nodes/{id}/containers/action",
+            post(host_containers::control_node_containers),
         )
         .route(
             "/api/v1/nodes/{id}/cleanup-policy",

@@ -6,11 +6,9 @@ import {
   ArrowLeftIcon,
   BoxIcon,
   CopyIcon,
-  DatabaseIcon,
   EyeIcon,
   EyeOffIcon,
   HardDriveIcon,
-  LayersIcon,
   MoreHorizontalIcon,
   PlayIcon,
   PlusIcon,
@@ -22,8 +20,9 @@ import {
   Trash2Icon,
 } from "lucide-react"
 
+import { AppTemplateLogo } from "@/components/app-template-logo"
 import { ContainerLogsConsole } from "@/components/container-logs-console"
-import { formatServiceEngineLabel } from "@/components/services-panel"
+import { formatServiceEngineLabel } from "@/lib/managed-service-engines"
 import { StatusIndicator } from "@/components/status-indicator"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -99,7 +98,6 @@ import type {
   BackupPolicyRecord,
   BackupRunRecord,
   ContainerActionResponse,
-  ManagedServiceKind,
   ManagedServiceRecord,
   ServiceConnectionResponse,
 } from "@/lib/api-types"
@@ -121,18 +119,6 @@ const SERVICE_SECTIONS: ServiceDetailSection[] = [
   "credentials",
   "backups",
 ]
-
-function EngineIcon({
-  kind,
-  className,
-}: {
-  kind: ManagedServiceKind
-  className?: string
-}) {
-  if (kind === "postgres") return <DatabaseIcon className={className} />
-  if (kind === "redis") return <LayersIcon className={className} />
-  return <HardDriveIcon className={className} />
-}
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024 * 1024) {
@@ -541,10 +527,7 @@ export function ServiceDetailPanel({
               <CardHeader>
                 <CardDescription>Engine</CardDescription>
                 <CardAction>
-                  <EngineIcon
-                    kind={service.kind}
-                    className="size-4 text-muted-foreground"
-                  />
+                  <AppTemplateLogo templateId={service.kind} size="compact" />
                 </CardAction>
               </CardHeader>
               <CardContent className="gap-0.5">

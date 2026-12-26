@@ -1,0 +1,2220 @@
+[
+  {
+    "id": "uptime-kuma",
+    "name": "Uptime Kuma",
+    "category": "Monitoring",
+    "description": "Self-hosted uptime monitoring tool with status pages and alerts.",
+    "image": "louislam/uptime-kuma:1",
+    "container_port": 3001,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/louislam/uptime-kuma",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/app/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": []
+  },
+  {
+    "id": "pocketbase",
+    "name": "PocketBase",
+    "category": "Backend",
+    "description": "Open-source backend in 1 binary with SQLite, auth, realtime, and admin UI.",
+    "image": "ghcr.io/muchobien/pocketbase:latest",
+    "container_port": 8090,
+    "healthcheck_path": "/api/health",
+    "docs_url": "https://pocketbase.io/docs/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "pb-data",
+        "host_path": null,
+        "mount_path": "/pb_data",
+        "read_only": false
+      }
+    ],
+    "env_vars": []
+  },
+  {
+    "id": "n8n",
+    "name": "n8n",
+    "category": "Automation",
+    "description": "Fair-code workflow automation platform with 400+ integrations and AI nodes.",
+    "image": "docker.n8n.io/n8nio/n8n:latest",
+    "container_port": 5678,
+    "healthcheck_path": "/healthz",
+    "docs_url": "https://docs.n8n.io/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "n8n-data",
+        "host_path": null,
+        "mount_path": "/home/node/.n8n",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "GENERIC_TIMEZONE",
+        "default_value": "UTC",
+        "description": "Timezone used by cron/schedule nodes.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "N8N_SECURE_COOKIE",
+        "default_value": "false",
+        "description": "Set to true when served exclusively over HTTPS.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "N8N_ENCRYPTION_KEY",
+        "default_value": null,
+        "description": "Key used to encrypt stored credentials.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "vaultwarden",
+    "name": "Vaultwarden",
+    "category": "Security",
+    "description": "Lightweight Bitwarden-compatible password manager server written in Rust.",
+    "image": "vaultwarden/server:latest",
+    "container_port": 80,
+    "healthcheck_path": "/alive",
+    "docs_url": "https://github.com/dani-garcia/vaultwarden",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "vw-data",
+        "host_path": null,
+        "mount_path": "/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "SIGNUPS_ALLOWED",
+        "default_value": "true",
+        "description": "Disable after creating your initial account.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "ADMIN_TOKEN",
+        "default_value": null,
+        "description": "Protects the /admin settings panel.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "dozzle",
+    "name": "Dozzle",
+    "category": "Monitoring",
+    "description": "Real-time Docker container log viewer with minimal resource usage.",
+    "image": "amir20/dozzle:latest",
+    "container_port": 8080,
+    "healthcheck_path": "/healthcheck",
+    "docs_url": "https://dozzle.dev/",
+    "volumes": [
+      {
+        "kind": "bind",
+        "name": "docker-sock",
+        "host_path": "/var/run/docker.sock",
+        "mount_path": "/var/run/docker.sock",
+        "read_only": true
+      }
+    ],
+    "env_vars": []
+  },
+  {
+    "id": "gotify",
+    "name": "Gotify",
+    "category": "Notifications",
+    "description": "Simple self-hosted server for sending and receiving push notifications.",
+    "image": "gotify/server:latest",
+    "container_port": 80,
+    "healthcheck_path": "/health",
+    "docs_url": "https://gotify.net/docs/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "gotify-data",
+        "host_path": null,
+        "mount_path": "/app/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "GOTIFY_DEFAULTUSER_PASS",
+        "default_value": null,
+        "description": "Initial password for the default admin account.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "ntfy",
+    "name": "ntfy",
+    "category": "Notifications",
+    "description": "HTTP-based pub-sub notification service for phones and scripts.",
+    "image": "binwiederhier/ntfy:latest",
+    "container_port": 80,
+    "healthcheck_path": "/v1/health",
+    "docs_url": "https://docs.ntfy.sh/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "ntfy-cache",
+        "host_path": null,
+        "mount_path": "/var/cache/ntfy",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "NTFY_BASE_URL",
+        "default_value": "http://localhost",
+        "description": "Public URL used for attachment links.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "meilisearch",
+    "name": "Meilisearch",
+    "category": "Search",
+    "description": "Lightning-fast, typo-tolerant full-text search engine API.",
+    "image": "getmeili/meilisearch:v1.12",
+    "container_port": 7700,
+    "healthcheck_path": "/health",
+    "docs_url": "https://www.meilisearch.com/docs",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "meili-data",
+        "host_path": null,
+        "mount_path": "/meili_data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "MEILI_MASTER_KEY",
+        "default_value": null,
+        "description": "Master API key protecting search and indexing endpoints.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "cloudbeaver",
+    "name": "CloudBeaver",
+    "category": "Database Tools",
+    "description": "Web-based database client for browsing schemas and running SQL queries.",
+    "image": "dbeaver/cloudbeaver:latest",
+    "container_port": 8978,
+    "healthcheck_path": "/",
+    "docs_url": "https://dbeaver.com/docs/cloudbeaver/Getting-started/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "workspace",
+        "host_path": null,
+        "mount_path": "/opt/cloudbeaver/workspace",
+        "read_only": false
+      }
+    ],
+    "env_vars": []
+  },
+  {
+    "id": "code-server",
+    "name": "code-server",
+    "category": "Developer Tools",
+    "description": "Run VS Code in your browser with a persistent workspace and extensions.",
+    "image": "lscr.io/linuxserver/code-server:latest",
+    "container_port": 8443,
+    "healthcheck_path": "/healthz",
+    "docs_url": "https://docs.linuxserver.io/images/docker-code-server/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "config",
+        "host_path": null,
+        "mount_path": "/config",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "PASSWORD",
+        "default_value": null,
+        "description": "Password for the browser editor.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "dokuwiki",
+    "name": "DokuWiki",
+    "category": "Documentation",
+    "description": "File-based wiki for team documentation and knowledge bases.",
+    "image": "dokuwiki/dokuwiki:stable",
+    "container_port": 8080,
+    "healthcheck_path": "/",
+    "docs_url": "https://hub.docker.com/r/dokuwiki/dokuwiki",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "storage",
+        "host_path": null,
+        "mount_path": "/storage",
+        "read_only": false
+      }
+    ],
+    "env_vars": []
+  },
+  {
+    "id": "excalidraw",
+    "name": "Excalidraw",
+    "category": "Productivity",
+    "description": "Draw and export diagrams and sketches from a browser-based whiteboard.",
+    "image": "excalidraw/excalidraw:latest",
+    "container_port": 80,
+    "healthcheck_path": "/",
+    "docs_url": "https://docs.excalidraw.com/docs/introduction/development",
+    "volumes": [],
+    "env_vars": []
+  },
+  {
+    "id": "forgejo",
+    "name": "Forgejo",
+    "category": "Developer Tools",
+    "description": "Host Git repositories over HTTPS with pull requests, issues, and code review.",
+    "image": "data.forgejo.org/forgejo/forgejo:14",
+    "container_port": 3000,
+    "healthcheck_path": "/",
+    "docs_url": "https://forgejo.org/docs/v14.0/admin/installation/docker/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "FORGEJO__database__DB_TYPE",
+        "default_value": "sqlite3",
+        "description": "Database engine used by Forgejo.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "FORGEJO__server__DISABLE_SSH",
+        "default_value": "true",
+        "description": "Hide SSH clone URLs because only the web port is routed.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "FORGEJO__service__DISABLE_REGISTRATION",
+        "default_value": "true",
+        "description": "Require administrators to create new user accounts.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "FORGEJO__server__ROOT_URL",
+        "default_value": null,
+        "description": "Public HTTPS URL used in clone links and notifications.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "freshrss",
+    "name": "FreshRSS",
+    "category": "Productivity",
+    "description": "Read and organize RSS and Atom feeds in a self-hosted reader.",
+    "image": "freshrss/freshrss:latest",
+    "container_port": 80,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/FreshRSS/FreshRSS/tree/edge/Docker",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/var/www/FreshRSS/data",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "extensions",
+        "host_path": null,
+        "mount_path": "/var/www/FreshRSS/extensions",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "CRON_MIN",
+        "default_value": "3,33",
+        "description": "Minutes past each hour when subscriptions refresh automatically.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "gotenberg",
+    "name": "Gotenberg",
+    "category": "Backend",
+    "description": "Convert web pages, HTML, and office documents to PDF over an HTTP API.",
+    "image": "gotenberg/gotenberg:8",
+    "container_port": 3000,
+    "healthcheck_path": "/health",
+    "docs_url": "https://gotenberg.dev/docs/8.x/configuration",
+    "volumes": [],
+    "env_vars": [
+      {
+        "key": "API_ENABLE_BASIC_AUTH",
+        "default_value": "true",
+        "description": "Require HTTP Basic authentication for conversion requests.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "GOTENBERG_API_BASIC_AUTH_USERNAME",
+        "default_value": "gotenberg",
+        "description": "Username for HTTP Basic authentication.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "GOTENBERG_API_BASIC_AUTH_PASSWORD",
+        "default_value": null,
+        "description": "Password for HTTP Basic authentication.",
+        "is_secret": true,
+        "auto_generate": true
+      },
+      {
+        "key": "CHROMIUM_DENY_PRIVATE_IPS",
+        "default_value": "true",
+        "description": "Block browser navigation and subresource requests to private addresses.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "API_DOWNLOAD_FROM_DENY_PRIVATE_IPS",
+        "default_value": "true",
+        "description": "Block input downloads from private addresses.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "WEBHOOK_DENY_PRIVATE_IPS",
+        "default_value": "true",
+        "description": "Block webhook callbacks to private addresses.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "grafana",
+    "name": "Grafana",
+    "category": "Monitoring",
+    "description": "Build dashboards and alerts from metrics, logs, and other data sources.",
+    "image": "grafana/grafana:latest",
+    "container_port": 3000,
+    "healthcheck_path": "/api/health",
+    "docs_url": "https://grafana.com/docs/grafana/latest/setup-grafana/installation/docker/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/var/lib/grafana",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "GF_SECURITY_ADMIN_PASSWORD",
+        "default_value": null,
+        "description": "Initial password for the admin account.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "it-tools",
+    "name": "IT-Tools",
+    "category": "Developer Tools",
+    "description": "Format JSON, convert data, and use everyday developer utilities in your browser.",
+    "image": "corentinth/it-tools:latest",
+    "container_port": 80,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/CorentinTh/it-tools",
+    "volumes": [],
+    "env_vars": []
+  },
+  {
+    "id": "jellyfin",
+    "name": "Jellyfin",
+    "category": "Media",
+    "description": "Stream your own movies, shows, and music. Add a volume for your media library.",
+    "image": "jellyfin/jellyfin:latest",
+    "container_port": 8096,
+    "healthcheck_path": "/health",
+    "docs_url": "https://jellyfin.org/docs/general/installation/container/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "config",
+        "host_path": null,
+        "mount_path": "/config",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "cache",
+        "host_path": null,
+        "mount_path": "/cache",
+        "read_only": false
+      }
+    ],
+    "env_vars": []
+  },
+  {
+    "id": "linkding",
+    "name": "linkding",
+    "category": "Productivity",
+    "description": "Save, tag, search, and share bookmarks from a self-hosted library.",
+    "image": "sissbruecker/linkding:latest",
+    "container_port": 9090,
+    "healthcheck_path": "/",
+    "docs_url": "https://linkding.link/installation/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/etc/linkding/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "LD_SUPERUSER_NAME",
+        "default_value": "admin",
+        "description": "Username for the initial administrator.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "LD_SUPERUSER_PASSWORD",
+        "default_value": null,
+        "description": "Password for the initial administrator.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "memos",
+    "name": "Memos",
+    "category": "Productivity",
+    "description": "Capture and organize Markdown notes in a self-hosted workspace.",
+    "image": "neosmemo/memos:stable",
+    "container_port": 5230,
+    "healthcheck_path": "/",
+    "docs_url": "https://usememos.com/docs/getting-started",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/var/opt/memos",
+        "read_only": false
+      }
+    ],
+    "env_vars": []
+  },
+  {
+    "id": "nocodb",
+    "name": "NocoDB",
+    "category": "Database Tools",
+    "description": "Build spreadsheet-style databases with forms, views, and an API.",
+    "image": "nocodb/nocodb:latest",
+    "container_port": 8080,
+    "healthcheck_path": "/api/v1/health",
+    "docs_url": "https://nocodb.com/docs/self-hosting/environment-variables",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/usr/app/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "NC_ADMIN_EMAIL",
+        "default_value": "admin@example.com",
+        "description": "Email used to sign in as the administrator.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "NC_ADMIN_PASSWORD",
+        "default_value": null,
+        "description": "Password for the administrator.",
+        "is_secret": true,
+        "auto_generate": true
+      },
+      {
+        "key": "NC_AUTH_JWT_SECRET",
+        "default_value": null,
+        "description": "Signing secret for authentication tokens.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "omni-tools",
+    "name": "Omni-Tools",
+    "category": "Productivity",
+    "description": "Edit images, resize videos, and transform text or spreadsheets in your browser.",
+    "image": "iib0011/omni-tools:latest",
+    "container_port": 80,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/iib0011/omni-tools",
+    "volumes": [],
+    "env_vars": []
+  },
+  {
+    "id": "open-webui",
+    "name": "Open WebUI",
+    "category": "AI",
+    "description": "Chat interface for models served by Ollama or an OpenAI-compatible provider.",
+    "image": "ghcr.io/open-webui/open-webui:main",
+    "container_port": 8080,
+    "healthcheck_path": "/health",
+    "docs_url": "https://docs.openwebui.com/getting-started/quick-start/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/app/backend/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "WEBUI_ADMIN_EMAIL",
+        "default_value": "admin@example.com",
+        "description": "Email used to sign in as the initial administrator.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "WEBUI_ADMIN_PASSWORD",
+        "default_value": null,
+        "description": "Password for the initial administrator.",
+        "is_secret": true,
+        "auto_generate": true
+      },
+      {
+        "key": "WEBUI_SECRET_KEY",
+        "default_value": null,
+        "description": "Signing and encryption key for authentication and stored credentials.",
+        "is_secret": true,
+        "auto_generate": true
+      },
+      {
+        "key": "EMBEDDING_MODEL_AUTO_UPDATE",
+        "default_value": "false",
+        "description": "Use the image's cached embedding model without checking for updates on startup.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "OLLAMA_BASE_URL",
+        "default_value": null,
+        "description": "URL of an existing Ollama server, if you use Ollama.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "pairdrop",
+    "name": "PairDrop",
+    "category": "File Sharing",
+    "description": "Send files and text between devices from a browser without creating an account.",
+    "image": "lscr.io/linuxserver/pairdrop:latest",
+    "container_port": 3000,
+    "healthcheck_path": "/",
+    "docs_url": "https://docs.linuxserver.io/images/docker-pairdrop/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "config",
+        "host_path": null,
+        "mount_path": "/config",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "WS_FALLBACK",
+        "default_value": "false",
+        "description": "Enable server-relayed transfers when a peer-to-peer connection fails.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "privatebin",
+    "name": "PrivateBin",
+    "category": "Security",
+    "description": "Share text through expiring links with encryption performed in the browser.",
+    "image": "privatebin/nginx-fpm-alpine:stable",
+    "container_port": 8080,
+    "healthcheck_path": "/",
+    "docs_url": "https://hub.docker.com/r/privatebin/nginx-fpm-alpine",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/srv/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": []
+  },
+  {
+    "id": "qdrant",
+    "name": "Qdrant",
+    "category": "Search",
+    "description": "Store and search vector embeddings through a REST API and web dashboard.",
+    "image": "qdrant/qdrant:latest",
+    "container_port": 6333,
+    "healthcheck_path": "/healthz",
+    "docs_url": "https://qdrant.tech/documentation/quickstart/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "storage",
+        "host_path": null,
+        "mount_path": "/qdrant/storage",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "snapshots",
+        "host_path": null,
+        "mount_path": "/qdrant/snapshots",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "QDRANT__SERVICE__API_KEY",
+        "default_value": null,
+        "description": "API key protecting vector collections and data.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "stirling-pdf",
+    "name": "Stirling PDF",
+    "category": "Documentation",
+    "description": "Merge, split, compress, and convert PDF files in a web interface.",
+    "image": "stirlingtools/stirling-pdf:latest",
+    "container_port": 8080,
+    "healthcheck_path": "/api/v1/info/status",
+    "docs_url": "https://docs.stirlingpdf.com/Server/Install/Docker/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "configs",
+        "host_path": null,
+        "mount_path": "/configs",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "storage",
+        "host_path": null,
+        "mount_path": "/storage",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "custom-files",
+        "host_path": null,
+        "mount_path": "/customFiles",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "pipeline",
+        "host_path": null,
+        "mount_path": "/pipeline",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "SECURITY_ENABLELOGIN",
+        "default_value": "true",
+        "description": "Require users to sign in before processing documents.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "SECURITY_INITIALLOGIN_USERNAME",
+        "default_value": "admin",
+        "description": "Username for the initial administrator.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "SECURITY_INITIALLOGIN_PASSWORD",
+        "default_value": null,
+        "description": "Password for the initial administrator.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "wallos",
+    "name": "Wallos",
+    "category": "Finance",
+    "description": "Track subscriptions, recurring expenses, and upcoming renewals.",
+    "image": "bellamy/wallos:latest",
+    "container_port": 80,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/ellite/Wallos",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "db",
+        "host_path": null,
+        "mount_path": "/var/www/html/db",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "logos",
+        "host_path": null,
+        "mount_path": "/var/www/html/images/uploads/logos",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "TZ",
+        "default_value": "UTC",
+        "description": "Timezone used for renewal reminders.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "actualbudget",
+    "name": "Actual Budget",
+    "category": "Finance",
+    "description": "Local-first personal finance and envelope budgeting app.",
+    "image": "actualbudget/actual-server:26.11.0",
+    "container_port": 5006,
+    "healthcheck_path": "/",
+    "docs_url": "https://actualbudget.org/docs/install/docker",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "ACTUAL_LOGIN_METHOD",
+        "default_value": "password",
+        "description": "Authentication method used to sign in.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "audiobookshelf",
+    "name": "Audiobookshelf",
+    "category": "Media",
+    "description": "Self-hosted audiobook, ebook, and podcast streaming server.",
+    "image": "ghcr.io/advplyr/audiobookshelf:2.37.2",
+    "container_port": 80,
+    "healthcheck_path": "/ping",
+    "docs_url": "https://www.audiobookshelf.org/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "config",
+        "host_path": null,
+        "mount_path": "/config",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "metadata",
+        "host_path": null,
+        "mount_path": "/metadata",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "audiobooks",
+        "host_path": null,
+        "mount_path": "/audiobooks",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "podcasts",
+        "host_path": null,
+        "mount_path": "/podcasts",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "TZ",
+        "default_value": "UTC",
+        "description": "Timezone used for podcast schedules and logs.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "backrest",
+    "name": "Backrest",
+    "category": "Backup",
+    "description": "Web UI and scheduler for restic backups to local or S3 storage.",
+    "image": "ghcr.io/garethgeorge/backrest:v1.14.1-alpine",
+    "container_port": 9898,
+    "healthcheck_path": "/",
+    "docs_url": "https://garethgeorge.github.io/backrest/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/data",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "config",
+        "host_path": null,
+        "mount_path": "/config",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "cache",
+        "host_path": null,
+        "mount_path": "/cache",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "repos",
+        "host_path": null,
+        "mount_path": "/repos",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "TZ",
+        "default_value": "UTC",
+        "description": "Timezone used for scheduled backup plans.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "bento-pdf",
+    "name": "BentoPDF",
+    "category": "Documentation",
+    "description": "Privacy-first browser-based PDF editor, converter, and merger.",
+    "image": "ghcr.io/alam00000/bentopdf:v2.8.11",
+    "container_port": 8080,
+    "healthcheck_path": "/",
+    "docs_url": "https://bentopdf.com/docs",
+    "volumes": [],
+    "env_vars": []
+  },
+  {
+    "id": "calibre-web",
+    "name": "Calibre-Web",
+    "category": "Media",
+    "description": "Clean web interface for browsing, reading, and downloading eBooks.",
+    "image": "lscr.io/linuxserver/calibre-web:0.6.27",
+    "container_port": 8083,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/linuxserver/docker-calibre-web",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "config",
+        "host_path": null,
+        "mount_path": "/config",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "books",
+        "host_path": null,
+        "mount_path": "/books",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "PUID",
+        "default_value": "1000",
+        "description": "User ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "PGID",
+        "default_value": "1000",
+        "description": "Group ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "TZ",
+        "default_value": "UTC",
+        "description": "Container timezone.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "convertx",
+    "name": "ConvertX",
+    "category": "Productivity",
+    "description": "Self-hosted online file converter supporting images, docs, audio, and video.",
+    "image": "ghcr.io/c4illin/convertx:v0.20.0",
+    "container_port": 3000,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/C4illin/ConvertX",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/app/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "ACCOUNT_REGISTRATION",
+        "default_value": "false",
+        "description": "Allow new users to self-register.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "HTTP_ALLOWED",
+        "default_value": "true",
+        "description": "Allow sessions over HTTP behind a reverse proxy.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "AUTO_DELETE_EVERY_N_HOURS",
+        "default_value": "24",
+        "description": "Automatically remove converted files after this many hours.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "JWT_SECRET",
+        "default_value": null,
+        "description": "Signing secret for user authentication tokens.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "cyberchef",
+    "name": "CyberChef",
+    "category": "Security",
+    "description": "The Cyber Swiss Army Knife for encoding, encryption, and data analysis.",
+    "image": "ghcr.io/gchq/cyberchef:11.5.0",
+    "container_port": 8080,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/gchq/CyberChef",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/app/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": []
+  },
+  {
+    "id": "dashy",
+    "name": "Dashy",
+    "category": "Productivity",
+    "description": "Customizable self-hosted dashboard for organizing your apps and links.",
+    "image": "lissy93/dashy:4.9.18",
+    "container_port": 8080,
+    "healthcheck_path": "/",
+    "docs_url": "https://dashy.to/docs",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "user-data",
+        "host_path": null,
+        "mount_path": "/app/user-data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "PUID",
+        "default_value": "1000",
+        "description": "User ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "PGID",
+        "default_value": "1000",
+        "description": "Group ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "TZ",
+        "default_value": "UTC",
+        "description": "Container timezone.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "duplicati",
+    "name": "Duplicati",
+    "category": "Backup",
+    "description": "Encrypted incremental backup client with a web-based scheduler.",
+    "image": "lscr.io/linuxserver/duplicati:v2.4.1.0_stable_2026-10-29-ls318",
+    "container_port": 8200,
+    "healthcheck_path": "/",
+    "docs_url": "https://duplicati.readthedocs.io",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "config",
+        "host_path": null,
+        "mount_path": "/config",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "backups",
+        "host_path": null,
+        "mount_path": "/backups",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "PUID",
+        "default_value": "1000",
+        "description": "User ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "PGID",
+        "default_value": "1000",
+        "description": "Group ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "TZ",
+        "default_value": "UTC",
+        "description": "Container timezone.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "SETTINGS_ENCRYPTION_KEY",
+        "default_value": null,
+        "description": "Key used to encrypt stored backup configuration.",
+        "is_secret": true,
+        "auto_generate": true
+      },
+      {
+        "key": "DUPLICATI__WEBSERVICE_PASSWORD",
+        "default_value": null,
+        "description": "Password for signing in to the Duplicati web UI.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "grocy",
+    "name": "Grocy",
+    "category": "Productivity",
+    "description": "Web-based groceries, pantry, chores, and household management app.",
+    "image": "lscr.io/linuxserver/grocy:4.7.1",
+    "container_port": 80,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/grocy/grocy",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "config",
+        "host_path": null,
+        "mount_path": "/config",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "PUID",
+        "default_value": "1000",
+        "description": "User ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "PGID",
+        "default_value": "1000",
+        "description": "Group ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "TZ",
+        "default_value": "UTC",
+        "description": "Container timezone.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "healthchecks",
+    "name": "Healthchecks",
+    "category": "Monitoring",
+    "description": "Cron job and scheduled task monitoring with HTTP pings and alerts.",
+    "image": "healthchecks/healthchecks:v5.0.3",
+    "container_port": 8000,
+    "healthcheck_path": "/",
+    "docs_url": "https://healthchecks.io/docs",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "DB",
+        "default_value": "sqlite",
+        "description": "Database backend engine.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "DB_NAME",
+        "default_value": "/data/hc.sqlite",
+        "description": "Path to the SQLite database file.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "ALLOWED_HOSTS",
+        "default_value": "*",
+        "description": "Allowed HTTP Host headers.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "REGISTRATION_OPEN",
+        "default_value": "True",
+        "description": "Disable after creating your initial account.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "DEBUG",
+        "default_value": "False",
+        "description": "Django debug mode.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "SECRET_KEY",
+        "default_value": null,
+        "description": "Cryptographic signing key for sessions and tokens.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "heimdall",
+    "name": "Heimdall",
+    "category": "Productivity",
+    "description": "Lightweight application dashboard and homelab start page.",
+    "image": "lscr.io/linuxserver/heimdall:2.8.4",
+    "container_port": 80,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/linuxserver/Heimdall",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "config",
+        "host_path": null,
+        "mount_path": "/config",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "PUID",
+        "default_value": "1000",
+        "description": "User ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "PGID",
+        "default_value": "1000",
+        "description": "Group ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "TZ",
+        "default_value": "UTC",
+        "description": "Container timezone.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "homebox",
+    "name": "Homebox",
+    "category": "Productivity",
+    "description": "Fast inventory and organization system built for home and office items.",
+    "image": "ghcr.io/sysadminsmedia/homebox:0.27.1",
+    "container_port": 7745,
+    "healthcheck_path": "/api/v1/status",
+    "docs_url": "https://github.com/sysadminsmedia/homebox",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "HBOX_OPTIONS_ALLOW_REGISTRATION",
+        "default_value": "false",
+        "description": "Allow new users to register accounts.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "HBOX_LOG_LEVEL",
+        "default_value": "info",
+        "description": "Server log verbosity.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "HBOX_WEB_MAX_UPLOAD_SIZE",
+        "default_value": "10",
+        "description": "Maximum attachment upload size in MB.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "librespeed",
+    "name": "LibreSpeed",
+    "category": "Monitoring",
+    "description": "Lightweight self-hosted HTML5 internet speed test.",
+    "image": "ghcr.io/librespeed/speedtest:6.3.1",
+    "container_port": 82,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/librespeed/speedtest",
+    "volumes": [],
+    "env_vars": [
+      {
+        "key": "MODE",
+        "default_value": "standalone",
+        "description": "Operating mode for the speed test server.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "TELEMETRY",
+        "default_value": "false",
+        "description": "Enable or disable result telemetry storage.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "DISTANCE",
+        "default_value": "km",
+        "description": "Distance unit shown in UI.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "WEBPORT",
+        "default_value": "82",
+        "description": "HTTP listen port inside container.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "metube",
+    "name": "MeTube",
+    "category": "Media",
+    "description": "Web GUI for yt-dlp to download videos and playlists.",
+    "image": "ghcr.io/alexta69/metube:2026.11.14",
+    "container_port": 8081,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/alexta69/metube",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "downloads",
+        "host_path": null,
+        "mount_path": "/downloads",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "UID",
+        "default_value": "1000",
+        "description": "User ID for downloaded files.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "GID",
+        "default_value": "1000",
+        "description": "Group ID for downloaded files.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "navidrome",
+    "name": "Navidrome",
+    "category": "Media",
+    "description": "Self-hosted music streaming server compatible with Subsonic clients.",
+    "image": "deluan/navidrome:0.64.2",
+    "container_port": 4533,
+    "healthcheck_path": "/ping",
+    "docs_url": "https://www.navidrome.org/docs/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/data",
+        "read_only": false
+      },
+      {
+        "kind": "volume",
+        "name": "music",
+        "host_path": null,
+        "mount_path": "/music",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "ND_SCANSCHEDULE",
+        "default_value": "1h",
+        "description": "How often Navidrome scans the music library.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "ND_LOGLEVEL",
+        "default_value": "info",
+        "description": "Server log verbosity.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "ND_SESSIONTIMEOUT",
+        "default_value": "24h",
+        "description": "Browser session timeout duration.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "ND_ENABLEINSIGHTSCOLLECTOR",
+        "default_value": "false",
+        "description": "Enable or disable anonymous usage insights.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "readeck",
+    "name": "Readeck",
+    "category": "Productivity",
+    "description": "Save readable copies of web articles, bookmarks, and highlights.",
+    "image": "codeberg.org/readeck/readeck:0.23.5",
+    "container_port": 8000,
+    "healthcheck_path": "/",
+    "docs_url": "https://readeck.org/en/docs/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/readeck",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "READECK_USE_X_FORWARDED",
+        "default_value": "true",
+        "description": "Trust X-Forwarded-* headers from the reverse proxy.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "silverbullet",
+    "name": "SilverBullet",
+    "category": "Documentation",
+    "description": "Programmable Markdown knowledge base and personal wiki in the browser.",
+    "image": "ghcr.io/silverbulletmd/silverbullet:v2",
+    "container_port": 3000,
+    "healthcheck_path": "/",
+    "docs_url": "https://v2.silverbullet.md/Install/Configuration",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "space",
+        "host_path": null,
+        "mount_path": "/space",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "SB_USER",
+        "default_value": null,
+        "description": "Optional authentication credentials in user:password format.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "slash",
+    "name": "Slash",
+    "category": "Productivity",
+    "description": "Open-source bookmark manager and short link hub.",
+    "image": "yourselfhosted/slash:0.5.3",
+    "container_port": 5231,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/yourselfhosted/slash",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/var/opt/slash",
+        "read_only": false
+      }
+    ],
+    "env_vars": []
+  },
+  {
+    "id": "triliumnext",
+    "name": "TriliumNext",
+    "category": "Documentation",
+    "description": "Hierarchical note-taking application for personal knowledge bases.",
+    "image": "ghcr.io/triliumnext/trilium:v0.107.0",
+    "container_port": 8080,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/TriliumNext/Trilium",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/home/node/trilium-data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "TZ",
+        "default_value": "UTC",
+        "description": "Container timezone.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "web-check",
+    "name": "Web-Check",
+    "category": "Monitoring",
+    "description": "All-in-one OSINT and website diagnostic tool for DNS, SSL, and headers.",
+    "image": "lissy93/web-check:2.4.2",
+    "container_port": 3000,
+    "healthcheck_path": "/",
+    "docs_url": "https://github.com/lissy93/web-check",
+    "volumes": [],
+    "env_vars": []
+  },
+  {
+    "id": "umami",
+    "name": "Umami",
+    "category": "Analytics",
+    "description": "Privacy-focused web analytics platform backed by PostgreSQL.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 3000,
+    "healthcheck_path": "/api/heartbeat",
+    "docs_url": "https://umami.is/docs",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "umami",
+      "primary_port": 3000,
+      "requires_domain": false,
+      "services": [
+        "umami",
+        "postgresql"
+      ],
+      "files": [],
+      "yaml": "services:\n  umami:\n    image: ghcr.io/umami-software/umami:3.5.0\n    restart: unless-stopped\n    environment:\n      - DATABASE_URL=postgres://umami:{{SECRET:POSTGRES_PASSWORD}}@postgresql:5432/umami\n      - DATABASE_TYPE=postgres\n      - APP_SECRET={{SECRET:APP_SECRET}}\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:3000/api/heartbeat\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  postgresql:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    volumes:\n      - umami-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=umami\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=umami\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U umami -d umami\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  umami-postgres-data:\n"
+    }
+  },
+  {
+    "id": "ghost",
+    "name": "Ghost",
+    "category": "CMS",
+    "description": "Modern publishing platform and CMS backed by MySQL.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 2368,
+    "healthcheck_path": "/",
+    "docs_url": "https://ghost.org/docs/",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "ghost",
+      "primary_port": 2368,
+      "requires_domain": true,
+      "services": [
+        "ghost",
+        "mysql"
+      ],
+      "files": [],
+      "yaml": "services:\n  ghost:\n    image: ghost:6\n    restart: unless-stopped\n    volumes:\n      - ghost-content-data:/var/lib/ghost/content\n    environment:\n      - url={{URL:APP}}\n      - database__client=mysql\n      - database__connection__host=mysql\n      - database__connection__user=ghost\n      - database__connection__password={{SECRET:MYSQL_PASSWORD}}\n      - database__connection__database=ghost\n    depends_on:\n      mysql:\n        condition: service_healthy\n\n  mysql:\n    image: mysql:8.0\n    restart: unless-stopped\n    volumes:\n      - ghost-mysql-data:/var/lib/mysql\n    environment:\n      - MYSQL_USER=ghost\n      - MYSQL_PASSWORD={{SECRET:MYSQL_PASSWORD}}\n      - MYSQL_DATABASE=ghost\n      - MYSQL_ROOT_PASSWORD={{SECRET:MYSQL_ROOT_PASSWORD}}\n    healthcheck:\n      test: [\"CMD\", \"mysqladmin\", \"ping\", \"-h\", \"127.0.0.1\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  ghost-content-data:\n  ghost-mysql-data:\n"
+    }
+  },
+  {
+    "id": "bookstack",
+    "name": "BookStack",
+    "category": "Documentation",
+    "description": "Structured self-hosted wiki and knowledge base backed by MariaDB.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 80,
+    "healthcheck_path": "/",
+    "docs_url": "https://www.bookstackapp.com/docs/",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "bookstack",
+      "primary_port": 80,
+      "requires_domain": true,
+      "services": [
+        "bookstack",
+        "mariadb"
+      ],
+      "files": [],
+      "yaml": "services:\n  bookstack:\n    image: lscr.io/linuxserver/bookstack:26.09.3\n    restart: unless-stopped\n    environment:\n      - APP_URL={{URL:APP}}\n      - APP_KEY={{LARAVEL_KEY:APP_KEY}}\n      - PUID=1000\n      - PGID=1000\n      - TZ=UTC\n      - DB_HOST=mariadb\n      - DB_PORT=3306\n      - DB_USERNAME=bookstack\n      - DB_PASSWORD={{SECRET:MYSQL_PASSWORD}}\n      - DB_DATABASE=bookstack\n    volumes:\n      - bookstack-data:/config\n    healthcheck:\n      test: [\"CMD-SHELL\", \"curl -f http://127.0.0.1:80/\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n    depends_on:\n      mariadb:\n        condition: service_healthy\n\n  mariadb:\n    image: lscr.io/linuxserver/mariadb:11.8.9\n    restart: unless-stopped\n    environment:\n      - PUID=1000\n      - PGID=1000\n      - TZ=UTC\n      - MYSQL_ROOT_PASSWORD={{SECRET:MYSQL_ROOT_PASSWORD}}\n      - MYSQL_DATABASE=bookstack\n      - MYSQL_USER=bookstack\n      - MYSQL_PASSWORD={{SECRET:MYSQL_PASSWORD}}\n    volumes:\n      - bookstack-mariadb-data:/config\n    healthcheck:\n      test: [\"CMD-SHELL\", \"mariadb-admin ping -h 127.0.0.1 --silent\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  bookstack-data:\n  bookstack-mariadb-data:\n"
+    }
+  },
+  {
+    "id": "wordpress",
+    "name": "WordPress",
+    "category": "CMS",
+    "description": "Popular website and blogging CMS pre-wired with MariaDB.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 80,
+    "healthcheck_path": "/",
+    "docs_url": "https://wordpress.org/documentation/",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "wordpress",
+      "primary_port": 80,
+      "requires_domain": false,
+      "services": [
+        "wordpress",
+        "mariadb"
+      ],
+      "files": [],
+      "yaml": "services:\n  wordpress:\n    image: wordpress:7.1.4\n    restart: unless-stopped\n    volumes:\n      - wordpress-files:/var/www/html\n    environment:\n      - WORDPRESS_DB_HOST=mariadb\n      - WORDPRESS_DB_USER=wordpress\n      - WORDPRESS_DB_PASSWORD={{SECRET:DB_PASSWORD}}\n      - WORDPRESS_DB_NAME=wordpress\n    depends_on:\n      mariadb:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  mariadb:\n    image: mariadb:11\n    restart: unless-stopped\n    volumes:\n      - wordpress-mariadb-data:/var/lib/mysql\n    environment:\n      - MYSQL_ROOT_PASSWORD={{SECRET:DB_ROOT_PASSWORD}}\n      - MYSQL_DATABASE=wordpress\n      - MYSQL_USER=wordpress\n      - MYSQL_PASSWORD={{SECRET:DB_PASSWORD}}\n    healthcheck:\n      test: [\"CMD\", \"healthcheck.sh\", \"--connect\", \"--innodb_initialized\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  wordpress-files:\n  wordpress-mariadb-data:\n"
+    }
+  },
+  {
+    "id": "wikijs",
+    "name": "Wiki.js",
+    "category": "Documentation",
+    "description": "Extensible collaborative wiki software backed by PostgreSQL 18.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 3000,
+    "healthcheck_path": "/",
+    "docs_url": "https://docs.js.wiki/",
+    "volumes": [],
+    "env_vars": [
+      {
+        "key": "ADMIN_EMAIL",
+        "default_value": "admin@example.com",
+        "description": "Email used for the initial administrator account.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ],
+    "compose": {
+      "primary_service": "wikijs",
+      "primary_port": 3000,
+      "requires_domain": false,
+      "services": [
+        "wikijs",
+        "postgres"
+      ],
+      "files": [],
+      "yaml": "services:\n  wikijs:\n    image: ghcr.io/requarks/wiki:3\n    restart: unless-stopped\n    depends_on:\n      postgres:\n        condition: service_healthy\n    environment:\n      - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}\n      - ADMIN_PASS={{SECRET:ADMIN_PASS}}\n      - DB_HOST=postgres\n      - DB_PORT=5432\n      - DB_USER=wikijs\n      - DB_PASS={{SECRET:POSTGRES_PASSWORD}}\n      - DB_NAME=wiki\n    healthcheck:\n      test: [\"CMD-SHELL\", \"curl --fail http://localhost:3000 || exit 1\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n      start_period: 30s\n\n  postgres:\n    image: postgres:18-alpine\n    restart: unless-stopped\n    environment:\n      - POSTGRES_DB=wiki\n      - POSTGRES_USER=wikijs\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U wikijs -d wiki\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n    volumes:\n      - wikijs-postgres-data:/var/lib/postgresql\n\nvolumes:\n  wikijs-postgres-data:\n"
+    }
+  },
+  {
+    "id": "docuseal",
+    "name": "DocuSeal",
+    "category": "Productivity",
+    "description": "Open-source document signing platform backed by PostgreSQL 18.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 3000,
+    "healthcheck_path": "/",
+    "docs_url": "https://www.docuseal.co/docs",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "docuseal",
+      "primary_port": 3000,
+      "requires_domain": true,
+      "services": [
+        "docuseal",
+        "postgresql"
+      ],
+      "files": [],
+      "yaml": "services:\n  docuseal:\n    image: docuseal/docuseal:3.3.6\n    restart: unless-stopped\n    environment:\n      - HOST={{FQDN:APP}}\n      - DATABASE_URL=postgresql://docuseal:{{SECRET:POSTGRES_PASSWORD}}@postgresql:5432/docuseal\n    volumes:\n      - docuseal-data:/data\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-q\", \"--spider\", \"http://127.0.0.1:3000\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  postgresql:\n    image: postgres:18-alpine\n    restart: unless-stopped\n    volumes:\n      - docuseal-postgres-data:/var/lib/postgresql\n    environment:\n      - POSTGRES_USER=docuseal\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=docuseal\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U docuseal -d docuseal\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  docuseal-data:\n  docuseal-postgres-data:\n"
+    }
+  },
+  {
+    "id": "fider",
+    "name": "Fider",
+    "category": "Productivity",
+    "description": "Open-source user feedback and product roadmap portal backed by PostgreSQL.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 3000,
+    "healthcheck_path": "/",
+    "docs_url": "https://fider.io/docs/",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "fider",
+      "primary_port": 3000,
+      "requires_domain": true,
+      "services": [
+        "fider",
+        "database"
+      ],
+      "files": [],
+      "yaml": "services:\n  fider:\n    image: getfider/fider:v0.40.0\n    restart: unless-stopped\n    depends_on:\n      database:\n        condition: service_healthy\n    environment:\n      - BASE_URL={{URL:APP}}\n      - DATABASE_URL=postgres://fider:{{SECRET:POSTGRES_PASSWORD}}@database:5432/fider?sslmode=disable\n      - JWT_SECRET={{SECRET:JWT_SECRET}}\n      - EMAIL_NOREPLY=noreply@{{FQDN:APP}}\n    healthcheck:\n      test: [\"CMD\", \"/app/fider\", \"ping\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  database:\n    image: postgres:17\n    restart: unless-stopped\n    volumes:\n      - fider-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=fider\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=fider\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U fider -d fider\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  fider-postgres-data:\n"
+    }
+  },
+  {
+    "id": "paperless",
+    "name": "Paperless-ngx",
+    "category": "Documentation",
+    "description": "Document management system with OCR and full-text search backed by Valkey.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 8000,
+    "healthcheck_path": "/",
+    "docs_url": "https://docs.paperless-ngx.com/configuration/",
+    "volumes": [],
+    "env_vars": [
+      {
+        "key": "PAPERLESS_ADMIN_USER",
+        "default_value": "admin",
+        "description": "Username for the initial administrator account.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ],
+    "compose": {
+      "primary_service": "paperless",
+      "primary_port": 8000,
+      "requires_domain": true,
+      "services": [
+        "paperless",
+        "redis"
+      ],
+      "files": [],
+      "yaml": "services:\n  redis:\n    image: valkey/valkey:9-alpine\n    restart: unless-stopped\n    volumes:\n      - paperless-redis:/data\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"ping\"]\n      timeout: 10s\n      retries: 5\n\n  paperless:\n    image: paperlessngx/paperless-ngx:3.4.2\n    restart: unless-stopped\n    depends_on:\n      redis:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-fs\", \"-S\", \"--max-time\", \"2\", \"http://localhost:8000\"]\n      interval: 30s\n      timeout: 10s\n      retries: 5\n    volumes:\n      - paperless-data:/usr/src/paperless/data\n      - paperless-media:/usr/src/paperless/media\n      - paperless-export:/usr/src/paperless/export\n      - paperless-consume:/usr/src/paperless/consume\n    environment:\n      - PAPERLESS_URL={{URL:APP}}\n      - PAPERLESS_ADMIN_USER=${PAPERLESS_ADMIN_USER:-admin}\n      - PAPERLESS_ADMIN_PASSWORD={{SECRET:PAPERLESS_ADMIN_PASSWORD}}\n      - PAPERLESS_REDIS=redis://redis:6379\n      - PAPERLESS_SECRET_KEY={{SECRET:PAPERLESS_SECRET_KEY}}\n\nvolumes:\n  paperless-redis:\n  paperless-data:\n  paperless-media:\n  paperless-export:\n  paperless-consume:\n"
+    }
+  },
+  {
+    "id": "linkwarden",
+    "name": "Linkwarden",
+    "category": "Productivity",
+    "description": "Collaborative bookmark archiver with PostgreSQL and Meilisearch.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 3000,
+    "healthcheck_path": "/",
+    "docs_url": "https://docs.linkwarden.app/self-hosting/setup",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "linkwarden",
+      "primary_port": 3000,
+      "requires_domain": true,
+      "services": [
+        "linkwarden",
+        "postgresql",
+        "meilisearch"
+      ],
+      "files": [],
+      "yaml": "services:\n  linkwarden:\n    image: ghcr.io/linkwarden/linkwarden:v2.17.0\n    restart: unless-stopped\n    environment:\n      - NEXTAUTH_URL={{URL:APP}}/api/v1/auth\n      - NEXTAUTH_SECRET={{SECRET:NEXTAUTH_SECRET}}\n      - MEILI_MASTER_KEY={{SECRET:MEILI_MASTER_KEY}}\n      - DATABASE_URL=postgresql://linkwarden:{{SECRET:POSTGRES_PASSWORD}}@postgresql:5432/linkwarden\n    volumes:\n      - linkwarden-data:/data/data\n    depends_on:\n      postgresql:\n        condition: service_healthy\n      meilisearch:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:3000\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  postgresql:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    volumes:\n      - linkwarden-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=linkwarden\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=linkwarden\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U linkwarden -d linkwarden\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\n  meilisearch:\n    image: getmeili/meilisearch:v1.13.3\n    restart: unless-stopped\n    environment:\n      - MEILI_MASTER_KEY={{SECRET:MEILI_MASTER_KEY}}\n    volumes:\n      - linkwarden-meilisearch-data:/meili_data\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:7700/health\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  linkwarden-data:\n  linkwarden-postgres-data:\n  linkwarden-meilisearch-data:\n"
+    }
+  },
+  {
+    "id": "listmonk",
+    "name": "Listmonk",
+    "category": "Email",
+    "description": "Self-hosted newsletter and mailing list manager backed by PostgreSQL 18.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 9000,
+    "healthcheck_path": "/",
+    "docs_url": "https://listmonk.app/docs/",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "listmonk",
+      "primary_port": 9000,
+      "requires_domain": false,
+      "services": [
+        "listmonk",
+        "listmonk-init",
+        "postgres"
+      ],
+      "files": [],
+      "yaml": "services:\n  listmonk:\n    image: listmonk/listmonk:v6.2.0\n    restart: unless-stopped\n    environment:\n      - LISTMONK_app__address=0.0.0.0:9000\n      - LISTMONK_db__host=postgres\n      - LISTMONK_db__database=listmonk\n      - LISTMONK_db__user=listmonk\n      - LISTMONK_db__password={{SECRET:POSTGRES_PASSWORD}}\n      - LISTMONK_db__port=5432\n      - TZ=UTC\n    volumes:\n      - listmonk-uploads:/listmonk/uploads\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-q\", \"--spider\", \"http://127.0.0.1:9000\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n    depends_on:\n      postgres:\n        condition: service_healthy\n      listmonk-init:\n        condition: service_completed_successfully\n\n  listmonk-init:\n    image: listmonk/listmonk:v6.2.0\n    command: \"./listmonk --install --yes --idempotent\"\n    restart: \"no\"\n    depends_on:\n      postgres:\n        condition: service_healthy\n    environment:\n      - LISTMONK_db__host=postgres\n      - LISTMONK_db__database=listmonk\n      - LISTMONK_db__user=listmonk\n      - LISTMONK_db__password={{SECRET:POSTGRES_PASSWORD}}\n      - LISTMONK_db__port=5432\n\n  postgres:\n    image: postgres:18-alpine\n    restart: unless-stopped\n    environment:\n      - POSTGRES_DB=listmonk\n      - POSTGRES_USER=listmonk\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n    volumes:\n      - listmonk-postgres-data:/var/lib/postgresql\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U listmonk -d listmonk\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  listmonk-uploads:\n  listmonk-postgres-data:\n"
+    }
+  },
+  {
+    "id": "pocket-id",
+    "name": "Pocket ID",
+    "category": "Authentication",
+    "description": "Simple and secure OIDC provider using passkeys for authentication.",
+    "kind": "prebuilt_image",
+    "image": "ghcr.io/pocket-id/pocket-id:v2.19",
+    "container_port": 1411,
+    "healthcheck_path": "/",
+    "docs_url": "https://pocket-id.org/docs/setup/installation",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/app/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "APP_URL",
+        "default_value": null,
+        "description": "Public HTTPS URL of this Pocket ID instance.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "TRUST_PROXY",
+        "default_value": "true",
+        "description": "Trust proxy headers from Caddy.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "ENCRYPTION_KEY",
+        "default_value": null,
+        "description": "Key used to encrypt sensitive database fields.",
+        "is_secret": true,
+        "auto_generate": true
+      },
+      {
+        "key": "PUID",
+        "default_value": "1000",
+        "description": "User ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "PGID",
+        "default_value": "1000",
+        "description": "Group ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "flowise",
+    "name": "Flowise",
+    "category": "AI",
+    "description": "Low-code visual builder for LLM orchestration flows, RAG, and AI agents.",
+    "kind": "prebuilt_image",
+    "image": "flowiseai/flowise:3.1.3",
+    "container_port": 3001,
+    "healthcheck_path": "/",
+    "docs_url": "https://docs.flowiseai.com/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/home/node",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "PORT",
+        "default_value": "3001",
+        "description": "HTTP listen port inside the container.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "DISABLE_FLOWISE_TELEMETRY",
+        "default_value": "true",
+        "description": "Disable anonymous usage telemetry.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "FLOWISE_USERNAME",
+        "default_value": "admin",
+        "description": "Username for signing in to Flowise.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "FLOWISE_PASSWORD",
+        "default_value": null,
+        "description": "Password for signing in to Flowise.",
+        "is_secret": true,
+        "auto_generate": true
+      }
+    ]
+  },
+  {
+    "id": "goatcounter",
+    "name": "GoatCounter",
+    "category": "Analytics",
+    "description": "Lightweight, privacy-friendly web analytics powered by SQLite.",
+    "kind": "prebuilt_image",
+    "image": "arp242/goatcounter:2.7",
+    "container_port": 8080,
+    "healthcheck_path": "/status",
+    "docs_url": "https://www.goatcounter.com/help",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/home/goatcounter/goatcounter-data",
+        "read_only": false
+      }
+    ],
+    "env_vars": []
+  },
+  {
+    "id": "mealie",
+    "name": "Mealie",
+    "category": "Productivity",
+    "description": "Self-hosted recipe manager, shopping list, and meal planner.",
+    "kind": "prebuilt_image",
+    "image": "ghcr.io/mealie-recipes/mealie:v3.31.0",
+    "container_port": 9000,
+    "healthcheck_path": "/",
+    "docs_url": "https://docs.mealie.io/",
+    "volumes": [
+      {
+        "kind": "volume",
+        "name": "data",
+        "host_path": null,
+        "mount_path": "/app/data",
+        "read_only": false
+      }
+    ],
+    "env_vars": [
+      {
+        "key": "ALLOW_SIGNUP",
+        "default_value": "true",
+        "description": "Disable after creating your initial account.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "PUID",
+        "default_value": "1000",
+        "description": "User ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "PGID",
+        "default_value": "1000",
+        "description": "Group ID for file permissions.",
+        "is_secret": false,
+        "auto_generate": false
+      },
+      {
+        "key": "TZ",
+        "default_value": "UTC",
+        "description": "Container timezone.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ]
+  },
+  {
+    "id": "metabase",
+    "name": "Metabase",
+    "category": "Analytics",
+    "description": "Business intelligence dashboards and SQL analytics backed by PostgreSQL.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 3000,
+    "healthcheck_path": "/api/health",
+    "docs_url": "https://www.metabase.com/docs/latest/",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "metabase",
+      "primary_port": 3000,
+      "requires_domain": false,
+      "services": [
+        "metabase",
+        "postgresql"
+      ],
+      "files": [],
+      "yaml": "services:\n  metabase:\n    image: metabase/metabase:v0.65.4.4\n    restart: unless-stopped\n    environment:\n      - MB_DB_TYPE=postgres\n      - MB_DB_HOST=postgresql\n      - MB_DB_PORT=5432\n      - MB_DB_DBNAME=metabase\n      - MB_DB_USER=metabase\n      - MB_DB_PASS={{SECRET:POSTGRES_PASSWORD}}\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD-SHELL\", \"curl --fail -I http://127.0.0.1:3000/api/health || exit 1\"]\n      interval: 10s\n      timeout: 20s\n      retries: 10\n\n  postgresql:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    volumes:\n      - metabase-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=metabase\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=metabase\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U metabase -d metabase\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  metabase-postgres-data:\n"
+    }
+  },
+  {
+    "id": "n8n-postgres",
+    "name": "n8n (PostgreSQL)",
+    "category": "Automation",
+    "description": "Production n8n workflow automation with external task runners and PostgreSQL.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 5678,
+    "healthcheck_path": "/healthz",
+    "docs_url": "https://docs.n8n.io/",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "n8n",
+      "primary_port": 5678,
+      "requires_domain": true,
+      "services": [
+        "n8n",
+        "task-runners",
+        "postgresql"
+      ],
+      "files": [],
+      "yaml": "services:\n  n8n:\n    image: n8nio/n8n:2.47.7\n    restart: unless-stopped\n    environment:\n      - N8N_EDITOR_BASE_URL={{URL:APP}}\n      - WEBHOOK_URL={{URL:APP}}\n      - N8N_HOST={{FQDN:APP}}\n      - N8N_PROTOCOL=https\n      - GENERIC_TIMEZONE=UTC\n      - TZ=UTC\n      - DB_TYPE=postgresdb\n      - DB_POSTGRESDB_DATABASE=n8n\n      - DB_POSTGRESDB_HOST=postgresql\n      - DB_POSTGRESDB_PORT=5432\n      - DB_POSTGRESDB_USER=n8n\n      - DB_POSTGRESDB_SCHEMA=public\n      - DB_POSTGRESDB_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - N8N_RUNNERS_ENABLED=true\n      - N8N_RUNNERS_MODE=external\n      - N8N_RUNNERS_BROKER_LISTEN_ADDRESS=0.0.0.0\n      - N8N_RUNNERS_BROKER_PORT=5679\n      - N8N_RUNNERS_AUTH_TOKEN={{SECRET:N8N_RUNNERS_AUTH_TOKEN}}\n      - N8N_NATIVE_PYTHON_RUNNER=true\n      - N8N_PROXY_HOPS=1\n    volumes:\n      - n8n-pg-data:/home/node/.n8n\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD-SHELL\", \"wget -qO- http://127.0.0.1:5678/healthz\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  task-runners:\n    image: n8nio/runners:2.47.7\n    restart: unless-stopped\n    environment:\n      - N8N_RUNNERS_TASK_BROKER_URI=http://n8n:5679\n      - N8N_RUNNERS_AUTH_TOKEN={{SECRET:N8N_RUNNERS_AUTH_TOKEN}}\n      - N8N_RUNNERS_AUTO_SHUTDOWN_TIMEOUT=15\n      - N8N_RUNNERS_MAX_CONCURRENCY=5\n    depends_on:\n      - n8n\n    healthcheck:\n      test: [\"CMD-SHELL\", \"wget -qO- http://127.0.0.1:5680/healthz\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  postgresql:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    volumes:\n      - n8n-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=n8n\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=n8n\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U n8n -d n8n\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  n8n-pg-data:\n  n8n-postgres-data:\n"
+    }
+  },
+  {
+    "id": "directus",
+    "name": "Directus",
+    "category": "CMS",
+    "description": "Headless CMS and instant API platform backed by PostGIS and Redis.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 8055,
+    "healthcheck_path": "/server/ping",
+    "docs_url": "https://docs.directus.io/",
+    "volumes": [],
+    "env_vars": [
+      {
+        "key": "ADMIN_EMAIL",
+        "default_value": "admin@example.com",
+        "description": "Email for the initial Directus administrator.",
+        "is_secret": false,
+        "auto_generate": false
+      }
+    ],
+    "compose": {
+      "primary_service": "directus",
+      "primary_port": 8055,
+      "requires_domain": false,
+      "services": [
+        "directus",
+        "postgresql",
+        "redis"
+      ],
+      "files": [],
+      "yaml": "services:\n  directus:\n    image: directus/directus:12\n    restart: unless-stopped\n    volumes:\n      - directus-uploads:/directus/uploads\n      - directus-extensions:/directus/extensions\n      - directus-templates:/directus/templates\n    environment:\n      - KEY={{SECRET:DIRECTUS_KEY}}\n      - SECRET={{SECRET:DIRECTUS_SECRET}}\n      - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}\n      - ADMIN_PASSWORD={{SECRET:ADMIN_PASSWORD}}\n      - DB_CLIENT=postgres\n      - DB_HOST=postgresql\n      - DB_PORT=5432\n      - DB_DATABASE=directus\n      - DB_USER=directus\n      - DB_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - REDIS_HOST=redis\n      - REDIS_PORT=6379\n      - WEBSOCKETS_ENABLED=true\n      - IP_TRUST_PROXY=true\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-q\", \"--spider\", \"http://127.0.0.1:8055/server/ping\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n    depends_on:\n      postgresql:\n        condition: service_healthy\n      redis:\n        condition: service_healthy\n\n  postgresql:\n    image: postgis/postgis:16-3.4-alpine\n    restart: unless-stopped\n    volumes:\n      - directus-postgres-data:/var/lib/postgresql/data\n    environment:\n      - POSTGRES_USER=directus\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=directus\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U directus -d directus\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\n  redis:\n    image: redis:7-alpine\n    restart: unless-stopped\n    command: redis-server --appendonly yes\n    volumes:\n      - directus-redis-data:/data\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"ping\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  directus-uploads:\n  directus-extensions:\n  directus-templates:\n  directus-postgres-data:\n  directus-redis-data:\n"
+    }
+  },
+  {
+    "id": "gitea",
+    "name": "Gitea",
+    "category": "Developer Tools",
+    "description": "Lightweight Git hosting platform backed by PostgreSQL 18.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 3000,
+    "healthcheck_path": "/",
+    "docs_url": "https://docs.gitea.com/",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "gitea",
+      "primary_port": 3000,
+      "requires_domain": true,
+      "services": [
+        "gitea",
+        "postgresql"
+      ],
+      "files": [],
+      "yaml": "services:\n  gitea:\n    image: gitea/gitea:28.4.0\n    restart: unless-stopped\n    environment:\n      - USER_UID=1000\n      - USER_GID=1000\n      - GITEA__server__ROOT_URL={{URL:APP}}\n      - GITEA__server__DISABLE_SSH=true\n      - GITEA__database__DB_TYPE=postgres\n      - GITEA__database__HOST=postgresql:5432\n      - GITEA__database__NAME=gitea\n      - GITEA__database__USER=gitea\n      - GITEA__database__PASSWD={{SECRET:POSTGRES_PASSWORD}}\n    volumes:\n      - gitea-data:/data\n    depends_on:\n      postgresql:\n        condition: service_healthy\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:3000\"]\n      interval: 10s\n      timeout: 10s\n      retries: 10\n\n  postgresql:\n    image: postgres:18-alpine\n    restart: unless-stopped\n    volumes:\n      - gitea-postgres-data:/var/lib/postgresql\n    environment:\n      - POSTGRES_USER=gitea\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=gitea\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U gitea -d gitea\"]\n      interval: 5s\n      timeout: 10s\n      retries: 10\n\nvolumes:\n  gitea-data:\n  gitea-postgres-data:\n"
+    }
+  },
+  {
+    "id": "docmost",
+    "name": "Docmost",
+    "category": "Documentation",
+    "description": "Real-time collaborative wiki and docs workspace with PostgreSQL and Redis.",
+    "kind": "inline_compose",
+    "image": "",
+    "container_port": 3000,
+    "healthcheck_path": "/",
+    "docs_url": "https://docmost.com/docs/",
+    "volumes": [],
+    "env_vars": [],
+    "compose": {
+      "primary_service": "docmost",
+      "primary_port": 3000,
+      "requires_domain": true,
+      "services": [
+        "docmost",
+        "postgresql",
+        "redis"
+      ],
+      "files": [],
+      "yaml": "services:\n  docmost:\n    image: docmost/docmost:0.97.0\n    restart: unless-stopped\n    depends_on:\n      postgresql:\n        condition: service_healthy\n      redis:\n        condition: service_healthy\n    environment:\n      - APP_SECRET={{SECRET:APP_SECRET}}\n      - APP_URL={{URL:APP}}\n      - DATABASE_URL=postgresql://docmost:{{SECRET:POSTGRES_PASSWORD}}@postgresql/docmost?schema=public\n      - REDIS_URL=redis://redis:6379\n    volumes:\n      - docmost-storage:/app/data/storage\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://127.0.0.1:3000\"]\n      interval: 10s\n      timeout: 10s\n      retries: 15\n\n  postgresql:\n    image: postgres:18-alpine\n    restart: unless-stopped\n    environment:\n      - POSTGRES_USER=docmost\n      - POSTGRES_PASSWORD={{SECRET:POSTGRES_PASSWORD}}\n      - POSTGRES_DB=docmost\n    volumes:\n      - docmost-postgres-data:/var/lib/postgresql\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U docmost -d docmost\"]\n      interval: 5s\n      timeout: 10s\n      retries: 15\n\n  redis:\n    image: redis:8.10-alpine\n    restart: unless-stopped\n    volumes:\n      - docmost-redis-data:/data\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"PING\"]\n      interval: 5s\n      timeout: 10s\n      retries: 15\n\nvolumes:\n  docmost-storage:\n  docmost-postgres-data:\n  docmost-redis-data:\n"
+    }
+  }
+]

@@ -89,6 +89,46 @@ impl TailscaleSidecarStore {
             .cloned())
     }
 
+    pub async fn list_for_workspace(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<Vec<AppSidecarRecord>, String> {
+        if let Some(pool) = &self.pg {
+            let rows = sqlx::query(
+                "SELECT application_id, workspace_id, hostname, target_port, listen_port, compose_service, funnel, protocol, updated_at
+                 FROM app_tailscale_sidecars
+                 WHERE workspace_id = $1",
+            )
+            .bind(workspace_id)
+            .fetch_all(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+            return Ok(rows
+                .into_iter()
+                .map(|r| {
+                    let proto: String = r.get("protocol");
+                    AppSidecarRecord {
+                        application_id: r.get("application_id"),
+                        workspace_id: r.get("workspace_id"),
+                        hostname: r.get("hostname"),
+                        target_port: r.get::<i32, _>("target_port").clamp(1, 65535) as u16,
+                        listen_port: r.get::<i32, _>("listen_port").clamp(1, 65535) as u16,
+                        compose_service: r.get("compose_service"),
+                        funnel: r.get("funnel"),
+                        protocol: TailscaleProtocol::parse(&proto).unwrap_or_default(),
+                        updated_at: r.get("updated_at"),
+                    }
+                })
+                .collect());
+        }
+        let guard = self.mem.read().await;
+        Ok(guard
+            .values()
+            .filter(|r| r.workspace_id == workspace_id)
+            .cloned()
+            .collect())
+    }
+
     pub async fn upsert(&self, rec: AppSidecarRecord) -> Result<AppSidecarRecord, String> {
         if let Some(pool) = &self.pg {
             let row = sqlx::query(
