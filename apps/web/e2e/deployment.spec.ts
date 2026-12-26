@@ -303,6 +303,7 @@ test("shows stack services and requires domain for inline compose templates", as
             docs_url: "https://docs.getoutline.com/",
             volumes: [],
             env_vars: [],
+            tags: ["wiki", "sso", "confluence"],
             requires_domain: true,
             services: ["outline", "postgres", "redis"],
             compose_yaml: "services:\n  outline:\n    image: outlinewiki/outline:latest\n",
@@ -314,6 +315,7 @@ test("shows stack services and requires domain for inline compose templates", as
 
   await page.goto("/applications/templates?project=catalog")
   await page.getByRole("button", { name: "Stack", exact: true }).click()
+  await page.getByRole("textbox", { name: "Search templates" }).fill("confluence")
   const card = page
     .getByRole("region", { name: "Documentation" })
     .getByRole("link", { name: /Outline Stack/ })

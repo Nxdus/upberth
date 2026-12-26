@@ -228,6 +228,7 @@ export interface AppTemplate {
   docs_url: string
   volumes: TemplateVolumeSpec[]
   env_vars: TemplateEnvSpec[]
+  tags?: string[]
   requires_domain?: boolean
   services?: string[]
   compose_yaml?: string | null

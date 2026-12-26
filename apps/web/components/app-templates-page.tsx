@@ -188,11 +188,12 @@ function TemplateCatalog({
   if (projectId) serviceParams.set("project", projectId)
 
   const entries = [
-    ...templates.map(({ id, name, category, description, kind }) => ({
+    ...templates.map(({ id, name, category, description, kind, tags }) => ({
       logoId: id,
       name,
       category,
       description,
+      tags: tags ?? [],
       isStack: kind === "inline_compose",
       href: `${APP_TEMPLATES_PATH}/${encodeURIComponent(id)}${queryString ? `?${queryString}` : ""}`,
     })),
@@ -204,6 +205,7 @@ function TemplateCatalog({
         name: label,
         category: MANAGED_SERVICES_CATEGORY,
         description: tagline,
+        tags: ["database", "managed", "service", kind],
         isStack: false,
         href: `/services?${query}`,
       }
@@ -213,13 +215,15 @@ function TemplateCatalog({
   const category =
     categories.find((name) => name === filters.get("category")) ?? ""
   const query = search.trim().toLowerCase()
-  const matches = entries.filter(({ name, category, description, isStack }) => {
-    if (typeFilter === "single" && isStack) return false
-    if (typeFilter === "stack" && !isStack) return false
-    return [name, category, description].some((value) =>
-      value.toLowerCase().includes(query)
-    )
-  })
+  const matches = entries.filter(
+    ({ name, category, description, tags, isStack }) => {
+      if (typeFilter === "single" && isStack) return false
+      if (typeFilter === "stack" && !isStack) return false
+      return [name, category, description, ...tags].some((value) =>
+        value.toLowerCase().includes(query)
+      )
+    }
+  )
   const visible = matches
     .filter((template) => !category || template.category === category)
     .sort((left, right) =>
