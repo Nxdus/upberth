@@ -28,6 +28,7 @@ import {
 import { ContainerLogsConsole } from "@/components/container-logs-console"
 import { formatServiceEngineLabel } from "@/components/services-panel"
 import { StatusIndicator } from "@/components/status-indicator"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -39,7 +40,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import {
   Card,
   CardContent,
@@ -147,6 +152,7 @@ function formatBytes(bytes: number): string {
 export function ServiceDetailPanel({
   service,
   nodes,
+  canManage,
   activeSection,
   onSelectSection,
   onServiceUpdated,
@@ -154,6 +160,7 @@ export function ServiceDetailPanel({
 }: {
   service: ManagedServiceRecord
   nodes: NodeSnapshot[]
+  canManage: boolean
   activeSection: ServiceDetailSection
   onSelectSection: (section: ServiceDetailSection) => void
   onServiceUpdated: (updated: ManagedServiceRecord) => void
@@ -172,6 +179,7 @@ export function ServiceDetailPanel({
   const [connection, setConnection] =
     React.useState<ServiceConnectionResponse | null>(null)
   const [revealed, setRevealed] = React.useState(false)
+  const [restartOpen, setRestartOpen] = React.useState(false)
   const [loadingCreds, setLoadingCreds] = React.useState(false)
 
   // Backups state (scoped to this service)
@@ -221,34 +229,30 @@ export function ServiceDetailPanel({
   }, [activeSection, loadBackups])
 
   async function loadCredentials() {
+    if (!canManage || loadingCreds) return
     setLoadingCreds(true)
     try {
-      const res = await fetch(`/api/upberth/services/${service.id}/connection`, {
-        cache: "no-store",
-      })
+      const res = await fetch(
+        `/api/upberth/services/${service.id}/connection`,
+        {
+          cache: "no-store",
+        }
+      )
       if (!res.ok) {
         toast.add({ type: "error", title: "Failed to load credentials" })
         return
       }
       setConnection((await res.json()) as ServiceConnectionResponse)
+      setRevealed(true)
+    } catch {
+      toast.add({ type: "error", title: "Failed to load credentials" })
     } finally {
       setLoadingCreds(false)
     }
   }
 
-  React.useEffect(() => {
-    if (activeSection !== "credentials" || connection) return
-    let active = true
-    ;(async () => {
-      if (active) await loadCredentials()
-    })()
-    return () => {
-      active = false
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSection, service.id])
-
   async function saveConfig(redeployAfter: boolean) {
+    if (!canManage) return
     setSaving(true)
     try {
       const res = await fetch(`/api/upberth/services/${service.id}`, {
@@ -381,17 +385,6 @@ export function ServiceDetailPanel({
     }
   }
 
-  async function restoreBackupRun(runId: string) {
-    const res = await fetch(`/api/upberth/backups/runs/${runId}/restore`, {
-      method: "POST",
-    })
-    if (res.ok) {
-      toast.add({ type: "success", title: "Restore dispatched" })
-    } else {
-      toast.add({ type: "error", title: "Failed to trigger restore" })
-    }
-  }
-
   async function handleDeleteService() {
     setDeleting(true)
     try {
@@ -445,7 +438,7 @@ export function ServiceDetailPanel({
             >
               <ArrowLeftIcon />
             </Button>
-            <h1 className="truncate font-heading text-lg font-semibold tracking-tight">
+            <h1 className="min-w-0 font-heading text-xl font-semibold tracking-tight break-words sm:text-2xl">
               {service.name}
             </h1>
             <StatusIndicator status={service.status} />
@@ -461,69 +454,71 @@ export function ServiceDetailPanel({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          {isRunning ? (
-            <Button
-              size="sm"
-              disabled={!hasNode || Boolean(actionBusy)}
-              onClick={() => void runContainerAction("restart")}
-            >
-              <RotateCcwIcon data-icon="inline-start" />
-              {actionBusy === "restart" ? "Restarting…" : "Restart Container"}
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              disabled={!hasNode || Boolean(actionBusy)}
-              onClick={() => void runContainerAction("start")}
-            >
-              <PlayIcon data-icon="inline-start" />
-              {actionBusy === "start" ? "Starting…" : "Start"}
-            </Button>
-          )}
+        {canManage && (
+          <div className="flex flex-wrap items-center gap-2">
+            {isRunning ? (
+              <Button
+                size="sm"
+                disabled={!hasNode || Boolean(actionBusy)}
+                onClick={() => setRestartOpen(true)}
+              >
+                <RotateCcwIcon data-icon="inline-start" />
+                {actionBusy === "restart" ? "Restarting…" : "Restart Container"}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                disabled={!hasNode || Boolean(actionBusy)}
+                onClick={() => void runContainerAction("start")}
+              >
+                <PlayIcon data-icon="inline-start" />
+                {actionBusy === "start" ? "Starting…" : "Start"}
+              </Button>
+            )}
 
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  aria-label="Service actions"
-                />
-              }
-            >
-              <MoreHorizontalIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-44">
-              <DropdownMenuGroup>
-                <DropdownMenuItem
-                  disabled={!hasNode || Boolean(actionBusy)}
-                  onClick={() => void runContainerAction("stop")}
-                >
-                  <SquareIcon />
-                  <span>Stop Container</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={!hasNode}
-                  onClick={() => void runContainerAction("redeploy")}
-                >
-                  <RefreshCwIcon />
-                  <span>Recreate Container from Configuration</span>
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuItem
-                  variant="destructive"
-                  onClick={() => setDeleteOpen(true)}
-                >
-                  <Trash2Icon />
-                  <span>Delete Service</span>
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="outline"
+                    aria-label="Service actions"
+                  />
+                }
+              >
+                <MoreHorizontalIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-44">
+                <DropdownMenuGroup>
+                  <DropdownMenuItem
+                    disabled={!hasNode || Boolean(actionBusy)}
+                    onClick={() => void runContainerAction("stop")}
+                  >
+                    <SquareIcon />
+                    <span>Stop Container</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!hasNode}
+                    onClick={() => void runContainerAction("redeploy")}
+                  >
+                    <RefreshCwIcon />
+                    <span>Recreate Container from Configuration</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => setDeleteOpen(true)}
+                  >
+                    <Trash2Icon />
+                    <span>Delete Service</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
       </div>
 
       <Separator />
@@ -533,7 +528,7 @@ export function ServiceDetailPanel({
         <aside className="relative w-full shrink-0 md:w-52 md:border-r md:pr-4">
           <nav
             aria-label="Service sections"
-            className="flex gap-1 overflow-x-auto pb-1 pr-6 md:flex-col md:overflow-visible md:pr-0 md:pb-0"
+            className="flex gap-1 overflow-x-auto pr-6 pb-1 md:flex-col md:overflow-visible md:pr-0 md:pb-0"
           >
             {SERVICE_NAV_ITEMS.map((item) => {
               const Icon = item.icon
@@ -543,7 +538,13 @@ export function ServiceDetailPanel({
                   key={item.id}
                   type="button"
                   aria-current={isActive ? "page" : undefined}
-                  onClick={() => onSelectSection(item.id)}
+                  onClick={() => {
+                    if (item.id !== "credentials") {
+                      setRevealed(false)
+                      setConnection(null)
+                    }
+                    onSelectSection(item.id)
+                  }}
                   className={cn(
                     "flex shrink-0 items-center gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted hover:text-foreground md:w-full",
                     isActive
@@ -727,7 +728,7 @@ export function ServiceDetailPanel({
                       type="submit"
                       size="sm"
                       variant={nodeId !== "none" ? "outline" : "default"}
-                      disabled={saving}
+                      disabled={!canManage || saving}
                     >
                       <SaveIcon data-icon="inline-start" />
                       {saving ? "Saving…" : "Save Changes"}
@@ -736,7 +737,7 @@ export function ServiceDetailPanel({
                       <Button
                         type="button"
                         size="sm"
-                        disabled={saving || Boolean(actionBusy)}
+                        disabled={!canManage || saving || Boolean(actionBusy)}
                         onClick={() => void saveConfig(true)}
                       >
                         <RefreshCwIcon data-icon="inline-start" />
@@ -760,7 +761,15 @@ export function ServiceDetailPanel({
           )}
 
           {/* CREDENTIALS */}
-          {activeSection === "credentials" && (
+          {activeSection === "credentials" && !canManage && (
+            <Alert>
+              <AlertTitle>Credentials are restricted</AlertTitle>
+              <AlertDescription>
+                A developer role or higher is required to reveal credentials.
+              </AlertDescription>
+            </Alert>
+          )}
+          {activeSection === "credentials" && canManage && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-heading text-sm font-medium">
@@ -770,7 +779,12 @@ export function ServiceDetailPanel({
                   size="sm"
                   variant="outline"
                   disabled={loadingCreds}
-                  onClick={() => setRevealed((v) => !v)}
+                  onClick={() => {
+                    if (revealed) {
+                      setRevealed(false)
+                      setConnection(null)
+                    } else void loadCredentials()
+                  }}
                 >
                   {revealed ? (
                     <EyeOffIcon data-icon="inline-start" />
@@ -846,7 +860,7 @@ export function ServiceDetailPanel({
                             aria-label={`Copy ${row.label}`}
                             size="icon-xs"
                             variant="ghost"
-                            disabled={!row.value}
+                            disabled={!row.value || (row.secret && !revealed)}
                             onClick={() => copyValue(row.value, row.label)}
                           >
                             <CopyIcon aria-hidden="true" />
@@ -868,7 +882,11 @@ export function ServiceDetailPanel({
                 <h2 className="font-heading text-sm font-medium">
                   Backup Policies
                 </h2>
-                <Button size="sm" onClick={() => setPolicyModalOpen(true)}>
+                <Button
+                  size="sm"
+                  disabled={!canManage}
+                  onClick={() => setPolicyModalOpen(true)}
+                >
                   <PlusIcon data-icon="inline-start" />
                   New Policy
                 </Button>
@@ -926,6 +944,7 @@ export function ServiceDetailPanel({
                             <Button
                               size="xs"
                               variant="outline"
+                              disabled={!canManage}
                               onClick={() => void runBackupNow(p.id)}
                             >
                               <PlayIcon data-icon="inline-start" />
@@ -974,7 +993,14 @@ export function ServiceDetailPanel({
                               <Button
                                 size="xs"
                                 variant="ghost"
-                                onClick={() => void restoreBackupRun(r.id)}
+                                disabled={
+                                  !canManage || r.status !== "succeeded"
+                                }
+                                render={
+                                  <Link
+                                    href={`/backups?tab=history&restore=${encodeURIComponent(r.id)}`}
+                                  />
+                                }
                               >
                                 <RotateCcwIcon data-icon="inline-start" />
                                 Restore
@@ -1079,6 +1105,25 @@ export function ServiceDetailPanel({
       </Dialog>
 
       {/* Delete Confirmation */}
+      <AlertDialog open={restartOpen} onOpenChange={setRestartOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restart {service.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The service on {assignedNodeName} may be briefly unavailable.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              size="sm"
+              onClick={() => void runContainerAction("restart")}
+            >
+              Restart service
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

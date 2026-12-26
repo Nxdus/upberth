@@ -1,5 +1,7 @@
 "use client"
 
+import { useSearchParams } from "next/navigation"
+import { PageHeader } from "@/components/layout/page-header"
 import * as React from "react"
 import Link from "next/link"
 import { UptimeChecksPanel } from "@/components/uptime-checks-panel"
@@ -136,15 +138,32 @@ const CHANNEL_LABELS: Record<string, string> = {
   webhook: "Signed Webhook",
 }
 
-export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServices }: {
+export function BackupsPanel({
+  services,
+  servicesStatus,
+  refreshing,
+  onRetryServices,
+  canManage,
+}: {
   services: ManagedServiceRecord[]
   servicesStatus: "loading" | "ready" | "error"
   refreshing: boolean
   onRetryServices: () => void
+  canManage: boolean
 }) {
+  const search = useSearchParams()
+  const activeTab = search.get("tab") === "history" ? "history" : "policies"
+  function updateView(key: string, value: string | null) {
+    const url = new URL(window.location.href)
+    if (value) url.searchParams.set(key, value)
+    else url.searchParams.delete(key)
+    window.history.replaceState(null, "", url)
+  }
   const [policies, setPolicies] = React.useState<BackupPolicyRecord[]>([])
   const [runs, setRuns] = React.useState<BackupRunRecord[]>([])
-  const [dataStatus, setDataStatus] = React.useState<"loading" | "ready" | "error">("loading")
+  const [dataStatus, setDataStatus] = React.useState<
+    "loading" | "ready" | "error"
+  >("loading")
 
   // Create policy modal
   const [createOpen, setCreateOpen] = React.useState(false)
@@ -163,8 +182,13 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
   // Confirmations
   const [deletePolicyTarget, setDeletePolicyTarget] =
     React.useState<BackupPolicyRecord | null>(null)
-  const [restoreTarget, setRestoreTarget] =
-    React.useState<BackupRunRecord | null>(null)
+  const restoreTarget = canManage
+    ? runs.find(
+        (run) => run.id === search.get("restore") && run.status === "succeeded"
+      )
+    : undefined
+  const [restoring, setRestoring] = React.useState(false)
+  const restoreRequest = React.useRef(false)
 
   const serviceById = React.useMemo(
     () => new Map(services.map((s) => [s.id, s])),
@@ -216,13 +240,19 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
   }, [loadData])
 
   function openCreateModal() {
-    setServiceId((prev) => services.some((service) => service.id === prev) ? prev : services[0]?.id ?? "")
+    if (!canManage) return
+    setServiceId((prev) =>
+      services.some((service) => service.id === prev)
+        ? prev
+        : (services[0]?.id ?? "")
+    )
     setName("")
     setCreateOpen(true)
   }
 
   async function createPolicy(e: React.FormEvent) {
     e.preventDefault()
+    if (!canManage) return
     setCreating(true)
     try {
       const res = await fetch("/api/upberth/backups/policies", {
@@ -282,6 +312,7 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
   }
 
   async function runNow(policyId: string) {
+    if (!canManage) return
     const res = await fetch(`/api/upberth/backups/policies/${policyId}/run`, {
       method: "POST",
     })
@@ -298,25 +329,33 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
   }
 
   async function confirmRestore() {
-    if (!restoreTarget) return
+    if (!restoreTarget || restoreRequest.current) return
     const target = restoreTarget
-    setRestoreTarget(null)
-    const res = await fetch(`/api/upberth/backups/runs/${target.id}/restore`, {
-      method: "POST",
-    })
-    const data = (await res.json().catch(() => ({}))) as { error?: string }
-    if (res.ok) {
+    restoreRequest.current = true
+    setRestoring(true)
+    try {
+      const res = await fetch(
+        `/api/upberth/backups/runs/${target.id}/restore`,
+        { method: "POST" }
+      )
+      const data = (await res.json().catch(() => ({}))) as { error?: string }
+      if (!res.ok)
+        throw new Error(data.error ?? "The restore request was rejected")
+      updateView("restore", null)
       toast.add({
         type: "success",
         title: "Restore dispatched",
         description: `Run ${target.id.slice(0, 8)}`,
       })
-    } else {
+    } catch (error) {
       toast.add({
         type: "error",
-        title: "Restore failed",
-        description: data.error,
+        title: "Restore could not be confirmed",
+        description: error instanceof Error ? error.message : undefined,
       })
+    } finally {
+      restoreRequest.current = false
+      setRestoring(false)
     }
   }
 
@@ -330,88 +369,112 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-heading text-lg font-semibold tracking-tight">
-          Backups
-        </h1>
-        {policies.length > 0 && (
-          <Button
-            size="sm"
-            disabled={servicesStatus !== "ready" || services.length === 0}
-            onClick={openCreateModal}
-          >
-            <PlusIcon data-icon="inline-start" />
-            New Policy
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        title="Backups"
+        actions={
+          canManage &&
+          policies.length > 0 && (
+            <Button
+              size="sm"
+              disabled={servicesStatus !== "ready" || services.length === 0}
+              onClick={openCreateModal}
+            >
+              <PlusIcon data-icon="inline-start" />
+              New Policy
+            </Button>
+          )
+        }
+      />
+      <p className="text-sm text-muted-foreground">
+        Schedules and restore history for managed services.
+      </p>
 
       {servicesStatus === "error" ? (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" role="status">
-          Unable to load managed services. Backup policies need a target service.
-          <Button size="sm" variant="outline" disabled={refreshing} onClick={onRetryServices}>
+        <div
+          className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+          role="status"
+        >
+          Unable to load managed services. Backup policies need a target
+          service.
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={refreshing}
+            onClick={onRetryServices}
+          >
             {refreshing && <Spinner data-icon="inline-start" />}
             Retry loading services
           </Button>
         </div>
       ) : servicesStatus === "ready" && services.length === 0 ? (
-        <p className="text-xs text-muted-foreground">A managed service is required to create a backup policy.</p>
+        <p className="text-xs text-muted-foreground">
+          A managed service is required to create a backup policy.
+        </p>
       ) : null}
 
       {/* 3-column summary strip */}
       {dataStatus === "loading" ? (
         <KpiStripSkeleton count={3} />
       ) : (
-      <section className="grid grid-cols-1 gap-px border bg-border sm:grid-cols-3">
-        <div className="flex flex-col justify-between gap-2 bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Backup Policies</span>
-            <HardDriveIcon className="size-3.5" />
+        <section className="grid grid-cols-1 gap-px border bg-border sm:grid-cols-3">
+          <div className="flex flex-col justify-between gap-2 bg-card p-4">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>Backup Policies</span>
+              <HardDriveIcon className="size-3.5" />
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="font-heading text-xl font-semibold tabular-nums">
+                {policies.length}
+              </span>
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                {servicesStatus === "ready" &&
+                  `across ${services.length} service${services.length === 1 ? "" : "s"}`}
+              </span>
+            </div>
           </div>
-          <div className="flex flex-col gap-0.5">
-            <span className="font-heading text-xl font-semibold tabular-nums">
-              {policies.length}
-            </span>
-            <span className="font-mono text-xs text-muted-foreground tabular-nums">
-              {servicesStatus === "ready" && `across ${services.length} service${services.length === 1 ? "" : "s"}`}
-            </span>
-          </div>
-        </div>
 
-        <div className="flex flex-col justify-between gap-2 bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Backup Runs</span>
-            <HistoryIcon className="size-3.5" />
+          <div className="flex flex-col justify-between gap-2 bg-card p-4">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>Backup Runs</span>
+              <HistoryIcon className="size-3.5" />
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="font-heading text-xl font-semibold tabular-nums">
+                {runs.length}
+              </span>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {succeededRuns} succeeded
+              </span>
+            </div>
           </div>
-          <div className="flex flex-col gap-0.5">
-            <span className="font-heading text-xl font-semibold tabular-nums">
-              {runs.length}
-            </span>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {succeededRuns} succeeded
-            </span>
-          </div>
-        </div>
 
-        <div className="flex flex-col justify-between gap-2 bg-card p-4">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Last Backup</span>
-            <ClockIcon className="size-3.5" />
+          <div className="flex flex-col justify-between gap-2 bg-card p-4">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>Last Backup</span>
+              <ClockIcon className="size-3.5" />
+            </div>
+            <div className="flex flex-col gap-1">
+              <StatusIndicator
+                status={latestRun?.status ?? "idle"}
+                label={latestRun?.status ?? "Never run"}
+              />
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {latestRun
+                  ? formatShortTime(latestRun.started_at ?? null)
+                  : "No backups scheduled"}
+              </span>
+            </div>
           </div>
-          <div className="flex flex-col gap-1">
-            <StatusIndicator
-              status={latestRun?.status ?? "idle"}
-              label={latestRun?.status ?? "Never run"}
-            />
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {latestRun ? formatShortTime(latestRun.started_at ?? null) : "No backups scheduled"}
-            </span>
-          </div>
-        </div>
-      </section>
+        </section>
       )}
 
-      <Tabs defaultValue="policies" className="gap-4">
+      <Tabs
+        value={activeTab}
+        onValueChange={(tab) =>
+          updateView("tab", tab === "history" ? "history" : null)
+        }
+        className="gap-4"
+      >
         <div className="border-b">
           <TabsList variant="line" className="h-9 gap-2 p-0">
             <TabsTrigger value="policies" className="px-2">
@@ -428,7 +491,14 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
         <TabsContent value="policies">
           {dataStatus === "loading" ? (
             <TableCardSkeleton
-              headers={["Policy", "Service", "Schedule", "Destination", "Retention", ""]}
+              headers={[
+                "Policy",
+                "Service",
+                "Schedule",
+                "Destination",
+                "Retention",
+                "",
+              ]}
               columns={["text", "text", "mono", "mono", "short", "action"]}
               rows={3}
               label="Loading backup policies…"
@@ -439,7 +509,11 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
                 <EmptyTitle>Unable to load backup policies</EmptyTitle>
               </EmptyHeader>
               <EmptyContent>
-                <Button size="sm" variant="outline" onClick={() => void loadData()}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadData()}
+                >
                   Retry
                 </Button>
               </EmptyContent>
@@ -455,8 +529,8 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
                   {servicesStatus !== "ready"
                     ? "Choose a managed service once the service list is available."
                     : services.length === 0
-                    ? "Provision a managed service first, then attach an S3 backup schedule."
-                    : "Schedule automated encrypted dumps to S3-compatible storage."}
+                      ? "Provision a managed service first, then attach an S3 backup schedule."
+                      : "Schedule automated encrypted dumps to S3-compatible storage."}
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
@@ -472,6 +546,7 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
                 ) : (
                   <Button
                     size="sm"
+                    disabled={!canManage}
                     onClick={openCreateModal}
                   >
                     <PlusIcon data-icon="inline-start" />
@@ -536,6 +611,7 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
                               size="icon-xs"
                               variant="ghost"
                               aria-label={`Delete ${p.name}`}
+                              disabled={!canManage}
                               onClick={() => setDeletePolicyTarget(p)}
                             >
                               <Trash2Icon />
@@ -565,7 +641,11 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
                 <EmptyTitle>Unable to load backup history</EmptyTitle>
               </EmptyHeader>
               <EmptyContent>
-                <Button size="sm" variant="outline" onClick={() => void loadData()}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadData()}
+                >
                   Retry
                 </Button>
               </EmptyContent>
@@ -630,8 +710,8 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
                           <Button
                             size="xs"
                             variant="outline"
-                            disabled={r.status !== "succeeded"}
-                            onClick={() => setRestoreTarget(r)}
+                            disabled={!canManage || r.status !== "succeeded"}
+                            onClick={() => updateView("restore", r.id)}
                           >
                             <RotateCcwIcon data-icon="inline-start" />
                             Restore
@@ -836,11 +916,7 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
               >
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={creating || !serviceId}
-              >
+              <Button type="submit" size="sm" disabled={creating || !serviceId}>
                 {creating ? (
                   <Spinner data-icon="inline-start" />
                 ) : (
@@ -887,26 +963,43 @@ export function BackupsPanel({ services, servicesStatus, refreshing, onRetryServ
       <AlertDialog
         open={Boolean(restoreTarget)}
         onOpenChange={(open) => {
-          if (!open) setRestoreTarget(null)
+          if (!open && !restoreRequest.current) updateView("restore", null)
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Restore from backup archive?</AlertDialogTitle>
             <AlertDialogDescription>
-              This restores{" "}
-              <code className="font-mono">{restoreTarget?.object_key}</code>{" "}
-              into the target service and may overwrite existing data.
+              This operation may overwrite existing data for the target service.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {restoreTarget && (
+            <dl className="grid grid-cols-[max-content_1fr] gap-2 text-sm [&_dd]:min-w-0 [&_dd]:break-words">
+              <dt>Service</dt>
+              <dd>
+                {serviceById.get(restoreTarget.service_id)?.name ??
+                  restoreTarget.service_id}
+              </dd>
+              <dt>Archive</dt>
+              <dd className="font-mono">{restoreTarget.object_key}</dd>
+              <dt>Backup started</dt>
+              <dd>{formatShortTime(restoreTarget.started_at)}</dd>
+            </dl>
+          )}
           <AlertDialogFooter>
-            <AlertDialogCancel size="sm">Cancel</AlertDialogCancel>
+            <AlertDialogCancel size="sm" disabled={restoring}>
+              Cancel
+            </AlertDialogCancel>
             <AlertDialogAction
               size="sm"
               variant="destructive"
-              onClick={() => void confirmRestore()}
+              disabled={restoring}
+              onClick={(event) => {
+                event.preventDefault()
+                void confirmRestore()
+              }}
             >
-              Restore Now
+              {restoring ? "Dispatching restore" : "Restore Now"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -921,14 +1014,20 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
     nodes[0]?.node_id ?? ""
   )
   const [samples, setSamples] = React.useState<MetricSampleRecord[]>([])
-  const [metricsStatus, setMetricsStatus] = React.useState<"loading" | "ready" | "error">("loading")
+  const [metricsStatus, setMetricsStatus] = React.useState<
+    "loading" | "ready" | "error"
+  >("loading")
   const [rules, setRules] = React.useState<AlertRuleRecord[]>([])
   const [events, setEvents] = React.useState<AlertEventRecord[]>([])
-  const [alertStatus, setAlertStatus] = React.useState<"loading" | "ready" | "error">("loading")
+  const [alertStatus, setAlertStatus] = React.useState<
+    "loading" | "ready" | "error"
+  >("loading")
   const [channels, setChannels] = React.useState<NotificationChannelPublic[]>(
     []
   )
-  const [channelsStatus, setChannelsStatus] = React.useState<"loading" | "ready" | "error">("loading")
+  const [channelsStatus, setChannelsStatus] = React.useState<
+    "loading" | "ready" | "error"
+  >("loading")
   const [refreshing, setRefreshing] = React.useState(false)
 
   // Modals
@@ -961,64 +1060,72 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
   const loadedNodeRef = React.useRef<string>("")
   const effectiveMetricsStatus = !effectiveNodeId ? "ready" : metricsStatus
 
-  const loadData = React.useCallback(async (manual = false) => {
-    if (manual) setRefreshing(true)
-    try {
-      const reqs: Promise<Response>[] = [
-        fetch("/api/upberth/alerts/rules", { cache: "no-store" }),
-        fetch("/api/upberth/alerts/events", { cache: "no-store" }),
-        fetch("/api/upberth/notifications/channels", { cache: "no-store" }),
-      ]
-      if (effectiveNodeId) {
-        reqs.push(
-          fetch(`/api/upberth/nodes/${effectiveNodeId}/metrics?limit=30`, {
-            cache: "no-store",
-          })
-        )
-      }
-      const [ruleResult, eventResult, channelResult, metricResult] =
-        await Promise.allSettled(reqs)
-      const ruleRes = ruleResult.status === "fulfilled" ? ruleResult.value : null
-      const evRes = eventResult.status === "fulfilled" ? eventResult.value : null
-      const chRes = channelResult.status === "fulfilled" ? channelResult.value : null
-      const metRes = metricResult?.status === "fulfilled" ? metricResult.value : null
+  const loadData = React.useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true)
       try {
-        if (!ruleRes?.ok || !evRes?.ok) throw new Error("Unable to load alerts")
-        const [ruleData, eventData] = await Promise.all([
-          ruleRes.json() as Promise<{ rules?: AlertRuleRecord[] }>,
-          evRes.json() as Promise<{ events?: AlertEventRecord[] }>,
-        ])
-        setRules(Array.isArray(ruleData?.rules) ? ruleData.rules : [])
-        setEvents(Array.isArray(eventData?.events) ? eventData.events : [])
-        setAlertStatus("ready")
-      } catch {
-        setAlertStatus((prev) => (prev === "ready" ? prev : "error"))
-      }
-      if (chRes?.ok) {
-        const chData = (await chRes.json()) as {
-          channels?: NotificationChannelPublic[]
+        const reqs: Promise<Response>[] = [
+          fetch("/api/upberth/alerts/rules", { cache: "no-store" }),
+          fetch("/api/upberth/alerts/events", { cache: "no-store" }),
+          fetch("/api/upberth/notifications/channels", { cache: "no-store" }),
+        ]
+        if (effectiveNodeId) {
+          reqs.push(
+            fetch(`/api/upberth/nodes/${effectiveNodeId}/metrics?limit=30`, {
+              cache: "no-store",
+            })
+          )
         }
-        setChannels(Array.isArray(chData?.channels) ? chData.channels : [])
-        setChannelsStatus("ready")
-      } else {
-        setChannelsStatus((prev) => (prev === "ready" ? prev : "error"))
-      }
-      if (!effectiveNodeId) {
-        setMetricsStatus("ready")
-      } else if (metRes?.ok) {
-        const metData = (await metRes.json()) as {
-          samples?: MetricSampleRecord[]
+        const [ruleResult, eventResult, channelResult, metricResult] =
+          await Promise.allSettled(reqs)
+        const ruleRes =
+          ruleResult.status === "fulfilled" ? ruleResult.value : null
+        const evRes =
+          eventResult.status === "fulfilled" ? eventResult.value : null
+        const chRes =
+          channelResult.status === "fulfilled" ? channelResult.value : null
+        const metRes =
+          metricResult?.status === "fulfilled" ? metricResult.value : null
+        try {
+          if (!ruleRes?.ok || !evRes?.ok)
+            throw new Error("Unable to load alerts")
+          const [ruleData, eventData] = await Promise.all([
+            ruleRes.json() as Promise<{ rules?: AlertRuleRecord[] }>,
+            evRes.json() as Promise<{ events?: AlertEventRecord[] }>,
+          ])
+          setRules(Array.isArray(ruleData?.rules) ? ruleData.rules : [])
+          setEvents(Array.isArray(eventData?.events) ? eventData.events : [])
+          setAlertStatus("ready")
+        } catch {
+          setAlertStatus((prev) => (prev === "ready" ? prev : "error"))
         }
-        setSamples(Array.isArray(metData?.samples) ? metData.samples : [])
-        loadedNodeRef.current = effectiveNodeId
-        setMetricsStatus("ready")
-      } else {
-        setMetricsStatus((prev) => (prev === "ready" ? prev : "error"))
+        if (chRes?.ok) {
+          const chData = (await chRes.json()) as {
+            channels?: NotificationChannelPublic[]
+          }
+          setChannels(Array.isArray(chData?.channels) ? chData.channels : [])
+          setChannelsStatus("ready")
+        } else {
+          setChannelsStatus((prev) => (prev === "ready" ? prev : "error"))
+        }
+        if (!effectiveNodeId) {
+          setMetricsStatus("ready")
+        } else if (metRes?.ok) {
+          const metData = (await metRes.json()) as {
+            samples?: MetricSampleRecord[]
+          }
+          setSamples(Array.isArray(metData?.samples) ? metData.samples : [])
+          loadedNodeRef.current = effectiveNodeId
+          setMetricsStatus("ready")
+        } else {
+          setMetricsStatus((prev) => (prev === "ready" ? prev : "error"))
+        }
+      } finally {
+        if (manual) setRefreshing(false)
       }
-    } finally {
-      if (manual) setRefreshing(false)
-    }
-  }, [effectiveNodeId])
+    },
+    [effectiveNodeId]
+  )
 
   React.useEffect(() => {
     let active = true
@@ -1266,7 +1373,12 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                 <EmptyTitle>Unable to load telemetry samples</EmptyTitle>
               </EmptyHeader>
               <EmptyContent>
-                <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void loadData(true)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={refreshing}
+                  onClick={() => void loadData(true)}
+                >
                   {refreshing && <Spinner data-icon="inline-start" />}
                   Retry
                 </Button>
@@ -1305,7 +1417,11 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                 <EmptyTitle>Unable to load alert rules</EmptyTitle>
               </EmptyHeader>
               <EmptyContent>
-                <Button size="sm" variant="outline" onClick={() => void loadData(true)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadData(true)}
+                >
                   Retry
                 </Button>
               </EmptyContent>
@@ -1397,7 +1513,11 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                 <EmptyTitle>Unable to load alert events</EmptyTitle>
               </EmptyHeader>
               <EmptyContent>
-                <Button size="sm" variant="outline" onClick={() => void loadData(true)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadData(true)}
+                >
                   Retry
                 </Button>
               </EmptyContent>
@@ -1417,7 +1537,13 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
               </EmptyHeader>
               {rules.length === 0 && (
                 <EmptyContent>
-                  <Button size="sm" variant="outline" onClick={() => setActiveTab("rules")}>Go to Alert Rules</Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setActiveTab("rules")}
+                  >
+                    Go to Alert Rules
+                  </Button>
                 </EmptyContent>
               )}
             </Empty>
@@ -1454,8 +1580,9 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                       </TableCell>
                       <TableCell className="font-mono text-xs text-destructive tabular-nums">
                         {ev.value.toFixed(1)}
-                        {ev.metric === "temperature_celsius" ? "°C" : "%"} &ge;{" "}
-                        {ev.threshold}
+                        {ev.metric === "temperature_celsius"
+                          ? "°C"
+                          : "%"} &ge; {ev.threshold}
                         {ev.metric === "temperature_celsius" ? "°C" : "%"}
                       </TableCell>
                       <TableCell className="max-w-md truncate text-xs text-muted-foreground">
@@ -1484,7 +1611,11 @@ export function ObservabilityPanel({ nodes }: { nodes: NodeSnapshot[] }) {
                 <EmptyTitle>Unable to load notification channels</EmptyTitle>
               </EmptyHeader>
               <EmptyContent>
-                <Button size="sm" variant="outline" onClick={() => void loadData(true)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadData(true)}
+                >
                   Retry
                 </Button>
               </EmptyContent>
