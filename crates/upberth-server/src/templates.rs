@@ -88,6 +88,8 @@ pub struct AppTemplate {
     #[serde(default, skip_serializing)]
     pub compose: Option<TemplateComposeSpec>,
     #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
     pub requires_domain: bool,
     #[serde(default)]
     pub services: Vec<String>,
@@ -182,6 +184,34 @@ pub fn render_template_placeholders(
                 let mut bytes = [0u8; 32];
                 rand::rngs::OsRng.fill_bytes(&mut bytes);
                 let secret = format!("base64:{}", STANDARD.encode(bytes));
+                generated_secrets.insert(key.to_string(), secret.clone());
+                secret
+            };
+            output.push_str(&value);
+        } else if let Some(key) = token.strip_prefix("HEX64:") {
+            let key = key.trim();
+            let value = if let Some(ov) = env_overrides.get(key).filter(|v| !v.is_empty()) {
+                ov.clone()
+            } else if let Some(existing) = generated_secrets.get(key) {
+                existing.clone()
+            } else {
+                let mut bytes = [0u8; 32];
+                rand::rngs::OsRng.fill_bytes(&mut bytes);
+                let secret = hex::encode(bytes);
+                generated_secrets.insert(key.to_string(), secret.clone());
+                secret
+            };
+            output.push_str(&value);
+        } else if let Some(key) = token.strip_prefix("HEX32:") {
+            let key = key.trim();
+            let value = if let Some(ov) = env_overrides.get(key).filter(|v| !v.is_empty()) {
+                ov.clone()
+            } else if let Some(existing) = generated_secrets.get(key) {
+                existing.clone()
+            } else {
+                let mut bytes = [0u8; 16];
+                rand::rngs::OsRng.fill_bytes(&mut bytes);
+                let secret = hex::encode(bytes);
                 generated_secrets.insert(key.to_string(), secret.clone());
                 secret
             };
@@ -567,7 +597,7 @@ mod tests {
         overrides.insert("CUSTOM_KEY".into(), "user-value".into());
 
         let rendered = render_template_placeholders(
-            "HOST={{FQDN:APP}} URL={{URL:APP}} S1={{SECRET:DB_PASS}} S2={{SECRET:DB_PASS}} C={{SECRET:CUSTOM_KEY}} K={{LARAVEL_KEY:APP_KEY}}",
+            "HOST={{FQDN:APP}} URL={{URL:APP}} S1={{SECRET:DB_PASS}} S2={{SECRET:DB_PASS}} C={{SECRET:CUSTOM_KEY}} K={{LARAVEL_KEY:APP_KEY}} H64={{HEX64:CK}} H32={{HEX32:CIV}}",
             Some("https://app.example.com/"),
             &overrides,
             &mut secrets,
@@ -584,6 +614,12 @@ mod tests {
         assert!(app_key.starts_with("base64:"));
         assert_eq!(STANDARD.decode(&app_key["base64:".len()..]).unwrap().len(), 32);
         assert!(rendered.contains(&format!("K={app_key}")));
+        let ck = secrets.get("CK").expect("generated CK");
+        assert_eq!(ck.len(), 64);
+        assert!(rendered.contains(&format!("H64={ck}")));
+        let civ = secrets.get("CIV").expect("generated CIV");
+        assert_eq!(civ.len(), 32);
+        assert!(rendered.contains(&format!("H32={civ}")));
 
         let err = render_template_placeholders(
             "URL={{URL:APP}}",

@@ -23,3 +23,7 @@ Thumbs.db
 .vscode/
 .idea/
 .hallmark/
+
+# Local agent skills
+.agents/
+skills-lock.json
