@@ -34,8 +34,19 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
-import { Field, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
+} from "@/components/ui/input-group"
 import {
   Select,
   SelectContent,
@@ -46,7 +57,7 @@ import {
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/toast"
 import type {
   ApplicationRecord,
@@ -265,6 +276,17 @@ export function DomainBindingForm({
     : null
   const localSuggestion = `${app.slug}.local`
 
+  const trimmedDomainHost = routeHost.trim().toLowerCase()
+  const previewProtocol = routeAutoHttps ? "https://" : "http://"
+  const previewHost = trimmedDomainHost
+    ? subdomainMode
+      ? `${trimmedDomainHost}.${wildcardBase}`
+      : trimmedDomainHost
+    : subdomainMode
+      ? `${app.slug}.${wildcardBase}`
+      : "app.example.com"
+  const livePreviewUrl = `${previewProtocol}${previewHost}${normalizeRoutePath(routePath)}`
+
   function selectExposureMode(next: RouteExposureMode) {
     if (next === exposureMode) return
     setExposureMode(next)
@@ -458,73 +480,100 @@ export function DomainBindingForm({
     <form
       onSubmit={bindDomain}
       aria-label="Domain binding"
-      className="@container flex flex-col gap-4"
+      className="@container flex flex-col gap-5"
     >
-      <ToggleGroup
-        aria-label="Exposure mode"
-        variant="outline"
-        size="sm"
-        spacing={0}
-        className="grid w-full grid-cols-2 sm:grid-cols-4"
-        value={[exposureMode]}
+      <Tabs
+        value={exposureMode}
         onValueChange={(next) => {
-          const picked = next[0] as RouteExposureMode | undefined
-          if (picked) selectExposureMode(picked)
+          if (typeof next === "string") {
+            selectExposureMode(next as RouteExposureMode)
+          }
         }}
       >
-        <ToggleGroupItem value="domain" disabled={savingRoute}>
-          <GlobeIcon />
-          Domain
-        </ToggleGroupItem>
-        <ToggleGroupItem value="local_port" disabled={savingRoute}>
-          <NetworkIcon />
-          LAN Port
-        </ToggleGroupItem>
-        <ToggleGroupItem value="local_domain" disabled={savingRoute}>
-          <WifiIcon />
-          Local Host
-        </ToggleGroupItem>
-        <ToggleGroupItem value="tailscale" disabled={savingRoute}>
-          <ShieldIcon />
-          Tailscale
-        </ToggleGroupItem>
-      </ToggleGroup>
+        <TabsList
+          aria-label="Exposure mode"
+          className="grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-4"
+        >
+          <TabsTrigger
+            value="domain"
+            disabled={savingRoute}
+            className="min-h-8"
+          >
+            <GlobeIcon />
+            Domain
+          </TabsTrigger>
+          <TabsTrigger
+            value="local_port"
+            disabled={savingRoute}
+            className="min-h-8"
+          >
+            <NetworkIcon />
+            LAN Port
+          </TabsTrigger>
+          <TabsTrigger
+            value="local_domain"
+            disabled={savingRoute}
+            className="min-h-8"
+          >
+            <WifiIcon />
+            Local Host
+          </TabsTrigger>
+          <TabsTrigger
+            value="tailscale"
+            disabled={savingRoute}
+            className="min-h-8"
+          >
+            <ShieldIcon />
+            Tailscale
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
 
       {exposureMode === "domain" && (
-        <>
-          {wildcardBase && (
-            <ToggleGroup
-              aria-label="Domain type"
-              variant="outline"
-              size="sm"
-              spacing={0}
-              value={[subdomainMode ? "subdomain" : "custom"]}
-              onValueChange={(next) => {
-                const picked = next[0]
-                if (!picked) return
-                const wantCustom = picked === "custom"
-                if (wantCustom === useCustomDomain) return
-                setUseCustomDomain(wantCustom)
-                setRouteHost("")
-              }}
-            >
-              <ToggleGroupItem value="subdomain" disabled={savingRoute}>
-                Subdomain
-              </ToggleGroupItem>
-              <ToggleGroupItem value="custom" disabled={savingRoute}>
-                Custom domain
-              </ToggleGroupItem>
-            </ToggleGroup>
-          )}
-          <div className="grid grid-cols-1 items-start gap-3 @md:grid-cols-[minmax(0,1fr)_10rem]">
-            <Field className="min-w-0">
+        <FieldGroup>
+          <Field className="min-w-0">
+            <div className="flex items-center justify-between gap-2">
               <FieldLabel htmlFor={hostId}>
                 {subdomainMode ? "Subdomain" : "Domain"}
               </FieldLabel>
-              <div className="flex items-center gap-2">
+              {wildcardBase && (
+                <Tabs
+                  value={subdomainMode ? "subdomain" : "custom"}
+                  onValueChange={(next) => {
+                    if (typeof next !== "string") return
+                    const wantCustom = next === "custom"
+                    if (wantCustom === useCustomDomain) return
+                    setUseCustomDomain(wantCustom)
+                    setRouteHost("")
+                  }}
+                >
+                  <TabsList
+                    aria-label="Domain type"
+                    className="p-0.5 group-data-horizontal/tabs:h-7"
+                  >
+                    <TabsTrigger
+                      value="subdomain"
+                      disabled={savingRoute}
+                      className="px-2 text-xs"
+                    >
+                      Subdomain
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value="custom"
+                      disabled={savingRoute}
+                      className="px-2 text-xs"
+                    >
+                      Custom
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+              )}
+            </div>
+            <InputGroup>
+              <InputGroupAddon align="inline-start" className="gap-1.5 pr-1">
                 <Select
                   value={routeAutoHttps ? "https" : "http"}
-                  items={{ https: "HTTPS", http: "HTTP" }}
+                  items={{ https: "https://", http: "http://" }}
                   onValueChange={(value) =>
                     setRouteAutoHttps(value === "https")
                   }
@@ -532,39 +581,67 @@ export function DomainBindingForm({
                 >
                   <SelectTrigger
                     aria-label="Protocol"
-                    className="w-24 shrink-0"
+                    className="h-7 w-auto gap-1 border-0 bg-transparent px-1.5 font-mono text-xs text-muted-foreground shadow-none focus-visible:ring-0 dark:bg-transparent"
                   >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent align="start" alignItemWithTrigger={false}>
                     <SelectGroup>
-                      <SelectItem value="https">HTTPS</SelectItem>
-                      <SelectItem value="http">HTTP</SelectItem>
+                      <SelectItem value="https">https://</SelectItem>
+                      <SelectItem value="http">http://</SelectItem>
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                  <Input
-                    id={hostId}
-                    required
-                    disabled={savingRoute}
-                    placeholder={subdomainMode ? app.slug : "app.example.com"}
-                    className="font-mono"
-                    value={routeHost}
-                    onChange={(e) => setRouteHost(e.target.value)}
-                  />
-                  {subdomainMode && (
-                    <Badge
-                      variant="secondary"
-                      className="max-w-[45%] shrink-0 font-mono"
-                      title={wildcardBase ?? undefined}
-                    >
-                      <span className="truncate">.{wildcardBase}</span>
-                    </Badge>
-                  )}
-                </div>
-              </div>
-            </Field>
+                <Separator orientation="vertical" className="h-4" />
+              </InputGroupAddon>
+              <InputGroupInput
+                id={hostId}
+                required
+                disabled={savingRoute}
+                placeholder={subdomainMode ? app.slug : "app.example.com"}
+                className="font-mono"
+                value={routeHost}
+                onChange={(e) => setRouteHost(e.target.value)}
+              />
+              {subdomainMode && (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupText className="font-mono text-xs whitespace-nowrap">
+                    .{wildcardBase}
+                  </InputGroupText>
+                </InputGroupAddon>
+              )}
+            </InputGroup>
+            <FieldDescription className="flex min-w-0 items-center gap-1.5 text-xs">
+              <span className="shrink-0">Preview:</span>
+              <span
+                className={cn(
+                  "truncate font-mono",
+                  trimmedDomainHost
+                    ? "text-foreground"
+                    : "text-muted-foreground"
+                )}
+              >
+                {livePreviewUrl}
+              </span>
+            </FieldDescription>
+          </Field>
+
+          {services ? (
+            <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_7rem_7rem]">
+              {composeServiceFields}
+              <Field className="min-w-0">
+                <FieldLabel htmlFor={pathId}>Path prefix</FieldLabel>
+                <Input
+                  id={pathId}
+                  placeholder="/"
+                  disabled={savingRoute}
+                  className="font-mono"
+                  value={routePath}
+                  onChange={(e) => setRoutePath(e.target.value)}
+                />
+              </Field>
+            </div>
+          ) : (
             <Field className="min-w-0">
               <FieldLabel htmlFor={pathId}>Path prefix</FieldLabel>
               <Input
@@ -576,17 +653,17 @@ export function DomainBindingForm({
                 onChange={(e) => setRoutePath(e.target.value)}
               />
             </Field>
-          </div>
-        </>
+          )}
+        </FieldGroup>
       )}
 
       {exposureMode === "local_port" && (
-        <div className="flex flex-col gap-3">
+        <FieldGroup>
           <div
             className={
               services
-                ? "grid grid-cols-1 items-start gap-3 @md:grid-cols-[10rem_minmax(0,1fr)_8rem]"
-                : "grid grid-cols-1 items-start gap-3 @md:grid-cols-2"
+                ? "grid grid-cols-1 items-start gap-3 sm:grid-cols-[9rem_minmax(0,1fr)_7rem]"
+                : "grid grid-cols-1 items-start gap-3 sm:grid-cols-2"
             }
           >
             <Field className="min-w-0">
@@ -639,7 +716,8 @@ export function DomainBindingForm({
                     key={port}
                     type="button"
                     size="sm"
-                    variant={active ? "default" : "outline"}
+                    variant={active ? "secondary" : "outline"}
+                    aria-pressed={active}
                     disabled={savingRoute}
                     className="font-mono"
                     onClick={() => setListenPort(String(port))}
@@ -650,12 +728,12 @@ export function DomainBindingForm({
               })}
             </div>
           )}
-        </div>
+        </FieldGroup>
       )}
 
       {exposureMode === "local_domain" && (
-        <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-1 items-start gap-3 @md:grid-cols-[minmax(0,1fr)_10rem]">
+        <FieldGroup>
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
             <Field className="min-w-0">
               <FieldLabel htmlFor={hostId}>Local hostname</FieldLabel>
               <Input
@@ -688,8 +766,11 @@ export function DomainBindingForm({
                 size="sm"
                 variant={
                   routeHost.trim().toLowerCase() === nipIoSuggestion
-                    ? "default"
+                    ? "secondary"
                     : "outline"
+                }
+                aria-pressed={
+                  routeHost.trim().toLowerCase() === nipIoSuggestion
                 }
                 disabled={savingRoute}
                 onClick={() => setRouteHost(nipIoSuggestion)}
@@ -703,9 +784,10 @@ export function DomainBindingForm({
               size="sm"
               variant={
                 routeHost.trim().toLowerCase() === localSuggestion
-                  ? "default"
+                  ? "secondary"
                   : "outline"
               }
+              aria-pressed={routeHost.trim().toLowerCase() === localSuggestion}
               disabled={savingRoute}
               onClick={() => setRouteHost(localSuggestion)}
             >
@@ -713,7 +795,7 @@ export function DomainBindingForm({
               <span className="font-mono opacity-75">{localSuggestion}</span>
             </Button>
           </div>
-        </div>
+        </FieldGroup>
       )}
 
       {exposureMode === "tailscale" && (
@@ -865,26 +947,36 @@ export function DomainBindingForm({
 
           <Field>
             <FieldLabel>Access scope</FieldLabel>
-            <ToggleGroup
-              aria-label="Tailscale access scope"
-              variant="outline"
-              spacing={0}
-              className="grid w-full grid-cols-1 sm:grid-cols-2"
-              value={[tailscaleFunnel ? "funnel" : "private"]}
+            <Tabs
+              value={tailscaleFunnel ? "funnel" : "private"}
               onValueChange={(next) => {
-                const picked = next[0]
-                if (picked) selectTailscaleScope(picked === "funnel")
+                if (typeof next === "string") {
+                  selectTailscaleScope(next === "funnel")
+                }
               }}
             >
-              <ToggleGroupItem value="private" disabled={savingRoute}>
-                <LockKeyholeIcon />
-                Tailnet Private
-              </ToggleGroupItem>
-              <ToggleGroupItem value="funnel" disabled={savingRoute}>
-                <GlobeIcon />
-                Public Funnel
-              </ToggleGroupItem>
-            </ToggleGroup>
+              <TabsList
+                aria-label="Tailscale access scope"
+                className="grid w-full grid-cols-1 group-data-horizontal/tabs:h-auto sm:grid-cols-2"
+              >
+                <TabsTrigger
+                  value="private"
+                  disabled={savingRoute}
+                  className="min-h-8"
+                >
+                  <LockKeyholeIcon />
+                  Tailnet Private
+                </TabsTrigger>
+                <TabsTrigger
+                  value="funnel"
+                  disabled={savingRoute}
+                  className="min-h-8"
+                >
+                  <GlobeIcon />
+                  Public Funnel
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </Field>
 
           {tailscaleFunnel ? (
@@ -892,28 +984,28 @@ export function DomainBindingForm({
               <FieldLabel>
                 Funnel {tailscaleProtocol === "tcp" ? "TCP" : "HTTPS"} port
               </FieldLabel>
-              <ToggleGroup
-                aria-label="Tailscale Funnel port"
-                variant="outline"
-                spacing={0}
-                className="grid w-full grid-cols-3"
-                value={[String(effectiveTailscalePort)]}
+              <Tabs
+                value={String(effectiveTailscalePort)}
                 onValueChange={(next) => {
-                  const picked = next[0]
-                  if (picked) setListenPort(picked)
+                  if (typeof next === "string") setListenPort(next)
                 }}
               >
-                {FUNNEL_PORTS.map((port) => (
-                  <ToggleGroupItem
-                    key={port}
-                    value={String(port)}
-                    disabled={savingRoute}
-                    className="font-mono"
-                  >
-                    :{port}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
+                <TabsList
+                  aria-label="Tailscale Funnel port"
+                  className="grid w-full grid-cols-3"
+                >
+                  {FUNNEL_PORTS.map((port) => (
+                    <TabsTrigger
+                      key={port}
+                      value={String(port)}
+                      disabled={savingRoute}
+                      className="font-mono"
+                    >
+                      :{port}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
             </Field>
           ) : (
             <Field className="min-w-0">
@@ -971,26 +1063,27 @@ export function DomainBindingForm({
                 <span className="text-xs font-medium text-muted-foreground">
                   Protocol
                 </span>
-                <ToggleGroup
-                  aria-label="Tailscale protocol"
-                  variant="outline"
-                  size="sm"
-                  spacing={0}
-                  value={[tailscaleProtocol]}
+                <Tabs
+                  value={tailscaleProtocol}
                   onValueChange={(next) => {
-                    const picked = next[0] as TailscaleProtocol | undefined
-                    if (!picked) return
+                    if (typeof next !== "string") return
+                    const picked = next as TailscaleProtocol
                     setTailscaleProtocol(picked)
                     if (picked === "tcp") setRoutePath("/")
                   }}
                 >
-                  <ToggleGroupItem value="https" disabled={savingRoute}>
-                    HTTPS
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="tcp" disabled={savingRoute}>
-                    TCP
-                  </ToggleGroupItem>
-                </ToggleGroup>
+                  <TabsList
+                    aria-label="Tailscale protocol"
+                    className="p-0.5 group-data-horizontal/tabs:h-8"
+                  >
+                    <TabsTrigger value="https" disabled={savingRoute}>
+                      HTTPS
+                    </TabsTrigger>
+                    <TabsTrigger value="tcp" disabled={savingRoute}>
+                      TCP
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
               </div>
 
               {tailscaleProtocol === "https" && (
@@ -1017,7 +1110,8 @@ export function DomainBindingForm({
                         key={port}
                         type="button"
                         size="sm"
-                        variant={selected ? "default" : "outline"}
+                        variant={selected ? "secondary" : "outline"}
+                        aria-pressed={selected}
                         disabled={savingRoute}
                         className="font-mono"
                         onClick={() => setListenPort(String(port))}
@@ -1046,11 +1140,13 @@ export function DomainBindingForm({
         </div>
       )}
 
-      {services && exposureMode !== "local_port" && (
-        <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
-          {composeServiceFields}
-        </div>
-      )}
+      {services &&
+        exposureMode !== "domain" &&
+        exposureMode !== "local_port" && (
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
+            {composeServiceFields}
+          </div>
+        )}
 
       <Separator />
 

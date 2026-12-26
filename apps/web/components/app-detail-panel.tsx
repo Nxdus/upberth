@@ -139,7 +139,6 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   Tooltip,
   TooltipContent,
@@ -1546,9 +1545,9 @@ export function AppDetailPanel({
               aria-label="Loading deployments…"
               className="overflow-hidden lg:min-h-64 lg:flex-1"
             >
-              <CardContent className="grid grid-cols-1 p-0 lg:h-full lg:grid-cols-[15rem_minmax(0,1fr)]">
+              <CardContent className="grid grid-cols-1 gap-0 p-0 lg:h-full lg:grid-cols-[15rem_minmax(0,1fr)]">
                 <div className="flex flex-col border-b lg:border-r lg:border-b-0">
-                  <div className="flex shrink-0 items-center justify-between border-b px-4 py-3">
+                  <div className="flex h-12 shrink-0 items-center justify-between border-b px-4">
                     <Skeleton className="h-4 w-16" />
                     <Skeleton className="h-4 w-6" />
                   </div>
@@ -1598,10 +1597,10 @@ export function AppDetailPanel({
             </Empty>
           ) : (
             <Card className="overflow-hidden p-0 lg:min-h-64 lg:flex-1">
-              <CardContent className="grid grid-cols-1 p-0 lg:h-full lg:grid-cols-[15rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
+              <CardContent className="grid grid-cols-1 gap-0 p-0 lg:h-full lg:grid-cols-[15rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
                 {/* Releases rail */}
                 <div className="flex flex-col border-b lg:border-r lg:border-b-0">
-                  <div className="flex shrink-0 items-center justify-between border-b px-4 py-3 text-xs text-muted-foreground">
+                  <div className="flex h-12 shrink-0 items-center justify-between border-b px-4 text-xs text-muted-foreground">
                     <span className="font-medium text-foreground">
                       Releases
                     </span>
@@ -1700,7 +1699,7 @@ export function AppDetailPanel({
 
                 {/* Live log console */}
                 <div className="flex min-w-0 flex-col">
-                  <div className="flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5">
+                  <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4">
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="shrink-0 text-sm font-medium whitespace-nowrap">
                         Build &amp; Deploy Logs
@@ -2170,7 +2169,7 @@ export function AppDetailPanel({
           />
 
           <Dialog open={addRouteOpen} onOpenChange={setAddRouteOpen}>
-            <DialogContent className="sm:max-w-lg">
+            <DialogContent className="sm:max-w-xl">
               <DialogHeader>
                 <DialogTitle>Add Route</DialogTitle>
                 <DialogDescription>
@@ -2217,33 +2216,31 @@ export function AppDetailPanel({
               <form onSubmit={saveRouteEdit} className="flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-medium">Protocol</span>
-                  <ToggleGroup
-                    variant="outline"
-                    size="sm"
-                    spacing={0}
-                    value={[editProtocol]}
+                  <Tabs
+                    value={editProtocol}
                     onValueChange={(next) => {
-                      const picked = next[0] as TailscaleProtocol | undefined
-                      if (!picked) return
+                      if (typeof next !== "string") return
+                      const picked = next as TailscaleProtocol
                       setEditProtocol(picked)
                       if (picked === "tcp") setEditPath("/")
                     }}
                   >
-                    <ToggleGroupItem value="https">HTTPS</ToggleGroupItem>
-                    <ToggleGroupItem value="tcp">TCP</ToggleGroupItem>
-                  </ToggleGroup>
+                    <TabsList
+                      aria-label="Protocol"
+                      className="p-0.5 group-data-horizontal/tabs:h-8"
+                    >
+                      <TabsTrigger value="https">HTTPS</TabsTrigger>
+                      <TabsTrigger value="tcp">TCP</TabsTrigger>
+                    </TabsList>
+                  </Tabs>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-medium">Access scope</span>
-                  <ToggleGroup
-                    variant="outline"
-                    size="sm"
-                    spacing={0}
-                    value={[editFunnel ? "funnel" : "private"]}
+                  <Tabs
+                    value={editFunnel ? "funnel" : "private"}
                     onValueChange={(next) => {
-                      const picked = next[0]
-                      if (!picked) return
-                      const wantFunnel = picked === "funnel"
+                      if (typeof next !== "string") return
+                      const wantFunnel = next === "funnel"
                       setEditFunnel(wantFunnel)
                       if (
                         wantFunnel &&
@@ -2255,39 +2252,40 @@ export function AppDetailPanel({
                       }
                     }}
                   >
-                    <ToggleGroupItem value="private">
-                      Tailnet Private
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="funnel">
-                      Public Funnel
-                    </ToggleGroupItem>
-                  </ToggleGroup>
+                    <TabsList
+                      aria-label="Access scope"
+                      className="p-0.5 group-data-horizontal/tabs:h-8"
+                    >
+                      <TabsTrigger value="private">Tailnet Private</TabsTrigger>
+                      <TabsTrigger value="funnel">Public Funnel</TabsTrigger>
+                    </TabsList>
+                  </Tabs>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Field>
                     <FieldLabel htmlFor="edit-ts-port">Port</FieldLabel>
                     {editFunnel ? (
-                      <ToggleGroup
-                        variant="outline"
-                        size="sm"
-                        spacing={0}
-                        className="grid w-full grid-cols-3"
-                        value={[editPort]}
+                      <Tabs
+                        value={editPort}
                         onValueChange={(next) => {
-                          const picked = next[0]
-                          if (picked) setEditPort(picked)
+                          if (typeof next === "string") setEditPort(next)
                         }}
                       >
-                        {FUNNEL_PORTS.map((port) => (
-                          <ToggleGroupItem
-                            key={port}
-                            value={String(port)}
-                            className="font-mono"
-                          >
-                            :{port}
-                          </ToggleGroupItem>
-                        ))}
-                      </ToggleGroup>
+                        <TabsList
+                          aria-label="Funnel port"
+                          className="grid w-full grid-cols-3"
+                        >
+                          {FUNNEL_PORTS.map((port) => (
+                            <TabsTrigger
+                              key={port}
+                              value={String(port)}
+                              className="font-mono"
+                            >
+                              :{port}
+                            </TabsTrigger>
+                          ))}
+                        </TabsList>
+                      </Tabs>
                     ) : (
                       <Input
                         id="edit-ts-port"
