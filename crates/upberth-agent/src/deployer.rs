@@ -286,22 +286,37 @@ async fn run_pipeline(
             (image.to_string(), Some(container_name))
         }
         BuildStrategy::Compose => {
-            let repo_dir = clone_git_repo(cmd, &build_root, out_tx, seq).await?;
-            let build_dir = resolve_build_dir(&repo_dir, cmd.base_dir.as_deref())?;
-            if let Some(bd) = cmd.base_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+            let is_inline = cmd.inline_compose.is_some();
+            let (build_dir, compose_file) = if let Some(inline_yaml) = cmd.inline_compose.as_deref()
+            {
                 emit_log(
                     out_tx,
                     cmd.deployment_id,
                     seq,
                     LogStream::System,
-                    format!("Using monorepo base directory: {bd}"),
+                    "Materializing inline Compose stack template".to_string(),
                 );
-            }
-            let compose_file = cmd
-                .compose_path
-                .as_deref()
-                .unwrap_or("docker-compose.yml");
-            let project_name = cmd.compose_project.as_ref()
+                let dir =
+                    materialize_inline_compose(&build_root, inline_yaml, &cmd.inline_compose_files)?;
+                (dir, "docker-compose.yml")
+            } else {
+                let repo_dir = clone_git_repo(cmd, &build_root, out_tx, seq).await?;
+                let dir = resolve_build_dir(&repo_dir, cmd.base_dir.as_deref())?;
+                if let Some(bd) = cmd.base_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+                    emit_log(
+                        out_tx,
+                        cmd.deployment_id,
+                        seq,
+                        LogStream::System,
+                        format!("Using monorepo base directory: {bd}"),
+                    );
+                }
+                let file = cmd.compose_path.as_deref().unwrap_or("docker-compose.yml");
+                (dir, file)
+            };
+            let project_name = cmd
+                .compose_project
+                .as_ref()
                 .map(|project| project.name.clone())
                 .unwrap_or_else(|| format!("{}{preview_suffix}", cmd.app_slug));
 
@@ -314,7 +329,7 @@ async fn run_pipeline(
                 "--env-file".to_string(),
                 env_file.to_string_lossy().to_string(),
             ];
-            if cmd.no_cache {
+            if cmd.no_cache && !is_inline {
                 let mut build_args = base_args.clone();
                 build_args.extend(["build".to_string(), "--no-cache".to_string()]);
                 run_streaming(
@@ -331,7 +346,7 @@ async fn run_pipeline(
             up_args.extend([
                 "up".to_string(),
                 "-d".to_string(),
-                if cmd.no_cache {
+                if cmd.no_cache || is_inline {
                     "--no-build".to_string()
                 } else {
                     "--build".to_string()
@@ -365,6 +380,64 @@ async fn run_pipeline(
     };
 
     Ok(result)
+}
+
+pub(crate) fn materialize_inline_compose(
+    root: &Path,
+    compose_yaml: &str,
+    files: &[upberth_protocol::InlineComposeFile],
+) -> Result<PathBuf, String> {
+    let stack_dir = root.join("inline-compose");
+    std::fs::create_dir_all(&stack_dir)
+        .map_err(|e| format!("Failed creating inline compose directory: {e}"))?;
+    std::fs::write(stack_dir.join("docker-compose.yml"), compose_yaml)
+        .map_err(|e| format!("Failed writing docker-compose.yml: {e}"))?;
+    for file in files {
+        let rel = validate_relative_compose_path(&file.path)?;
+        let target = stack_dir.join(rel);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed creating directory for {}: {e}", file.path))?;
+        }
+        std::fs::write(&target, &file.content)
+            .map_err(|e| format!("Failed writing sidecar file {}: {e}", file.path))?;
+    }
+    Ok(stack_dir)
+}
+
+fn validate_relative_compose_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Inline compose file path cannot be empty".into());
+    }
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') || trimmed.contains('\0') {
+        return Err(format!("Inline compose file path must be relative: {trimmed}"));
+    }
+    let normalized = trimmed.replace('\\', "/");
+    let mut clean = PathBuf::new();
+    for segment in normalized.split('/') {
+        match segment {
+            "" | "." => continue,
+            ".." => {
+                return Err(format!(
+                    "Inline compose file path cannot traverse parent directories: {trimmed}"
+                ));
+            }
+            part if part.contains(':') => {
+                return Err(format!(
+                    "Inline compose file path cannot contain drive prefix: {trimmed}"
+                ));
+            }
+            part => clean.push(part),
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(format!("Inline compose file path is invalid: {trimmed}"));
+    }
+    if clean == Path::new("docker-compose.yml") {
+        return Err("Inline compose sidecar file cannot overwrite docker-compose.yml".into());
+    }
+    Ok(clean)
 }
 
 async fn clone_git_repo(
@@ -1072,6 +1145,8 @@ mod tests {
             image: Some("nginx:alpine".into()),
             dockerfile_path: None,
             compose_path: None,
+            inline_compose: None,
+            inline_compose_files: vec![],
             base_dir: None,
             healthcheck_path: None,
             container_port: 80,
@@ -1135,6 +1210,8 @@ mod tests {
             image: Some("nginx:alpine".into()),
             dockerfile_path: None,
             compose_path: None,
+            inline_compose: None,
+            inline_compose_files: vec![],
             base_dir: None,
             healthcheck_path: None,
             container_port: 80,
@@ -1176,5 +1253,37 @@ mod tests {
         assert!(resolve_build_dir(Path::new("."), Some("/etc")).is_err());
         assert!(resolve_build_dir(Path::new("."), Some("")).is_ok());
         assert!(resolve_build_dir(Path::new("."), None).is_ok());
+    }
+
+    #[test]
+    fn materializes_inline_compose_and_rejects_traversal() {
+        use upberth_protocol::InlineComposeFile;
+
+        let root = std::env::temp_dir().join(format!("upberth-inline-test-{}", Uuid::new_v4()));
+        let files = vec![InlineComposeFile {
+            path: "config/settings.yml".into(),
+            content: "mode: test\n".into(),
+        }];
+        let dir = materialize_inline_compose(&root, "services:\n  app:\n    image: nginx\n", &files)
+            .expect("materialize inline compose");
+        assert!(dir.join("docker-compose.yml").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("config/settings.yml")).unwrap(),
+            "mode: test\n"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+
+        for bad in ["", "../escape.yml", "/etc/passwd", "C:\\temp\\a.yml", "docker-compose.yml"] {
+            let err = materialize_inline_compose(
+                &root,
+                "services: {}",
+                &[InlineComposeFile {
+                    path: bad.into(),
+                    content: "x".into(),
+                }],
+            );
+            assert!(err.is_err(), "expected error for path {bad:?}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

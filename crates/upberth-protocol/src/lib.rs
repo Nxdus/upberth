@@ -266,6 +266,10 @@ pub struct DeployCommand {
     pub dockerfile_path: Option<String>,
     pub compose_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline_compose: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inline_compose_files: Vec<InlineComposeFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_dir: Option<String>,
     pub healthcheck_path: Option<String>,
     pub container_port: u16,
@@ -301,6 +305,13 @@ pub struct DeployCommand {
     pub gpu_passthrough: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_device_path: Option<String>,
+}
+
+/// Sidecar configuration file written alongside an inline Compose stack template.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InlineComposeFile {
+    pub path: String,
+    pub content: String,
 }
 
 /// Ephemeral container registry credentials sent to an agent only during a single deploy pull.
@@ -1239,6 +1250,8 @@ mod tests {
             image: None,
             dockerfile_path: Some("Dockerfile".into()),
             compose_path: None,
+            inline_compose: None,
+            inline_compose_files: vec![],
             base_dir: Some("apps/web".into()),
             healthcheck_path: Some("/health".into()),
             container_port: 3000,
