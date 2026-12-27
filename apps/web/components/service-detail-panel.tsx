@@ -24,6 +24,13 @@ import { AppTemplateLogo } from "@/components/app-template-logo"
 import { ContainerLogsConsole } from "@/components/container-logs-console"
 import { formatServiceEngineLabel } from "@/lib/managed-service-engines"
 import { StatusIndicator } from "@/components/status-indicator"
+import { PortConflictAlert } from "@/components/port-conflict-alert"
+import {
+  checkNodePorts,
+  type NodePortCheckResponse,
+  type PortConflictErrorPayload,
+} from "@/lib/ports"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -153,6 +160,10 @@ export function ServiceDetailPanel({
   const [hostPort, setHostPort] = React.useState(String(service.host_port))
   const [databaseName, setDatabaseName] = React.useState(service.database_name)
   const [nodeId, setNodeId] = React.useState(service.node_id ?? "none")
+  const [portCheck, setPortCheck] =
+    React.useState<NodePortCheckResponse | null>(null)
+  const [forceOverride, setForceOverride] = React.useState(false)
+  const [overrideReason, setOverrideReason] = React.useState("")
   const [saving, setSaving] = React.useState(false)
   const [actionBusy, setActionBusy] = React.useState<string | null>(null)
 
@@ -206,6 +217,14 @@ export function ServiceDetailPanel({
     }
   }, [activeSection, loadBackups])
 
+  useLiveInvalidation(
+    ["backups", "services"],
+    () => {
+      void loadBackups()
+    },
+    { enabled: activeSection === "backups" }
+  )
+
   async function loadCredentials() {
     if (!canManage || loadingCreds) return
     setLoadingCreds(true)
@@ -229,6 +248,41 @@ export function ServiceDetailPanel({
     }
   }
 
+  const parsedCfgPort = Number(hostPort)
+  const portOrNodeChanged =
+    parsedCfgPort !== service.host_port ||
+    (nodeId === "none" ? null : nodeId) !== service.node_id
+  const canCheckCfgPort =
+    portOrNodeChanged &&
+    nodeId !== "none" &&
+    Number.isInteger(parsedCfgPort) &&
+    parsedCfgPort >= 1 &&
+    parsedCfgPort <= 65535
+  React.useEffect(() => {
+    if (!canCheckCfgPort) return
+    let active = true
+    const timer = window.setTimeout(() => {
+      void checkNodePorts(
+        nodeId,
+        [{ port: parsedCfgPort, protocol: "tcp", host_ip: "127.0.0.1" }],
+        {
+          service_id: service.id,
+          container_names: [service.container_name],
+        }
+      )
+        .then((res) => {
+          if (active) setPortCheck(res)
+        })
+        .catch(() => {})
+    }, 250)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [nodeId, parsedCfgPort, canCheckCfgPort, service.id, service.container_name])
+  const visiblePortCheck =
+    canCheckCfgPort && portCheck?.node_id === nodeId ? portCheck : null
+
   async function saveConfig(redeployAfter: boolean) {
     if (!canManage) return
     setSaving(true)
@@ -242,14 +296,29 @@ export function ServiceDetailPanel({
           host_port: Number(hostPort) || service.host_port,
           database_name: databaseName.trim() || service.database_name,
           node_id: nodeId === "none" ? null : nodeId,
+          force_override: forceOverride,
+          override_reason: forceOverride ? overrideReason.trim() : undefined,
         }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
+        const errPayload = data as PortConflictErrorPayload
+        if (res.status === 409 && errPayload.conflicts?.length) {
+          setPortCheck({
+            node_id: nodeId,
+            online: true,
+            scan_fresh: true,
+            scan_warning: errPayload.scan_warning,
+            can_override: Boolean(errPayload.can_override),
+            ok: false,
+            conflicts: errPayload.conflicts,
+            suggestions: errPayload.suggestions ?? {},
+          })
+        }
         toast.add({
           type: "error",
           title: "Failed to save service configuration",
-          description: (data as { error?: string }).error,
+          description: errPayload.error,
         })
         return
       }
@@ -665,7 +734,10 @@ export function ServiceDetailPanel({
                         required
                         className="font-mono tabular-nums"
                         value={hostPort}
-                        onChange={(e) => setHostPort(e.target.value)}
+                        onChange={(e) => {
+                          setHostPort(e.target.value)
+                          setForceOverride(false)
+                        }}
                       />
                     </Field>
 
@@ -684,6 +756,21 @@ export function ServiceDetailPanel({
                       </Field>
                     )}
                   </div>
+                  {visiblePortCheck && (
+                    <PortConflictAlert
+                      conflicts={visiblePortCheck.conflicts}
+                      scanWarning={visiblePortCheck.scan_warning}
+                      canOverride={visiblePortCheck.can_override}
+                      forceOverride={forceOverride}
+                      overrideReason={overrideReason}
+                      onForceOverrideChange={setForceOverride}
+                      onOverrideReasonChange={setOverrideReason}
+                      onPickPort={(p) => {
+                        setHostPort(String(p))
+                        setForceOverride(false)
+                      }}
+                    />
+                  )}
                 </FieldGroup>
               </CardContent>
               <CardFooter className="justify-end gap-2">

@@ -19,6 +19,7 @@ import { ApplicationMetrics } from "@/components/application-metrics"
 import { ContainerLogsConsole } from "@/components/container-logs-console"
 import { LogLinesSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardTitle } from "@/components/ui/card"
 import {
@@ -116,6 +117,12 @@ export function DomainDnsStatus({ host }: { host: string }) {
       })
     return () => controller.abort()
   }, [host, attempt])
+
+  useLiveInvalidation(
+    ["routes"],
+    () => setAttempt((prev) => prev + 1),
+    { fallbackIntervalMs: 60_000 }
+  )
 
   return (
     <div className="flex items-center gap-1.5">

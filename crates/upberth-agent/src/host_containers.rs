@@ -18,6 +18,7 @@ const INSPECT_FORMAT: &str = concat!(
     "\"Created\":{{json .Created}},",
     "\"Config\":{\"Image\":{{json .Config.Image}},\"Labels\":{{json .Config.Labels}}},",
     "\"State\":{{json .State}},",
+    "\"HostConfig\":{\"PortBindings\":{{json .HostConfig.PortBindings}}},",
     "\"NetworkSettings\":{\"Ports\":{{json .NetworkSettings.Ports}}},",
     "\"Mounts\":{{json .Mounts}}}",
 );
@@ -30,8 +31,15 @@ struct InspectContainer {
     created: Option<String>,
     config: InspectConfig,
     state: InspectState,
+    host_config: Option<InspectHostConfig>,
     network_settings: Option<InspectNetworkSettings>,
     mounts: Option<Vec<InspectMount>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectHostConfig {
+    port_bindings: Option<BTreeMap<String, Option<Vec<InspectPortBinding>>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -217,7 +225,8 @@ pub fn parse_inspect_line(line: &str) -> Result<HostContainerInfo, String> {
     };
 
     let mut ports = Vec::new();
-    if let Some(port_map) = raw.network_settings.and_then(|ns| ns.ports) {
+    let mut seen_bindings: HashSet<(Option<String>, Option<u16>, u16, String)> = HashSet::new();
+    let mut push_port_map = |port_map: BTreeMap<String, Option<Vec<InspectPortBinding>>>, include_exposed_only: bool| {
         for (spec, bindings) in port_map {
             let Some((port_str, proto)) = spec.split_once('/') else {
                 continue;
@@ -225,26 +234,48 @@ pub fn parse_inspect_line(line: &str) -> Result<HostContainerInfo, String> {
             let Ok(container_port) = port_str.parse::<u16>() else {
                 continue;
             };
+            let proto_lower = proto.to_ascii_lowercase();
             match bindings {
                 Some(list) if !list.is_empty() => {
                     for b in list {
+                        let host_ip = b.host_ip.filter(|s| !s.is_empty());
+                        let norm_ip = match host_ip.as_deref() {
+                            None | Some("") | Some("*") => "0.0.0.0",
+                            Some(ip) => ip,
+                        };
                         let host_port = b.host_port.as_deref().and_then(|p| p.parse::<u16>().ok());
+                        let key = (Some(norm_ip.to_string()), host_port, container_port, proto_lower.clone());
+                        if seen_bindings.insert(key) {
+                            ports.push(HostContainerPort {
+                                host_ip,
+                                host_port,
+                                container_port,
+                                protocol: proto_lower.clone(),
+                            });
+                        }
+                    }
+                }
+                _ if include_exposed_only => {
+                    let key = (None, None, container_port, proto_lower.clone());
+                    if seen_bindings.insert(key) {
                         ports.push(HostContainerPort {
-                            host_ip: b.host_ip.filter(|s| !s.is_empty()),
-                            host_port,
+                            host_ip: None,
+                            host_port: None,
                             container_port,
-                            protocol: proto.to_ascii_lowercase(),
+                            protocol: proto_lower,
                         });
                     }
                 }
-                _ => ports.push(HostContainerPort {
-                    host_ip: None,
-                    host_port: None,
-                    container_port,
-                    protocol: proto.to_ascii_lowercase(),
-                }),
+                _ => {}
             }
         }
+    };
+    // Always merge HostConfig.PortBindings so stopped containers retain their reserved host ports.
+    if let Some(pb) = raw.host_config.and_then(|hc| hc.port_bindings) {
+        push_port_map(pb, false);
+    }
+    if let Some(port_map) = raw.network_settings.and_then(|ns| ns.ports) {
+        push_port_map(port_map, true);
     }
 
     let mounts = raw

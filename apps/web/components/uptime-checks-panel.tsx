@@ -4,6 +4,7 @@ import * as React from "react"
 import { ActivityIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -44,6 +45,10 @@ export function UptimeChecksPanel() {
     const data = (await res.json()) as { checks: UptimeCheckRecord[] }
     setChecks(data.checks ?? [])
   }, [])
+
+  useLiveInvalidation(["uptime"], () => {
+    void refresh()
+  })
 
   React.useEffect(() => {
     let active = true

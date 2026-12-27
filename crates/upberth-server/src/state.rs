@@ -5,8 +5,9 @@ use serde::Serialize;
 use tokio::sync::{broadcast, mpsc, oneshot, RwLock};
 use upberth_protocol::{
     AgentHello, AgentUpdateResponse, AppTailscaleSidecarResponse, ContainerActionResponse,
-    DeployLogChunk, DockerPruneResponse, FanControlResponse, HostContainerControlResponse,
-    HostContainersResponse, HostMetrics, NodeCapabilities, ProxyControlResponse,
+    DeployLogChunk, DockerPruneResponse, ExecTaskResponse, FanControlResponse,
+    HostContainerControlResponse, HostContainerInfo, HostContainersResponse, HostListeningPort,
+    HostListeningPortsResponse, HostMetrics, NodeCapabilities, ProxyControlResponse,
     ReconcileRoutesResult, ServerMessage, TailscaleControlResponse, TailscaleStatus,
 };
 use uuid::Uuid;
@@ -16,6 +17,7 @@ use crate::{
     crypto::SecretBox,
     domains::DomainStore,
     github::{GitHubStore, PendingManifestState},
+    oauth::OAuthStore,
     ops_store::OpsStore,
     phase5_ops::Phase5Store,
     repo::Repository,
@@ -72,6 +74,26 @@ pub struct RouteReconcileState {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct CachedNodePortScan {
+    pub containers: Vec<HostContainerInfo>,
+    pub listening_ports: Vec<HostListeningPort>,
+    pub scanned_at: Option<DateTime<Utc>>,
+}
+
+/// Lightweight invalidation event pushed over `/api/v1/events/stream`.
+#[derive(Debug, Clone, Serialize)]
+pub struct LiveEvent {
+    pub topic: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource_id: Option<Uuid>,
+    pub at: DateTime<Utc>,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<ServerConfig>,
@@ -83,6 +105,7 @@ pub struct AppState {
     pub sidecars: TailscaleSidecarStore,
     pub updates: UpdateStore,
     pub phase5: Phase5Store,
+    pub oauth: OAuthStore,
     pub secrets: SecretBox,
     pub nodes: Arc<RwLock<HashMap<Uuid, NodeSnapshot>>>,
     pub bootstrap_nodes: Arc<RwLock<std::collections::HashSet<Uuid>>>,
@@ -97,14 +120,19 @@ pub struct AppState {
         Arc<RwLock<HashMap<Uuid, oneshot::Sender<TailscaleControlResponse>>>>,
     pub pending_sidecars: Arc<RwLock<HashMap<Uuid, oneshot::Sender<AppTailscaleSidecarResponse>>>>,
     pub pending_host_containers: Arc<RwLock<HashMap<Uuid, oneshot::Sender<HostContainersResponse>>>>,
+    pub pending_host_listening_ports:
+        Arc<RwLock<HashMap<Uuid, oneshot::Sender<HostListeningPortsResponse>>>>,
+    pub node_port_scan_cache: Arc<RwLock<HashMap<Uuid, CachedNodePortScan>>>,
     pub pending_host_container_controls:
         Arc<RwLock<HashMap<Uuid, oneshot::Sender<HostContainerControlResponse>>>>,
+    pub pending_exec_tasks: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ExecTaskResponse>>>>,
     pub pending_agent_updates: Arc<RwLock<HashMap<Uuid, oneshot::Sender<AgentUpdateResponse>>>>,
     pub pending_reconciles: Arc<RwLock<HashMap<Uuid, oneshot::Sender<ReconcileRoutesResult>>>>,
     pub route_reconcile_state: Arc<RwLock<HashMap<Uuid, RouteReconcileState>>>,
     pub terminal_sessions: Arc<RwLock<HashMap<Uuid, mpsc::UnboundedSender<TerminalRelayMessage>>>>,
     pub terminal_tickets: Arc<RwLock<HashMap<String, TerminalTicket>>>,
     pub pending_github_manifests: Arc<RwLock<HashMap<String, PendingManifestState>>>,
+    pub event_tx: broadcast::Sender<LiveEvent>,
 }
 
 impl AppState {
@@ -117,6 +145,8 @@ impl AppState {
         let sidecars = TailscaleSidecarStore::from_pool(repo.pg_pool());
         let updates = UpdateStore::from_pool(repo.pg_pool());
         let phase5 = Phase5Store::from_pool(repo.pg_pool());
+        let oauth = OAuthStore::from_pool(repo.pg_pool());
+        let (event_tx, _) = broadcast::channel(1024);
         Self {
             config: Arc::new(config),
             repo,
@@ -127,6 +157,7 @@ impl AppState {
             sidecars,
             updates,
             phase5,
+            oauth,
             secrets,
             nodes: Arc::new(RwLock::new(HashMap::new())),
             bootstrap_nodes: Arc::new(RwLock::new(std::collections::HashSet::new())),
@@ -140,14 +171,43 @@ impl AppState {
             pending_tailscale_controls: Arc::new(RwLock::new(HashMap::new())),
             pending_sidecars: Arc::new(RwLock::new(HashMap::new())),
             pending_host_containers: Arc::new(RwLock::new(HashMap::new())),
+            pending_host_listening_ports: Arc::new(RwLock::new(HashMap::new())),
+            node_port_scan_cache: Arc::new(RwLock::new(HashMap::new())),
             pending_host_container_controls: Arc::new(RwLock::new(HashMap::new())),
+            pending_exec_tasks: Arc::new(RwLock::new(HashMap::new())),
             pending_agent_updates: Arc::new(RwLock::new(HashMap::new())),
             pending_reconciles: Arc::new(RwLock::new(HashMap::new())),
             route_reconcile_state: Arc::new(RwLock::new(HashMap::new())),
             terminal_sessions: Arc::new(RwLock::new(HashMap::new())),
             terminal_tickets: Arc::new(RwLock::new(HashMap::new())),
             pending_github_manifests: Arc::new(RwLock::new(HashMap::new())),
+            event_tx,
         }
+    }
+
+    pub fn emit_event(
+        &self,
+        topic: &str,
+        workspace_id: Option<Uuid>,
+        node_id: Option<Uuid>,
+        resource_id: Option<Uuid>,
+    ) {
+        let _ = self.event_tx.send(LiveEvent {
+            topic: topic.into(),
+            workspace_id,
+            node_id,
+            resource_id,
+            at: Utc::now(),
+        });
+    }
+
+    pub async fn emit_node_event(&self, topic: &str, node_id: Uuid, resource_id: Option<Uuid>) {
+        let workspace_id = self.repo.node_workspace_id(node_id).await.ok().flatten();
+        self.emit_event(topic, workspace_id, Some(node_id), resource_id);
+    }
+
+    pub fn subscribe_events(&self) -> broadcast::Receiver<LiveEvent> {
+        self.event_tx.subscribe()
     }
 
     pub async fn register_node(
@@ -202,6 +262,7 @@ impl AppState {
                 .await;
         }
 
+        self.emit_node_event("nodes", node_id, Some(node_id)).await;
         conn_id
     }
 
@@ -225,17 +286,33 @@ impl AppState {
             .await;
         let _ = self.ops.record_metric_sample(node_id, &metrics).await;
 
-        let node_name = {
+        let (node_name, node_changed) = {
             let mut nodes = self.nodes.write().await;
             if let Some(node) = nodes.get_mut(&node_id) {
+                let was_online = node.status == NodeStatus::Online;
+                let prev_ts = node
+                    .metrics
+                    .as_ref()
+                    .and_then(|m| m.tailscale.as_ref())
+                    .map(|ts| (ts.installed, ts.connected, ts.backend_state.clone()));
+                let next_ts = metrics
+                    .tailscale
+                    .as_ref()
+                    .map(|ts| (ts.installed, ts.connected, ts.backend_state.clone()));
+                let changed = !was_online || prev_ts != next_ts;
+
                 node.status = NodeStatus::Online;
                 node.metrics = Some(metrics.clone());
                 node.last_heartbeat_at = Some(Utc::now());
-                node.node_name.clone()
+                (node.node_name.clone(), changed)
             } else {
-                node_id.to_string()
+                (node_id.to_string(), false)
             }
         };
+
+        if node_changed {
+            self.emit_node_event("nodes", node_id, Some(node_id)).await;
+        }
 
         crate::phase3::evaluate_metrics_alerts(self, node_id, &node_name, &metrics).await;
     }
@@ -261,7 +338,34 @@ impl AppState {
                 .update_node_runtime_status(node_id, "offline", None, None, None, None)
                 .await;
         }
+        self.emit_node_event("nodes", node_id, Some(node_id)).await;
         true
+    }
+
+    /// Marks any online node whose last heartbeat is older than `max_age` as offline.
+    pub async fn reap_stale_nodes(&self, max_age: Duration) -> Vec<Uuid> {
+        let cutoff = Utc::now() - max_age;
+        let stale: Vec<(Uuid, Uuid)> = {
+            let conn_ids = self.agent_conn_ids.read().await;
+            let nodes = self.nodes.read().await;
+            nodes
+                .values()
+                .filter(|node| node.status == NodeStatus::Online)
+                .filter(|node| {
+                    let last_seen = node.last_heartbeat_at.unwrap_or(node.connected_at);
+                    last_seen < cutoff
+                })
+                .filter_map(|node| conn_ids.get(&node.node_id).copied().map(|cid| (node.node_id, cid)))
+                .collect()
+        };
+
+        let mut reaped = Vec::new();
+        for (node_id, conn_id) in stale {
+            if self.mark_node_offline(node_id, conn_id).await {
+                reaped.push(node_id);
+            }
+        }
+        reaped
     }
 
     pub async fn send_to_node(&self, node_id: Uuid, msg: ServerMessage) -> Result<(), String> {
@@ -372,6 +476,28 @@ impl AppState {
         }
     }
 
+    pub async fn register_pending_exec_task(
+        &self,
+        run_id: Uuid,
+    ) -> oneshot::Receiver<ExecTaskResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_exec_tasks.write().await.insert(run_id, tx);
+        rx
+    }
+
+    /// Resolves a waiting one-shot exec request. Returns `Some(resp)` if no waiter existed (e.g. cron job).
+    pub async fn resolve_pending_exec_task(
+        &self,
+        resp: ExecTaskResponse,
+    ) -> Option<ExecTaskResponse> {
+        if let Some(tx) = self.pending_exec_tasks.write().await.remove(&resp.run_id) {
+            let _ = tx.send(resp);
+            None
+        } else {
+            Some(resp)
+        }
+    }
+
     pub async fn register_pending_tailscale_control(
         &self,
         request_id: Uuid,
@@ -441,6 +567,50 @@ impl AppState {
         }
     }
 
+    pub async fn register_pending_host_listening_ports(
+        &self,
+        request_id: Uuid,
+    ) -> oneshot::Receiver<HostListeningPortsResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending_host_listening_ports
+            .write()
+            .await
+            .insert(request_id, tx);
+        rx
+    }
+
+    pub async fn resolve_pending_host_listening_ports(&self, resp: HostListeningPortsResponse) {
+        if let Some(tx) = self
+            .pending_host_listening_ports
+            .write()
+            .await
+            .remove(&resp.request_id)
+        {
+            let _ = tx.send(resp);
+        }
+    }
+
+    pub async fn update_node_port_scan_cache(
+        &self,
+        node_id: Uuid,
+        containers: Option<Vec<HostContainerInfo>>,
+        listening_ports: Option<Vec<HostListeningPort>>,
+    ) {
+        let mut cache = self.node_port_scan_cache.write().await;
+        let entry = cache.entry(node_id).or_default();
+        if let Some(c) = containers {
+            entry.containers = c;
+        }
+        if let Some(p) = listening_ports {
+            entry.listening_ports = p;
+        }
+        entry.scanned_at = Some(Utc::now());
+    }
+
+    pub async fn get_node_port_scan_cache(&self, node_id: Uuid) -> Option<CachedNodePortScan> {
+        self.node_port_scan_cache.read().await.get(&node_id).cloned()
+    }
+
     pub async fn register_pending_host_container_control(
         &self,
         request_id: Uuid,
@@ -468,10 +638,22 @@ impl AppState {
     }
 
     pub async fn set_node_tailscale_status(&self, node_id: Uuid, status: TailscaleStatus) {
-        if let Some(node) = self.nodes.write().await.get_mut(&node_id) {
-            if let Some(metrics) = node.metrics.as_mut() {
-                metrics.tailscale = Some(status);
+        let changed = {
+            if let Some(node) = self.nodes.write().await.get_mut(&node_id) {
+                if let Some(metrics) = node.metrics.as_mut() {
+                    let prev = metrics.tailscale.as_ref();
+                    let is_changed = prev != Some(&status);
+                    metrics.tailscale = Some(status);
+                    is_changed
+                } else {
+                    false
+                }
+            } else {
+                false
             }
+        };
+        if changed {
+            self.emit_node_event("nodes", node_id, Some(node_id)).await;
         }
     }
 
@@ -518,10 +700,16 @@ impl AppState {
                 },
             );
         }
+        drop(map);
+        if !route_ids.is_empty() || !res.route_errors.is_empty() {
+            self.emit_event("routes", None, None, None);
+        }
     }
 
     pub async fn clear_route_reconcile_state(&self, route_id: Uuid) {
-        self.route_reconcile_state.write().await.remove(&route_id);
+        if self.route_reconcile_state.write().await.remove(&route_id).is_some() {
+            self.emit_event("routes", None, None, Some(route_id));
+        }
     }
 
     pub async fn get_route_reconcile_state(&self, route_id: Uuid) -> Option<RouteReconcileState> {
@@ -550,8 +738,17 @@ impl AppState {
     }
 
     pub async fn set_node_caddy_capability(&self, node_id: Uuid, available: bool) {
-        if let Some(node) = self.nodes.write().await.get_mut(&node_id) {
-            node.capabilities.caddy = available;
+        let changed = {
+            if let Some(node) = self.nodes.write().await.get_mut(&node_id) {
+                let prev = node.capabilities.caddy;
+                node.capabilities.caddy = available;
+                prev != available
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.emit_node_event("nodes", node_id, Some(node_id)).await;
         }
     }
 
@@ -687,6 +884,21 @@ impl AppState {
     }
 }
 
+pub fn spawn_heartbeat_reaper(state: AppState) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(10));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let max_age = Duration::seconds(30);
+        loop {
+            ticker.tick().await;
+            let reaped = state.reap_stale_nodes(max_age).await;
+            for node_id in reaped {
+                tracing::warn!(node_id = %node_id, "Marked stale node offline after missed heartbeats");
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,5 +967,37 @@ mod tests {
                 .unwrap_err(),
             "Target node is currently offline"
         );
+    }
+
+    #[tokio::test]
+    async fn reap_stale_nodes_marks_node_offline_and_emits_event() {
+        let state = AppState::new(ServerConfig::test_default(), Repository::in_memory());
+        let mut rx = state.subscribe_events();
+        let node_id = Uuid::new_v4();
+        let (tx, _rx_agent) = mpsc::unbounded_channel();
+
+        let _conn = state.register_node(sample_hello(node_id), tx).await;
+        let ev = rx.try_recv().expect("register_node must emit nodes event");
+        assert_eq!(ev.topic, "nodes");
+        assert_eq!(ev.node_id, Some(node_id));
+
+        // Fresh node must not be reaped.
+        assert!(state.reap_stale_nodes(Duration::seconds(30)).await.is_empty());
+
+        // Age heartbeat past threshold.
+        if let Some(node) = state.nodes.write().await.get_mut(&node_id) {
+            node.last_heartbeat_at = Some(Utc::now() - Duration::seconds(45));
+        }
+
+        let reaped = state.reap_stale_nodes(Duration::seconds(30)).await;
+        assert_eq!(reaped, vec![node_id]);
+        assert_eq!(
+            state.nodes.read().await.get(&node_id).unwrap().status,
+            NodeStatus::Offline
+        );
+
+        let ev = rx.try_recv().expect("reaper must emit nodes offline event");
+        assert_eq!(ev.topic, "nodes");
+        assert_eq!(ev.node_id, Some(node_id));
     }
 }

@@ -31,9 +31,11 @@ import {
 } from "@/components/loading-states"
 import { NodeCleanupPanel } from "@/components/node-cleanup-panel"
 import { NodeContainersPanel } from "@/components/node-containers-panel"
+import { NodePortsPanel } from "@/components/node-ports-panel"
 import { NodeFanControlCard } from "@/components/node-fan-control-card"
 import { NodeMetricsGrid } from "@/components/node-metrics-chart"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -90,6 +92,7 @@ export type NodeDetailSection =
   | "general"
   | "resources"
   | "containers"
+  | "ports"
   | "proxy"
   | "metrics"
   | "cleanup"
@@ -98,6 +101,7 @@ export const NODE_SECTION_LABELS: Record<NodeDetailSection, string> = {
   general: "General",
   resources: "Resources",
   containers: "Containers",
+  ports: "Ports",
   proxy: "Proxy",
   metrics: "Metrics",
   cleanup: "Docker Cleanup",
@@ -107,6 +111,7 @@ const NODE_SECTIONS: NodeDetailSection[] = [
   "general",
   "resources",
   "containers",
+  "ports",
   "proxy",
   "metrics",
   "cleanup",
@@ -446,6 +451,17 @@ export function NodeDetailPanel({
       active = false
     }
   }, [activeSection, loadProxyStatus])
+
+  useLiveInvalidation(
+    ["nodes", "routes", "containers"],
+    () => {
+      void loadProxyStatus()
+    },
+    {
+      enabled: activeSection === "proxy" && node.status === "online",
+      fallbackIntervalMs: 25_000,
+    }
+  )
 
   async function handleProxyAction(action: "start" | "restart" | "stop") {
     setProxyActionBusy(action)
@@ -1210,6 +1226,11 @@ export function NodeDetailPanel({
               apps.map((a) => [a.id, a.project_id])
             )}
           />
+        </TabsContent>
+
+        {/* NODE PORTS SECTION */}
+        <TabsContent value="ports" className="flex flex-col gap-5">
+          <NodePortsPanel nodeId={node.node_id} isOnline={isOnline} />
         </TabsContent>
 
         {/* PROXY (CADDY) SECTION */}

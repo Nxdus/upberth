@@ -5,6 +5,7 @@ import { CopyIcon, ShieldCheckIcon, ShieldOffIcon } from "lucide-react"
 import { QRCodeSVG } from "qrcode.react"
 
 import { Badge } from "@/components/ui/badge"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -79,6 +80,15 @@ export function SecuritySettingsSection() {
       active = false
     }
   }, [])
+
+  useLiveInvalidation(["settings"], () => {
+    void fetch("/api/upberth/auth/2fa/status", { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<TwoFactorStatus>) : null))
+      .then((data) => {
+        if (data) setStatus(data)
+      })
+      .catch(() => {})
+  })
 
   async function startSetup() {
     setBusy(true)

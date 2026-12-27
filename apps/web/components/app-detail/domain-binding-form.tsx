@@ -163,13 +163,15 @@ export function DomainBindingForm({
 
   const usedLanPorts = React.useMemo(() => {
     const used = new Set<number>()
-    for (const r of existingRoutes) {
-      if (getRouteMode(r) === "local_port" && r.listen_port) {
+    const allRoutes = [...existingRoutes, ...nodeRoutes]
+    for (const r of allRoutes) {
+      const mode = "exposure_mode" in r ? r.exposure_mode : getRouteMode(r)
+      if (mode === "local_port" && r.listen_port) {
         used.add(r.listen_port)
       }
     }
     return used
-  }, [existingRoutes])
+  }, [existingRoutes, nodeRoutes])
 
   const suggestedLanPorts = React.useMemo(
     () =>

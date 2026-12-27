@@ -28,6 +28,8 @@ pub struct OidcSsoConfig {
 pub struct ServerConfig {
     pub bind_addr: SocketAddr,
     pub public_url: String,
+    pub web_url: Option<String>,
+    pub domain_connect_signer_url: String,
     pub database_url: Option<String>,
     pub master_key: String,
     pub agent_token: String,
@@ -53,6 +55,17 @@ impl ServerConfig {
 
         let public_url = std::env::var("UPBERTH_PUBLIC_URL")
             .unwrap_or_else(|_| format!("http://{bind_addr}"));
+
+        let web_url = std::env::var("UPBERTH_WEB_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty());
+
+        let domain_connect_signer_url = std::env::var("UPBERTH_DOMAIN_CONNECT_SIGNER_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "https://domainconnect.upberth.nxdus.com".into());
 
         let database_url = std::env::var("DATABASE_URL")
             .ok()
@@ -166,6 +179,8 @@ impl ServerConfig {
         Self {
             bind_addr,
             public_url,
+            web_url,
+            domain_connect_signer_url,
             database_url,
             master_key,
             agent_token,
@@ -190,6 +205,8 @@ impl ServerConfig {
         Self {
             bind_addr: "127.0.0.1:0".parse().unwrap(),
             public_url: "http://127.0.0.1:8080".into(),
+            web_url: Some("http://127.0.0.1:3000".into()),
+            domain_connect_signer_url: "https://domainconnect.upberth.nxdus.com".into(),
             database_url: None,
             master_key: "unit-test-master-key-32bytes-000".into(),
             agent_token: "test-token".into(),

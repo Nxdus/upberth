@@ -2,10 +2,12 @@ mod caddy;
 mod config;
 mod compose;
 mod container;
+mod container_watcher;
 mod deployer;
 mod enroll;
 mod fan;
 mod host_containers;
+mod host_ports;
 mod ipmi;
 mod lan_proxy;
 mod mdns;
@@ -187,6 +189,7 @@ async fn run_session(
     let mut ticker = tokio::time::interval(Duration::from_secs(heartbeat_secs));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let terminal_mgr = terminal::TerminalManager::default();
+    let watcher_handle = container_watcher::spawn_container_watcher(cfg.node_id, out_tx.clone());
 
     let session_result: Result<(), Box<dyn std::error::Error>> = loop {
         tokio::select! {
@@ -294,6 +297,13 @@ async fn run_session(
                                     let _ = tx.send(AgentMessage::HostContainersResult(res));
                                 });
                             }
+                            Ok(ServerMessage::ListHostListeningPorts { request_id }) => {
+                                let tx = out_tx.clone();
+                                tokio::spawn(async move {
+                                    let res = host_ports::list_host_listening_ports(request_id).await;
+                                    let _ = tx.send(AgentMessage::HostListeningPortsResult(res));
+                                });
+                            }
                             Ok(ServerMessage::HostContainerControl(cmd)) => {
                                 let tx = out_tx.clone();
                                 tokio::spawn(async move {
@@ -388,6 +398,7 @@ async fn run_session(
         }
     };
 
+    watcher_handle.abort();
     drop(out_tx);
     let _ = writer.await;
     session_result

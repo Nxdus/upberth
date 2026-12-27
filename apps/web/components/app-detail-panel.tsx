@@ -49,6 +49,7 @@ import {
   type EnvSuggestionsState,
 } from "@/components/app-env-panel"
 import { AppOpsPanel } from "@/components/app-ops-panel"
+import { AppPortsAndNodeCard } from "@/components/app-ports-and-node-card"
 import { AppRuntimePanel } from "@/components/app-runtime-panel"
 import { AppTailscaleSidecarCard } from "@/components/app-tailscale-sidecar-card"
 import { ContainerLogsConsole } from "@/components/container-logs-console"
@@ -60,6 +61,7 @@ import {
 } from "@/components/loading-states"
 import { RouteQrButton } from "@/components/route-qr-button"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import {
   Alert,
   AlertAction,
@@ -477,49 +479,62 @@ export function AppDetailPanel({
     : currentServices.error
       ? "Services unavailable"
       : "Select service"
-  React.useEffect(() => {
-    if (!loadComposeServices) return
-    let request: AbortController | undefined
-
-    async function loadServices() {
-      request?.abort()
-      request = new AbortController()
-      const { signal } = request
-      try {
-        const response = await fetch(
-          `/api/upberth/applications/${app.id}/compose-services${includeStoppedServices ? "?include_stopped=true" : ""}`,
-          {
-            cache: "no-store",
-            signal,
-          }
-        )
-        if (signal.aborted) return
-        if (!response.ok) {
-          const data = await response.json().catch(() => null)
-          throw new Error(data?.error ?? "Could not load Compose services.")
+  const composeRequestRef = React.useRef<AbortController | null>(null)
+  const reloadComposeServices = React.useCallback(async () => {
+    if (!loadComposeServices || document.hidden) return
+    composeRequestRef.current?.abort()
+    const request = new AbortController()
+    composeRequestRef.current = request
+    const { signal } = request
+    try {
+      const response = await fetch(
+        `/api/upberth/applications/${app.id}/compose-services${includeStoppedServices ? "?include_stopped=true" : ""}`,
+        {
+          cache: "no-store",
+          signal,
         }
-        const services = (await response.json()) as ComposeService[]
-        if (!signal.aborted) setServiceResult({ key: serviceKey, services })
-      } catch (error) {
-        if (!signal.aborted) {
-          setServiceResult({
-            key: serviceKey,
-            error:
-              error instanceof Error
-                ? error.message
-                : "Could not load Compose services.",
-          })
-        }
+      )
+      if (signal.aborted) return
+      if (!response.ok) {
+        const data = await response.json().catch(() => null)
+        throw new Error(data?.error ?? "Could not load Compose services.")
+      }
+      const services = (await response.json()) as ComposeService[]
+      if (!signal.aborted) setServiceResult({ key: serviceKey, services })
+    } catch (error) {
+      if (!signal.aborted) {
+        setServiceResult({
+          key: serviceKey,
+          error:
+            error instanceof Error
+              ? error.message
+              : "Could not load Compose services.",
+        })
       }
     }
-
-    void loadServices()
-    window.addEventListener("focus", loadServices)
-    return () => {
-      request?.abort()
-      window.removeEventListener("focus", loadServices)
-    }
   }, [app.id, includeStoppedServices, loadComposeServices, serviceKey])
+
+  React.useEffect(() => {
+    if (!loadComposeServices) return
+    const timer = window.setTimeout(() => {
+      void reloadComposeServices()
+    }, 0)
+    return () => {
+      window.clearTimeout(timer)
+      composeRequestRef.current?.abort()
+    }
+  }, [loadComposeServices, reloadComposeServices])
+
+  useLiveInvalidation(
+    ["containers", "deployments", "routes", "nodes"],
+    () => {
+      void reloadComposeServices()
+    },
+    {
+      enabled: loadComposeServices,
+      fallbackIntervalMs: 30_000,
+    }
+  )
 
   const serviceError = currentServices?.error && (
     <Alert variant="destructive">
@@ -665,54 +680,48 @@ export function AppDetailPanel({
     prevInProgressRef.current = hasInProgressDeployment
   }, [hasInProgressDeployment, onRefreshApps])
 
-  // Auto-refresh deployment status (3s while deploying, 15s when idle; pauses in hidden tabs)
+  // Live-refresh deployment status via shared SSE invalidation stream (pauses in hidden tabs)
+  const deploymentsInFlightRef = React.useRef(false)
+  const deploymentsControllerRef = React.useRef<AbortController | null>(null)
+  const refreshDeploymentsSilent = React.useCallback(async () => {
+    if (deploymentsInFlightRef.current || document.visibilityState !== "visible")
+      return
+    deploymentsInFlightRef.current = true
+    const controller = new AbortController()
+    deploymentsControllerRef.current = controller
+    try {
+      const res = await fetch(
+        `/api/upberth/applications/${app.id}/deployments`,
+        { cache: "no-store", signal: controller.signal }
+      )
+      if (!res.ok) return
+      const d = (await res.json()) as { deployments?: DeploymentRecord[] }
+      if (!controller.signal.aborted) {
+        const list = Array.isArray(d?.deployments) ? d.deployments : []
+        setDeployments(list)
+      }
+    } catch {
+      // Ignore transient network/abort errors during background refresh
+    } finally {
+      deploymentsInFlightRef.current = false
+    }
+  }, [app.id])
+
   React.useEffect(() => {
-    const intervalMs = hasInProgressDeployment ? 3000 : 15000
-    let inFlight = false
-    let controller: AbortController | null = null
-
-    async function pollDeployments() {
-      if (inFlight || document.visibilityState !== "visible") return
-      inFlight = true
-      controller = new AbortController()
-      try {
-        const res = await fetch(
-          `/api/upberth/applications/${app.id}/deployments`,
-          { cache: "no-store", signal: controller.signal }
-        )
-        if (!res.ok) return
-        const d = (await res.json()) as { deployments?: DeploymentRecord[] }
-        if (!controller.signal.aborted) {
-          const list = Array.isArray(d?.deployments) ? d.deployments : []
-          setDeployments(list)
-        }
-      } catch {
-        // Ignore transient network/abort errors during background polling
-      } finally {
-        inFlight = false
-      }
-    }
-
-    const timer = window.setInterval(() => {
-      void pollDeployments()
-    }, intervalMs)
-
-    const onVisibilityOrFocus = () => {
-      if (document.visibilityState === "visible") {
-        void pollDeployments()
-      }
-    }
-
-    document.addEventListener("visibilitychange", onVisibilityOrFocus)
-    window.addEventListener("focus", onVisibilityOrFocus)
-
     return () => {
-      window.clearInterval(timer)
-      document.removeEventListener("visibilitychange", onVisibilityOrFocus)
-      window.removeEventListener("focus", onVisibilityOrFocus)
-      controller?.abort()
+      deploymentsControllerRef.current?.abort()
     }
-  }, [app.id, hasInProgressDeployment])
+  }, [app.id])
+
+  useLiveInvalidation(
+    ["deployments", "applications", "nodes"],
+    () => {
+      void refreshDeploymentsSilent()
+    },
+    {
+      fallbackIntervalMs: hasInProgressDeployment ? 10_000 : undefined,
+    }
+  )
 
   React.useEffect(() => {
     if (activeTab !== "terminal") return
@@ -2358,7 +2367,7 @@ export function AppDetailPanel({
                 ))}
             </TabsList>
 
-            <TabsContent value="general">
+            <TabsContent value="general" className="flex flex-col gap-4">
               <Card>
                 <CardHeader>
                   <CardTitle>General</CardTitle>
@@ -2385,6 +2394,12 @@ export function AppDetailPanel({
                   </dl>
                 </CardContent>
               </Card>
+              <AppPortsAndNodeCard
+                app={app}
+                nodes={nodes}
+                canManage={canDeploy}
+                onAppUpdated={() => onRefreshApps?.()}
+              />
             </TabsContent>
 
             {app.build_strategy !== "prebuilt_image" && (

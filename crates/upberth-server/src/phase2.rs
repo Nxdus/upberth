@@ -8,7 +8,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use upberth_protocol::{
     BuildStrategy, ContainerActionCommand, ContainerActionKind, ContainerActionResponse,
-    ManagedServiceKind, ServerMessage, VolumeMountKind,
+    ExecTaskCommand, ExecTaskResponse, ManagedServiceKind, ServerMessage, VolumeMountKind,
 };
 use uuid::Uuid;
 
@@ -49,6 +49,10 @@ pub struct UpdateApplicationRequest {
     pub git_deploy_key_id: Option<Option<Uuid>>,
     pub gpu_passthrough: Option<bool>,
     pub gpu_device_path: Option<Option<String>>,
+    #[serde(default)]
+    pub force_override: bool,
+    #[serde(default)]
+    pub override_reason: Option<String>,
 }
 
 pub async fn update_application(
@@ -150,6 +154,59 @@ pub async fn update_application(
     let gpu_device_path = body.gpu_device_path.map(|opt| {
         opt.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
     });
+
+    if let Some(Some(target_node_id)) = body.node_id {
+        if let Ok(Some(current_app)) = state.repo.get_application(sess.workspace.id, app_id).await {
+            if current_app.node_id != Some(target_node_id)
+                && current_app.build_strategy == BuildStrategy::Compose
+            {
+                let env_map = crate::ports::load_app_env_map(&state, sess.workspace.id, app_id).await;
+                let overrides = crate::ports::parse_saved_compose_overrides(
+                    current_app.compose_port_overrides_json.as_deref(),
+                );
+                let mut candidates = Vec::new();
+                if let Some(inline) = current_app.inline_compose_yaml.as_deref() {
+                    if let Ok(parsed) = crate::ports::parse_compose_published_ports(inline, &env_map, &overrides) {
+                        for p in parsed {
+                            if let Some(hp) = p.effective_host_port {
+                                candidates.push(crate::ports::NodePortCandidate {
+                                    port: hp,
+                                    protocol: p.protocol,
+                                    host_ip: p.host_ip.unwrap_or_else(|| "0.0.0.0".into()),
+                                    label: Some(p.service),
+                                });
+                            }
+                        }
+                    }
+                } else {
+                    for ov in overrides {
+                        candidates.push(crate::ports::NodePortCandidate {
+                            port: ov.host_port,
+                            protocol: crate::ports::normalize_proto(&ov.protocol),
+                            host_ip: crate::ports::normalize_host_ip(ov.host_ip.as_deref()),
+                            label: Some(ov.service),
+                        });
+                    }
+                }
+                if !candidates.is_empty() {
+                    crate::ports::enforce_port_candidates(
+                        &state,
+                        &sess,
+                        target_node_id,
+                        &candidates,
+                        &crate::ports::PortExclusion {
+                            application_id: Some(app_id),
+                            ..Default::default()
+                        },
+                        body.force_override,
+                        body.override_reason.as_deref(),
+                        "app_node_switch",
+                    )
+                    .await?;
+                }
+            }
+        }
+    }
 
     let updated = state
         .repo
@@ -719,6 +776,54 @@ pub async fn container_action(
             let (node_id, containers) =
                 resolve_compose_containers(&state, &app, target.service.as_deref(), include_stopped)
                     .await?;
+            if action == ContainerActionKind::Start {
+                let env_map = crate::ports::load_app_env_map(&state, sess.workspace.id, app.id).await;
+                let overrides = crate::ports::parse_saved_compose_overrides(
+                    app.compose_port_overrides_json.as_deref(),
+                );
+                let mut candidates = Vec::new();
+                if let Some(inline) = app.inline_compose_yaml.as_deref() {
+                    if let Ok(parsed) =
+                        crate::ports::parse_compose_published_ports(inline, &env_map, &overrides)
+                    {
+                        for p in parsed {
+                            if target
+                                .service
+                                .as_deref()
+                                .is_some_and(|s| s != p.service)
+                            {
+                                continue;
+                            }
+                            if let Some(hp) = p.effective_host_port {
+                                candidates.push(crate::ports::NodePortCandidate {
+                                    port: hp,
+                                    protocol: p.protocol,
+                                    host_ip: p.host_ip.unwrap_or_else(|| "0.0.0.0".into()),
+                                    label: Some(p.service),
+                                });
+                            }
+                        }
+                    }
+                }
+                if !candidates.is_empty() {
+                    crate::ports::enforce_port_candidates(
+                        &state,
+                        &sess,
+                        node_id,
+                        &candidates,
+                        &crate::ports::PortExclusion {
+                            application_id: Some(app.id),
+                            container_names: containers.clone(),
+                            compose_project: Some(crate::compose::default_project_name(&app, None)),
+                            ..Default::default()
+                        },
+                        false,
+                        None,
+                        "compose_start",
+                    )
+                    .await?;
+                }
+            }
             let mut outputs = Vec::new();
             let mut errors = Vec::new();
             let mut last_request_id = Uuid::new_v4();
@@ -756,9 +861,10 @@ pub async fn container_action(
     }
 
     let (node_id, container_name) = resolve_active_container(&state, &app).await?;
-    Ok(Json(
-        send_container_action(&state, node_id, container_name, action).await?,
-    ))
+    let resp = send_container_action(&state, node_id, container_name, action).await?;
+    state.emit_event("containers", Some(sess.workspace.id), Some(node_id), Some(app.id));
+    state.emit_event("applications", Some(sess.workspace.id), Some(node_id), Some(app.id));
+    Ok(Json(resp))
 }
 
 async fn send_container_action(
@@ -854,6 +960,103 @@ pub async fn create_terminal_ticket(
         container_name,
         expires_in_secs: 60,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExecApplicationRequest {
+    pub command: String,
+    pub service: Option<String>,
+    pub timeout_secs: Option<u64>,
+    pub max_output_bytes: Option<usize>,
+}
+
+/// Runs a bounded, non-interactive command inside a running application container.
+pub async fn exec_application_command(
+    AuthUser(sess): AuthUser,
+    Path(app_id): Path<Uuid>,
+    State(state): State<AppState>,
+    Json(body): Json<ExecApplicationRequest>,
+) -> Result<Json<ExecTaskResponse>, ApiErr> {
+    crate::phase4::require_min_role(&sess, "developer")?;
+    let command = body.command.trim();
+    if command.is_empty() {
+        return Err(err_json(StatusCode::BAD_REQUEST, "command is required"));
+    }
+    let timeout_secs = body.timeout_secs.unwrap_or(30).clamp(1, 300);
+    let max_output_bytes = body.max_output_bytes.unwrap_or(65_536).clamp(1_024, 65_536);
+
+    let app = state
+        .repo
+        .get_application(sess.workspace.id, app_id)
+        .await
+        .map_err(|err| err_json(StatusCode::INTERNAL_SERVER_ERROR, err))?
+        .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
+
+    let (node_id, container_name) = if app.build_strategy == BuildStrategy::Compose {
+        let name = body
+            .service
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| err_json(StatusCode::BAD_REQUEST, "Select a Compose service"))?;
+        resolve_compose_container(&state, &app, Some(name), false).await?
+    } else {
+        resolve_active_container(&state, &app).await?
+    };
+
+    let run_id = Uuid::new_v4();
+    let rx = state.register_pending_exec_task(run_id).await;
+    if let Err(err) = state
+        .send_to_node(
+            node_id,
+            ServerMessage::ExecTask(ExecTaskCommand {
+                run_id,
+                container_name: container_name.clone(),
+                command: command.to_string(),
+                timeout_secs: Some(timeout_secs),
+                max_output_bytes: Some(max_output_bytes),
+            }),
+        )
+        .await
+    {
+        state.pending_exec_tasks.write().await.remove(&run_id);
+        return Err(err_json(StatusCode::SERVICE_UNAVAILABLE, err));
+    }
+
+    let resp = match tokio::time::timeout(Duration::from_secs(timeout_secs + 5), rx).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => {
+            return Err(err_json(
+                StatusCode::BAD_GATEWAY,
+                "Node agent disconnected before returning exec output",
+            ))
+        }
+        Err(_) => {
+            state.pending_exec_tasks.write().await.remove(&run_id);
+            return Err(err_json(
+                StatusCode::GATEWAY_TIMEOUT,
+                format!("Exec command timed out after {timeout_secs}s"),
+            ));
+        }
+    };
+
+    state
+        .record_audit(
+            sess.workspace.id,
+            Some(sess.user.id),
+            "application.exec",
+            "application",
+            app.id.to_string(),
+            serde_json::json!({
+                "container_name": container_name,
+                "service": body.service,
+                "timeout_secs": timeout_secs,
+                "exit_code": resp.exit_code,
+                "timed_out": resp.timed_out,
+            }),
+        )
+        .await;
+
+    Ok(Json(resp))
 }
 
 #[derive(Debug, Serialize)]
@@ -1011,6 +1214,7 @@ mod tests {
                 compose_path: None,
                 inline_compose_yaml: None,
                 inline_compose_files_json: None,
+                compose_port_overrides_json: None,
                 healthcheck_path: None,
                 container_port: 3000,
                 webhook_secret: None,

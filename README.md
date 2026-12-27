@@ -119,6 +119,14 @@ Open **Nodes → Enroll Node** in the Dashboard to mint a 15-minute token and co
 UPBERTH_URL=http://127.0.0.1:8080 UPBERTH_API_KEY=ub_pat_... cargo run -p upberth-cli -- apps
 ```
 
+### 7. MCP Server & Agent Skill
+
+Every `upberth-server` instance exposes a Remote Streamable HTTP **MCP Server** at `/mcp` (20 domain-action tools, resources, and prompts) with both **Personal Access Token (`ub_pat_*`)** and **OAuth 2.1 + PKCE + Dynamic Client Registration** support:
+
+- MCP endpoint: `https://<HEAD_URL>/mcp`
+- Skill guide: [skills/upberth/SKILL.md](skills/upberth/SKILL.md) (also served at `/api/v1/mcp/skill` and `?format=zip`, and via MCP resource `upberth://skill`)
+- Dashboard setup & connected OAuth clients: **Settings → MCP & Agents**
+
 ## Documentation
 
 - [Project Wiki (ภาษาไทย)](wiki/index.md)

@@ -5,6 +5,7 @@ import Link from "next/link"
 import { ArrowLeftIcon, BellIcon } from "lucide-react"
 
 import { PageHeader } from "@/components/layout/page-header"
+import { useLiveInvalidation } from "@/components/live-events"
 import { TableCardSkeleton } from "@/components/loading-states"
 import {
   Alert,
@@ -43,7 +44,7 @@ type Incident = AlertEventRecord & {
   resolved_at: string | null
 }
 
-function useAlerts<T>(url: string, poll: boolean) {
+function useAlerts<T>(url: string, live: boolean) {
   const [state, setState] = React.useState<{ value?: T; error?: boolean }>({})
   const [request, reload] = React.useReducer(
     (previous: number) => previous + 1,
@@ -71,14 +72,11 @@ function useAlerts<T>(url: string, poll: boolean) {
       }
     }
     void load()
-    const timer = poll
-      ? window.setInterval(() => void load(), 15_000)
-      : undefined
     return () => {
       controller.abort()
-      window.clearInterval(timer)
     }
-  }, [poll, request, url])
+  }, [request, url])
+  useLiveInvalidation(["alerts", "nodes"], reload, { enabled: live })
   return { ...state, reload }
 }
 
@@ -212,7 +210,7 @@ export function AlertDetailPanel({
 }) {
   const { value, error, reload } = useAlerts<Incident>(
     `/api/upberth/alerts/events/${encodeURIComponent(id)}`,
-    false
+    true
   )
   return (
     <div className="flex flex-col gap-6">

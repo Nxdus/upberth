@@ -184,6 +184,21 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                                 status.container_name.as_deref(),
                             )
                             .await;
+                        if let Some(node_id) = connected_node_id {
+                            state
+                                .emit_node_event("deployments", node_id, Some(status.deployment_id))
+                                .await;
+                            if status.phase == upberth_protocol::DeploymentPhase::Running {
+                                state.emit_node_event("applications", node_id, None).await;
+                            }
+                        } else {
+                            state.emit_event(
+                                "deployments",
+                                None,
+                                None,
+                                Some(status.deployment_id),
+                            );
+                        }
                         if let Some(message) = status.message {
                             state
                                 .publish_deploy_log(DeployLogChunk {
@@ -233,6 +248,13 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                     Ok(AgentMessage::ProvisionServiceResult(res)) => {
                         let status = if res.success { "running" } else { "failed" };
                         let _ = state.ops.update_service_status(res.service_id, status).await;
+                        if let Some(node_id) = connected_node_id {
+                            state
+                                .emit_node_event("services", node_id, Some(res.service_id))
+                                .await;
+                        } else {
+                            state.emit_event("services", None, None, Some(res.service_id));
+                        }
                     }
                     Ok(AgentMessage::BackupResult(res)) => {
                         let _ = state
@@ -246,6 +268,13 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                                 res.error.as_deref(),
                             )
                             .await;
+                        if let Some(node_id) = connected_node_id {
+                            state
+                                .emit_node_event("backups", node_id, Some(res.run_id))
+                                .await;
+                        } else {
+                            state.emit_event("backups", None, None, Some(res.run_id));
+                        }
                         if res.success {
                             let st = state.clone();
                             let run_id = res.run_id;
@@ -253,6 +282,7 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                                 let pruned = crate::phase3::enforce_backup_retention(&st, run_id).await;
                                 if pruned > 0 {
                                     info!(run_id = %run_id, pruned, "Pruned expired backup runs");
+                                    st.emit_event("backups", None, None, Some(run_id));
                                 }
                             });
                         }
@@ -292,8 +322,12 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                             );
                         }
                         state.resolve_pending_agent_update(res).await;
+                        state.emit_event("system_updates", None, connected_node_id, None);
                     }
                     Ok(AgentMessage::DockerPruneResult(res)) => {
+                        if let Some(node_id) = connected_node_id {
+                            state.emit_node_event("cleanup", node_id, Some(node_id)).await;
+                        }
                         state.resolve_pending_prune(res).await;
                     }
                     Ok(AgentMessage::ProxyControlResult(res)) => {
@@ -301,6 +335,7 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                             state
                                 .set_node_caddy_capability(node_id, res.admin_reachable)
                                 .await;
+                            state.emit_node_event("routes", node_id, Some(node_id)).await;
                         }
                         state.resolve_pending_proxy_control(res).await;
                     }
@@ -316,19 +351,60 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                         state.resolve_pending_tailscale_control(res).await;
                     }
                     Ok(AgentMessage::AppTailscaleSidecarResult(res)) => {
+                        if let Some(node_id) = connected_node_id {
+                            state.emit_node_event("sidecars", node_id, Some(node_id)).await;
+                        }
                         state.resolve_pending_sidecar(res).await;
                     }
                     Ok(AgentMessage::HostContainersResult(res)) => {
                         state.resolve_pending_host_containers(res).await;
                     }
+                    Ok(AgentMessage::HostListeningPortsResult(res)) => {
+                        state.resolve_pending_host_listening_ports(res).await;
+                    }
                     Ok(AgentMessage::HostContainerControlResult(res)) => {
+                        if let Some(node_id) = connected_node_id {
+                            state.emit_node_event("containers", node_id, Some(node_id)).await;
+                        }
                         state.resolve_pending_host_container_control(res).await;
                     }
+                    Ok(AgentMessage::ContainerStatesSnapshot(snap)) => {
+                        let node_id = connected_node_id.unwrap_or(snap.node_id);
+                        let mapped: Vec<(String, &'static str)> = snap
+                            .containers
+                            .iter()
+                            .map(|c| {
+                                let name = c.container_name.trim_start_matches('/').to_string();
+                                let status = upberth_protocol::map_docker_state_to_service_status(
+                                    &c.status,
+                                    c.health.as_deref(),
+                                    c.exit_code,
+                                    c.oom_killed,
+                                );
+                                (name, status)
+                            })
+                            .collect();
+                        if let Ok(changed) =
+                            state.ops.reconcile_node_service_statuses(node_id, &mapped).await
+                        {
+                            for (ws_id, svc_id) in changed {
+                                state.emit_event(
+                                    "services",
+                                    Some(ws_id),
+                                    Some(node_id),
+                                    Some(svc_id),
+                                );
+                            }
+                        }
+                        state.emit_node_event("containers", node_id, Some(node_id)).await;
+                    }
                     Ok(AgentMessage::ExecTaskResult(res)) => {
-                        let st = state.clone();
-                        tokio::spawn(async move {
-                            crate::phase5_ops::finish_cron_run(&st, res).await;
-                        });
+                        if let Some(cron_res) = state.resolve_pending_exec_task(res).await {
+                            let st = state.clone();
+                            tokio::spawn(async move {
+                                crate::phase5_ops::finish_cron_run(&st, cron_res).await;
+                            });
+                        }
                     }
                     Ok(AgentMessage::VolumeBackupResult(res)) => {
                         let st = state.clone();

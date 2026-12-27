@@ -13,6 +13,7 @@ import {
 
 import { TableRowsSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -139,6 +140,10 @@ export function GitSourcesSection({
   React.useEffect(() => {
     void loadConnections()
   }, [loadConnections])
+
+  useLiveInvalidation(["settings"], () => {
+    void loadConnections()
+  })
 
   // Handle GitHub App Manifest & Installation callback redirects
   React.useEffect(() => {

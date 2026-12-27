@@ -6,10 +6,13 @@ mod domains;
 mod env_detection;
 pub mod github;
 pub mod host_containers;
+pub mod ports;
 pub mod mailer;
+pub mod mcp;
 pub mod models;
 pub mod mtls;
 pub mod notifier;
+pub mod oauth;
 pub mod ops_store;
 pub mod phase2;
 pub mod phase3;
@@ -36,7 +39,7 @@ use axum::{
 use state::AppState;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
-pub fn build_router(state: AppState) -> Router {
+pub fn build_api_router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(routes::health))
         // Headless node 1-line installer scripts
@@ -154,6 +157,10 @@ pub fn build_router(state: AppState) -> Router {
             get(ws::terminal_ws_handler),
         )
         .route(
+            "/api/v1/applications/{id}/exec",
+            post(phase2::exec_application_command),
+        )
+        .route(
             "/api/v1/applications/{id}/previews",
             get(phase2::list_previews),
         )
@@ -254,6 +261,8 @@ pub fn build_router(state: AppState) -> Router {
                 .put(tailscale_sidecar::upsert_sidecar)
                 .delete(tailscale_sidecar::delete_sidecar),
         )
+        // Global live invalidation SSE stream
+        .route("/api/v1/events/stream", get(routes::stream_events))
         // Deployments & live SSE logs
         .route("/api/v1/deployments", get(routes::list_workspace_deployments))
         .route("/api/v1/deployments/history", get(routes::deployment_history))
@@ -326,6 +335,12 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/domains/detect-ip",
             get(domains::detect_public_ip),
         )
+        .route("/api/v1/domains/status", get(domains::get_dns_status))
+        .route("/api/v1/domains/verify", post(domains::verify_domains))
+        .route(
+            "/api/v1/domains/connect",
+            get(domains::get_domain_connect_status).post(domains::sign_domain_connect),
+        )
         // Phase 3: Managed services, S3 backups, metrics, alerts, notifications, prune
         .route(
             "/api/v1/services",
@@ -393,6 +408,24 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/nodes/{id}/containers/action",
             post(host_containers::control_node_containers),
+        )
+        .route("/api/v1/nodes/{id}/ports", get(ports::list_node_ports))
+        .route("/api/v1/nodes/{id}/ports/check", post(ports::check_node_ports))
+        .route(
+            "/api/v1/nodes/{id}/ports/suggest",
+            get(ports::suggest_node_ports),
+        )
+        .route(
+            "/api/v1/applications/{id}/compose-ports/parse",
+            post(ports::parse_application_compose_ports),
+        )
+        .route(
+            "/api/v1/applications/{id}/compose-ports",
+            put(ports::save_application_compose_ports),
+        )
+        .route(
+            "/api/v1/templates/{template_id}/check-ports",
+            post(ports::check_template_ports),
         )
         .route(
             "/api/v1/nodes/{id}/cleanup-policy",
@@ -481,4 +514,12 @@ pub fn build_router(state: AppState) -> Router {
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+pub fn build_router(state: AppState) -> Router {
+    let mcp = mcp::mcp_router(state.clone());
+    let oauth = oauth::oauth_router();
+    build_api_router(state.clone())
+        .merge(mcp.with_state(state.clone()))
+        .merge(oauth.with_state(state))
 }

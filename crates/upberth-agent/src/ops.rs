@@ -556,33 +556,78 @@ pub async fn run_docker_prune(cmd: DockerPruneCommand) -> DockerPruneResponse {
     }
 }
 
+/// Truncates a string to at most `max_bytes` bytes on a valid UTF-8 char boundary.
+pub fn truncate_utf8(input: String, max_bytes: usize) -> (String, bool) {
+    if input.len() <= max_bytes {
+        return (input, false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = input;
+    out.truncate(end);
+    (out, true)
+}
+
 /// Runs a one-off or scheduled command inside a running application container.
 pub async fn run_exec_task(cmd: ExecTaskCommand) -> ExecTaskResponse {
-    match Command::new("docker")
+    let timeout_secs = cmd.timeout_secs.unwrap_or(30).clamp(1, 300);
+    let max_bytes = cmd.max_output_bytes.unwrap_or(65_536).clamp(1_024, 65_536);
+
+    let child = match Command::new("docker")
         .args(["exec", &cmd.container_name, "/bin/sh", "-c", &cmd.command])
-        .output()
-        .await
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
     {
-        Ok(out) => {
-            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-            let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-            let mut combined = stdout;
+        Ok(child) => child,
+        Err(err) => {
+            return ExecTaskResponse {
+                run_id: cmd.run_id,
+                success: false,
+                exit_code: None,
+                output: String::new(),
+                stdout: Some(String::new()),
+                stderr: Some(String::new()),
+                stdout_truncated: false,
+                stderr_truncated: false,
+                timed_out: false,
+                error: Some(format!("Failed running docker exec: {err}")),
+            };
+        }
+    };
+
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(timeout_secs),
+        child.wait_with_output(),
+    )
+    .await {
+        Ok(Ok(out)) => {
+            let (stdout, stdout_truncated) =
+                truncate_utf8(String::from_utf8_lossy(&out.stdout).to_string(), max_bytes);
+            let (stderr, stderr_truncated) =
+                truncate_utf8(String::from_utf8_lossy(&out.stderr).to_string(), max_bytes);
+            let mut combined = stdout.clone();
             if !stderr.trim().is_empty() {
                 if !combined.is_empty() && !combined.ends_with('\n') {
                     combined.push('\n');
                 }
                 combined.push_str(&stderr);
             }
-            // Cap stored output to 64 KiB
-            if combined.len() > 65_536 {
-                combined.truncate(65_536);
-            }
+            let (combined, _) = truncate_utf8(combined, max_bytes);
             let success = out.status.success();
             ExecTaskResponse {
                 run_id: cmd.run_id,
                 success,
                 exit_code: out.status.code(),
                 output: combined,
+                stdout: Some(stdout),
+                stderr: Some(stderr),
+                stdout_truncated,
+                stderr_truncated,
+                timed_out: false,
                 error: if success {
                     None
                 } else {
@@ -590,13 +635,51 @@ pub async fn run_exec_task(cmd: ExecTaskCommand) -> ExecTaskResponse {
                 },
             }
         }
-        Err(err) => ExecTaskResponse {
+        Ok(Err(err)) => ExecTaskResponse {
             run_id: cmd.run_id,
             success: false,
             exit_code: None,
             output: String::new(),
-            error: Some(format!("Failed running docker exec: {err}")),
+            stdout: Some(String::new()),
+            stderr: Some(String::new()),
+            stdout_truncated: false,
+            stderr_truncated: false,
+            timed_out: false,
+            error: Some(format!("Failed awaiting docker exec: {err}")),
         },
+        Err(_) => ExecTaskResponse {
+            run_id: cmd.run_id,
+            success: false,
+            exit_code: None,
+            output: String::new(),
+            stdout: Some(String::new()),
+            stderr: Some(String::new()),
+            stdout_truncated: false,
+            stderr_truncated: false,
+            timed_out: true,
+            error: Some(format!("Command timed out after {timeout_secs}s")),
+        },
+    }
+}
+
+#[cfg(test)]
+mod exec_truncation_tests {
+    use super::truncate_utf8;
+
+    #[test]
+    fn truncates_safely_on_utf8_boundary() {
+        let s = "กขคงจฉช".to_string(); // each Thai char is 3 bytes
+        let (out, truncated) = truncate_utf8(s, 7);
+        assert!(truncated);
+        assert_eq!(out, "กข");
+        assert_eq!(out.len(), 6);
+    }
+
+    #[test]
+    fn does_not_truncate_within_limit() {
+        let (out, truncated) = truncate_utf8("hello".into(), 10);
+        assert!(!truncated);
+        assert_eq!(out, "hello");
     }
 }
 

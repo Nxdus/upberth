@@ -64,6 +64,7 @@ pub async fn create_registry(
     State(state): State<AppState>,
     Json(body): Json<CreateRegistryRequest>,
 ) -> Result<(StatusCode, Json<ContainerRegistryPublic>), ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let name = body.name.trim().to_string();
     let server = normalize_registry_server(&body.server);
     let username = body.username.trim().to_string();
@@ -113,6 +114,7 @@ pub async fn delete_registry(
     Path(registry_id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let deleted = state
         .repo
         .delete_registry(sess.workspace.id, registry_id)
@@ -173,6 +175,7 @@ pub async fn create_environment(
     State(state): State<AppState>,
     Json(body): Json<CreateEnvironmentRequest>,
 ) -> Result<(StatusCode, Json<EnvironmentRecord>), ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let _project = state
         .repo
         .get_project(sess.workspace.id, project_id)
@@ -207,6 +210,7 @@ pub async fn delete_environment(
     Path((project_id, env_id)): Path<(Uuid, Uuid)>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     match state
         .repo
         .delete_environment(sess.workspace.id, project_id, env_id)
@@ -320,6 +324,7 @@ pub async fn upsert_shared_env_var(
     State(state): State<AppState>,
     Json(body): Json<UpsertSharedEnvRequest>,
 ) -> Result<Json<SharedEnvVarPublic>, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let _project = state
         .repo
         .get_project(sess.workspace.id, project_id)
@@ -390,6 +395,7 @@ pub async fn delete_shared_env_var(
     Path((project_id, env_var_id)): Path<(Uuid, Uuid)>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let deleted = state
         .repo
         .delete_shared_env_var(sess.workspace.id, project_id, env_var_id)

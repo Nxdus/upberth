@@ -22,6 +22,7 @@ import {
 import { TableCardSkeleton } from "@/components/loading-states"
 import { ReleaseNotesMarkdown } from "@/components/release-notes-markdown"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -190,17 +191,17 @@ export function SystemUpdatesSection({
     }
   }, [onUpdateAvailableChange])
 
-  // Poll while Head updater sidecar or any run is actively running.
-  React.useEffect(() => {
-    const busy =
-      Boolean(data?.updater?.busy) ||
-      Boolean(data?.history?.some((r) => r.status === "running"))
-    if (!busy) return
-    const id = window.setInterval(() => {
+  // Live-refresh via shared SSE stream; slow safety poll only while updater/runs are busy.
+  const busy =
+    Boolean(data?.updater?.busy) ||
+    Boolean(data?.history?.some((r) => r.status === "running"))
+  useLiveInvalidation(
+    ["system_updates", "nodes"],
+    () => {
       void load(true)
-    }, 3000)
-    return () => window.clearInterval(id)
-  }, [data, load])
+    },
+    { fallbackIntervalMs: busy ? 8_000 : undefined }
+  )
 
   async function handleCheckNow() {
     setChecking(true)

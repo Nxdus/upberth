@@ -334,6 +334,7 @@ pub async fn create_cron_job(
     State(state): State<AppState>,
     Json(body): Json<CreateCronJobRequest>,
 ) -> Result<(StatusCode, Json<CronJobRecord>), ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let _app = state
         .repo
         .get_application(sess.workspace.id, app_id)
@@ -393,6 +394,7 @@ pub async fn delete_cron_job(
     Path((app_id, job_id)): Path<(Uuid, Uuid)>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     if let Some(pool) = &state.phase5.pool {
         let res = sqlx::query(
             "DELETE FROM cron_jobs WHERE workspace_id = $1 AND application_id = $2 AND id = $3",
@@ -426,6 +428,7 @@ pub async fn run_cron_job_now(
     Path((app_id, job_id)): Path<(Uuid, Uuid)>,
     State(state): State<AppState>,
 ) -> Result<(StatusCode, Json<CronJobRunRecord>), ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let app = state
         .repo
         .get_application(sess.workspace.id, app_id)
@@ -517,6 +520,8 @@ pub async fn run_cron_job_now(
                 run_id: run.id,
                 container_name,
                 command: job.command,
+                timeout_secs: Some(300),
+                max_output_bytes: Some(65_536),
             }),
         )
         .await;
@@ -544,6 +549,7 @@ pub async fn finish_cron_run(state: &AppState, res: ExecTaskResponse) {
         .await
         {
             let job_id: Uuid = row.get("job_id");
+            let ws_id: Uuid = row.get("workspace_id");
             let _ = sqlx::query(
                 "UPDATE cron_jobs SET last_run_at = $2, last_status = $3, updated_at = $2 WHERE id = $1",
             )
@@ -552,10 +558,12 @@ pub async fn finish_cron_run(state: &AppState, res: ExecTaskResponse) {
             .bind(status)
             .execute(pool)
             .await;
+            state.emit_event("cron_jobs", Some(ws_id), None, Some(job_id));
         }
     } else {
         let mut guard = state.phase5.mem.write().await;
         let mut job_id = None;
+        let mut ws_id = None;
         if let Some(r) = guard.cron_runs.iter_mut().find(|r| r.id == res.run_id) {
             r.status = status.into();
             r.exit_code = res.exit_code;
@@ -563,12 +571,15 @@ pub async fn finish_cron_run(state: &AppState, res: ExecTaskResponse) {
             r.error_message = res.error;
             r.finished_at = Some(now);
             job_id = Some(r.job_id);
+            ws_id = Some(r.workspace_id);
         }
         if let Some(jid) = job_id {
             if let Some(j) = guard.cron_jobs.get_mut(&jid) {
                 j.last_run_at = Some(now);
                 j.last_status = Some(status.into());
             }
+            drop(guard);
+            state.emit_event("cron_jobs", ws_id, None, Some(jid));
         }
     }
 }
@@ -650,6 +661,7 @@ pub async fn create_uptime_check(
     State(state): State<AppState>,
     Json(body): Json<CreateUptimeCheckRequest>,
 ) -> Result<(StatusCode, Json<UptimeCheckRecord>), ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let url = body.url.trim().to_string();
     if body.name.trim().is_empty() || (!url.starts_with("http://") && !url.starts_with("https://")) {
         return Err(err_json(
@@ -704,6 +716,7 @@ pub async fn create_uptime_check(
             .insert(rec.id, rec.clone());
     }
     // Kick off immediate probe
+    state.emit_event("uptime", Some(sess.workspace.id), None, Some(rec.id));
     let st = state.clone();
     let rec_clone = rec.clone();
     tokio::spawn(async move {
@@ -717,6 +730,7 @@ pub async fn delete_uptime_check(
     Path(id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     if let Some(pool) = &state.phase5.pool {
         let res = sqlx::query("DELETE FROM uptime_checks WHERE workspace_id = $1 AND id = $2")
             .bind(sess.workspace.id)
@@ -738,6 +752,7 @@ pub async fn delete_uptime_check(
         }
         guard.uptime_checks.remove(&id);
     }
+    state.emit_event("uptime", Some(sess.workspace.id), None, Some(id));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -788,6 +803,7 @@ async fn probe_uptime_check(state: &AppState, check: UptimeCheckRecord) {
         c.last_error = err;
         c.last_checked_at = Some(now);
     }
+    state.emit_event("uptime", Some(check.workspace_id), None, Some(check.id));
 }
 
 pub fn spawn_phase5_scheduler(state: AppState) {
@@ -967,6 +983,7 @@ pub async fn create_volume_backup_policy(
     State(state): State<AppState>,
     Json(body): Json<CreateVolumeBackupPolicyRequest>,
 ) -> Result<(StatusCode, Json<VolumeBackupPolicyRecord>), ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let volumes = state
         .repo
         .list_application_volumes(sess.workspace.id, app_id)
@@ -1050,6 +1067,7 @@ pub async fn trigger_volume_backup(
     Path((app_id, policy_id)): Path<(Uuid, Uuid)>,
     State(state): State<AppState>,
 ) -> Result<(StatusCode, Json<VolumeBackupRunRecord>), ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let app = state
         .repo
         .get_application(sess.workspace.id, app_id)
@@ -1231,6 +1249,7 @@ pub async fn finish_volume_backup_run(state: &AppState, res: BackupRunResponse) 
         r.error_message = res.error;
         r.finished_at = Some(now);
     }
+    state.emit_event("backups", None, None, Some(res.run_id));
 }
 
 // ---------------------------------------------------------------------------
@@ -1300,6 +1319,7 @@ pub async fn upsert_fan_curve(
     State(state): State<AppState>,
     Json(body): Json<UpsertFanCurveRequest>,
 ) -> Result<Json<NodeFanCurveRecord>, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     if body.fan_id.trim().is_empty() || body.points.is_empty() {
         return Err(err_json(
             StatusCode::BAD_REQUEST,

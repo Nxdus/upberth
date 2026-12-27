@@ -257,6 +257,12 @@ pub struct DeployTemplateRequest {
     pub domain: Option<String>,
     #[serde(default)]
     pub env_overrides: BTreeMap<String, String>,
+    #[serde(default)]
+    pub compose_port_overrides: Vec<upberth_protocol::ComposePortOverride>,
+    #[serde(default)]
+    pub force_override: bool,
+    #[serde(default)]
+    pub override_reason: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -335,6 +341,42 @@ pub async fn deploy_template(
                 &mut generated_secrets,
             )
             .map_err(|msg| err_json(StatusCode::BAD_REQUEST, msg))?;
+            if let Some(node_id) = body.node_id {
+                let parsed = crate::ports::parse_compose_published_ports(
+                    &rendered_yaml,
+                    &body.env_overrides,
+                    &body.compose_port_overrides,
+                )
+                .unwrap_or_default();
+                let candidates: Vec<crate::ports::NodePortCandidate> = parsed
+                    .into_iter()
+                    .filter_map(|p| {
+                        p.effective_host_port.map(|hp| crate::ports::NodePortCandidate {
+                            port: hp,
+                            protocol: p.protocol,
+                            host_ip: p.host_ip.unwrap_or_else(|| "0.0.0.0".into()),
+                            label: Some(p.service),
+                        })
+                    })
+                    .collect();
+                crate::ports::enforce_port_candidates(
+                    &state,
+                    &sess,
+                    node_id,
+                    &candidates,
+                    &crate::ports::PortExclusion::default(),
+                    body.force_override,
+                    body.override_reason.as_deref(),
+                    "deploy_template",
+                )
+                .await?;
+            }
+            let rendered_yaml = crate::ports::apply_compose_port_overrides_to_yaml(
+                &rendered_yaml,
+                &body.env_overrides,
+                &body.compose_port_overrides,
+            )
+            .map_err(|msg| err_json(StatusCode::BAD_REQUEST, msg))?;
             let mut rendered_files = Vec::with_capacity(compose.files.len());
             for file in &compose.files {
                 let content = render_template_placeholders(
@@ -395,6 +437,11 @@ pub async fn deploy_template(
             compose_path: None,
             inline_compose_yaml,
             inline_compose_files_json,
+            compose_port_overrides_json: if body.compose_port_overrides.is_empty() {
+                None
+            } else {
+                serde_json::to_string(&body.compose_port_overrides).ok()
+            },
             healthcheck_path: Some(template.healthcheck_path.clone()),
             container_port,
             webhook_secret: None,

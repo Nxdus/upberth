@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 
 import { AppTemplateLogo } from "@/components/app-template-logo"
+import { ComposePortOverridesEditor } from "@/components/compose-port-overrides-editor"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -40,6 +41,11 @@ import type {
   ProjectRecord,
 } from "@/lib/api-types"
 import type { NodeSnapshot } from "@/lib/control-plane"
+import {
+  checkTemplatePorts,
+  type ComposePortOverride,
+  type ParseComposePortsResponse,
+} from "@/lib/ports"
 
 const DEPLOY_LATER = "deploy-later"
 
@@ -77,6 +83,13 @@ export function AppTemplateSetup({
   const [created, setCreated] = React.useState<DeployTemplateResponse | null>(
     null
   )
+  const [portOverrides, setPortOverrides] = React.useState<
+    ComposePortOverride[]
+  >([])
+  const [portCheck, setPortCheck] =
+    React.useState<ParseComposePortsResponse | null>(null)
+  const [forceOverride, setForceOverride] = React.useState(false)
+  const [overrideReason, setOverrideReason] = React.useState("")
   const successTitle = React.useRef<HTMLHeadingElement>(null)
 
   const project =
@@ -94,6 +107,26 @@ export function AppTemplateSetup({
   React.useEffect(() => {
     if (created) successTitle.current?.focus()
   }, [created])
+
+  React.useEffect(() => {
+    if (!isStack || !template.compose_yaml) return
+    let active = true
+    const timer = window.setTimeout(() => {
+      void checkTemplatePorts(template.id, {
+        node_id: deployNode?.node_id,
+        env_overrides: environment,
+        compose_port_overrides: portOverrides,
+      })
+        .then((res) => {
+          if (active) setPortCheck(res)
+        })
+        .catch(() => {})
+    }, 250)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [isStack, template.id, template.compose_yaml, deployNode?.node_id, environment, portOverrides])
 
   function openApplication(result: DeployTemplateResponse) {
     onCreated(result.application, result.deployment?.id)
@@ -121,6 +154,9 @@ export function AppTemplateSetup({
             name: appName.trim() || template.name,
             domain: domain.trim() || undefined,
             env_overrides: environment,
+            compose_port_overrides: portOverrides,
+            force_override: forceOverride,
+            override_reason: forceOverride ? overrideReason.trim() : undefined,
           }),
         }
       )
@@ -363,6 +399,29 @@ export function AppTemplateSetup({
                 )}
               </Field>
             </div>
+
+            {isStack && portCheck && portCheck.ports.length > 0 && (
+              <div className="flex flex-col gap-2 border-t pt-4">
+                <div className="text-sm font-medium">Published Host Ports</div>
+                <ComposePortOverridesEditor
+                  ports={portCheck.ports}
+                  overrides={portOverrides}
+                  conflicts={portCheck.conflicts}
+                  scanWarning={portCheck.scan_warning}
+                  parseError={portCheck.parse_error}
+                  canOverride={portCheck.can_override}
+                  forceOverride={forceOverride}
+                  overrideReason={overrideReason}
+                  onForceOverrideChange={setForceOverride}
+                  onOverrideReasonChange={setOverrideReason}
+                  onOverridesChange={(next) => {
+                    setPortOverrides(next)
+                    setForceOverride(false)
+                  }}
+                  disabled={submitting}
+                />
+              </div>
+            )}
 
             {isStack && template.compose_yaml && (
               <Collapsible className="border-t pt-4">

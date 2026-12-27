@@ -25,7 +25,10 @@ import {
 } from "lucide-react"
 
 import { TableCardSkeleton } from "@/components/loading-states"
+import { PortConflictAlert } from "@/components/port-conflict-alert"
 import { StatusIndicator } from "@/components/status-indicator"
+import type { NodePortConflict } from "@/lib/ports"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -226,6 +229,17 @@ export function NodeContainersPanel({
   const [removeVolumes, setRemoveVolumes] = React.useState(false)
   const [removing, setRemoving] = React.useState(false)
 
+  const [startConflictDialog, setStartConflictDialog] = React.useState<{
+    target: HostContainerControlTarget
+    label: string
+    conflicts: NodePortConflict[]
+    canOverride: boolean
+    scanWarning?: string | null
+  } | null>(null)
+  const [overrideChecked, setOverrideChecked] = React.useState(false)
+  const [overrideReason, setOverrideReason] = React.useState("")
+  const [retryingStart, setRetryingStart] = React.useState(false)
+
   const selectedContainer = React.useMemo(
     () => containers.find((c) => c.id === selectedId) ?? null,
     [containers, selectedId]
@@ -277,6 +291,24 @@ export function NodeContainersPanel({
     }
   }, [nodeId, nodeOnline])
 
+  useLiveInvalidation(
+    ["containers", "nodes"],
+    () => {
+      if (!nodeOnline || document.hidden) return
+      void fetchNodeContainers(nodeId)
+        .then((data) => {
+          setContainers(data.containers)
+          setConflicts(data.conflicts)
+          setLoadError(null)
+          setLoadState("ready")
+        })
+        .catch(() => {
+          // Keep current list on transient background refresh error
+        })
+    },
+    { enabled: nodeOnline, fallbackIntervalMs: 20_000 }
+  )
+
   async function openLogs(containerName: string) {
     setLogsContainer(containerName)
     setLogsOpen(true)
@@ -327,13 +359,73 @@ export function NodeContainersPanel({
       }
       await loadContainers()
     } catch (err) {
+      const typedErr = err as Error & {
+        status?: number
+        payload?: {
+          code?: string
+          can_override?: boolean
+          scan_warning?: string | null
+          conflicts?: NodePortConflict[]
+        }
+      }
+      if (
+        action === "start" &&
+        typedErr.status === 409 &&
+        typedErr.payload?.conflicts?.length
+      ) {
+        setOverrideChecked(false)
+        setOverrideReason("")
+        setStartConflictDialog({
+          target,
+          label,
+          conflicts: typedErr.payload.conflicts,
+          canOverride: Boolean(typedErr.payload.can_override),
+          scanWarning: typedErr.payload.scan_warning,
+        })
+        return
+      }
       toast.add({
         type: "error",
         title: `Failed to ${action} ${label}`,
-        description: err instanceof Error ? err.message : undefined,
+        description: typedErr instanceof Error ? typedErr.message : undefined,
       })
     } finally {
       setBusyKey(null)
+    }
+  }
+
+  async function confirmForceStart() {
+    if (!startConflictDialog) return
+    setRetryingStart(true)
+    try {
+      const resp = await runNodeContainerAction(nodeId, {
+        target: startConflictDialog.target,
+        action: "start",
+        force_override: true,
+        override_reason: overrideReason.trim(),
+      })
+      if (!resp.success) {
+        toast.add({
+          type: "error",
+          title: `Failed to start ${startConflictDialog.label}`,
+          description: resp.error,
+        })
+      } else {
+        toast.add({
+          type: "success",
+          title: `Started ${startConflictDialog.label}`,
+        })
+      }
+      setStartConflictDialog(null)
+      await loadContainers()
+    } catch (err) {
+      toast.add({
+        type: "error",
+        title: `Failed to start ${startConflictDialog.label}`,
+        description: err instanceof Error ? err.message : undefined,
+      })
+    } finally {
+      setRetryingStart(false)
     }
   }
 
@@ -1559,6 +1651,59 @@ export function NodeContainersPanel({
               {removing && <Spinner data-icon="inline-start" />}
               {removing ? "Removing…" : "Remove"}
             </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={Boolean(startConflictDialog)}
+        onOpenChange={(open) => {
+          if (!open && !retryingStart) setStartConflictDialog(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Cannot start {startConflictDialog?.label} — port conflict
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Starting this container would collide with an already-reserved or
+              listening port on this node.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {startConflictDialog && (
+            <PortConflictAlert
+              conflicts={startConflictDialog.conflicts}
+              scanWarning={startConflictDialog.scanWarning}
+              canOverride={startConflictDialog.canOverride}
+              forceOverride={overrideChecked}
+              overrideReason={overrideReason}
+              onForceOverrideChange={setOverrideChecked}
+              onOverrideReasonChange={setOverrideReason}
+            />
+          )}
+          <AlertDialogFooter>
+            <Button
+              variant="outline"
+              disabled={retryingStart}
+              onClick={() => setStartConflictDialog(null)}
+            >
+              Close
+            </Button>
+            {startConflictDialog?.canOverride && (
+              <Button
+                variant="destructive"
+                disabled={
+                  retryingStart ||
+                  !overrideChecked ||
+                  overrideReason.trim().length < 3
+                }
+                onClick={() => void confirmForceStart()}
+              >
+                {retryingStart && <Spinner data-icon="inline-start" />}
+                {retryingStart ? "Starting…" : "Force Start"}
+              </Button>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

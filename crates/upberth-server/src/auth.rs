@@ -58,6 +58,20 @@ impl FromRequestParts<AppState> for AuthUser {
             };
         }
 
+        if token.starts_with("ub_oauth_") {
+            return match crate::oauth::authenticate_oauth_token(state, &token_hash).await {
+                Ok(Some((session, _grant_id))) => Ok(AuthUser(session)),
+                Ok(None) => Err((
+                    StatusCode::UNAUTHORIZED,
+                    Json(serde_json::json!({ "error": "invalid, expired, or revoked OAuth token" })),
+                )),
+                Err(err) => Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": err })),
+                )),
+            };
+        }
+
         match state.repo.get_session(&token_hash).await {
             Ok(Some(mut session)) => {
                 if let Ok(Some(member_ws)) = state

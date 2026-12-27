@@ -448,6 +448,12 @@ pub async fn update_domain_settings(
     State(state): State<AppState>,
     Json(body): Json<UpdateDomainSettingsRequest>,
 ) -> Result<Json<UpdateDomainSettingsResponse>, ApiErr> {
+    if crate::team_store::role_rank(&sess.workspace.role) < crate::team_store::role_rank("admin") {
+        return Err(err_json(
+            StatusCode::FORBIDDEN,
+            "This action requires an admin role or higher",
+        ));
+    }
     let mut row = state
         .domains
         .get(sess.workspace.id)
@@ -623,6 +629,457 @@ pub async fn detect_public_ip(AuthUser(_sess): AuthUser) -> Result<Json<DetectIp
     Ok(Json(DetectIpResponse { ip: body.ip }))
 }
 
+// ---------------------------------------------------------------------------
+// DNS status, DNS verification (with Cloudflare CIDR cache) & Domain Connect
+// ---------------------------------------------------------------------------
+
+pub(crate) fn is_valid_fqdn(raw: &str) -> bool {
+    let host = raw.trim().to_ascii_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(&host);
+    if host.is_empty() || host.len() > 253 || !host.contains('.') {
+        return false;
+    }
+    host.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
+pub(crate) fn ip_in_cidr(ip: IpAddr, cidr: &str) -> bool {
+    let Some((base_str, prefix_str)) = cidr.split_once('/') else {
+        return false;
+    };
+    let (Ok(base), Ok(prefix)) = (base_str.parse::<IpAddr>(), prefix_str.parse::<u8>()) else {
+        return false;
+    };
+    match (ip, base) {
+        (IpAddr::V4(addr), IpAddr::V4(net)) if prefix <= 32 => {
+            let mask = if prefix == 0 {
+                0u32
+            } else {
+                u32::MAX << (32 - prefix)
+            };
+            (u32::from(addr) & mask) == (u32::from(net) & mask)
+        }
+        (IpAddr::V6(addr), IpAddr::V6(net)) if prefix <= 128 => {
+            let mask = if prefix == 0 {
+                0u128
+            } else {
+                u128::MAX << (128 - prefix)
+            };
+            (u128::from(addr) & mask) == (u128::from(net) & mask)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn is_cloudflare_approval_url(
+    value: &str,
+    service: &str,
+    hostname: &str,
+    ip: &str,
+) -> bool {
+    let Ok(url) = reqwest::Url::parse(value) else {
+        return false;
+    };
+    if url.scheme() != "https" || url.host_str() != Some("dash.cloudflare.com") {
+        return false;
+    }
+    if url.port().is_some() || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return false;
+    }
+    let expected_path = format!(
+        "/domainconnect/v2/domainTemplates/providers/upberth.nxdus.com/services/{service}/apply"
+    );
+    if url.path() != expected_path {
+        return false;
+    }
+    let mut params: HashMap<String, String> = HashMap::new();
+    for (k, v) in url.query_pairs() {
+        if params.insert(k.into_owned(), v.into_owned()).is_some() {
+            return false;
+        }
+    }
+    let allowed_with_host = ["domain", "groupId", "host", "ip", "key", "sig"];
+    let allowed_without_host = ["domain", "groupId", "ip", "key", "sig"];
+    let has_host = params.contains_key("host");
+    let expected_keys: &[&str] = if has_host {
+        &allowed_with_host
+    } else {
+        &allowed_without_host
+    };
+    if params.len() != expected_keys.len() || !expected_keys.iter().all(|k| params.contains_key(*k)) {
+        return false;
+    }
+    let Ok(parsed_ip) = ip.parse::<IpAddr>() else {
+        return false;
+    };
+    let expected_group = if parsed_ip.is_ipv4() { "ipv4" } else { "ipv6" };
+    let domain = params.get("domain").map(String::as_str).unwrap_or("");
+    let derived_host = match params.get("host").map(String::as_str) {
+        Some(h) if !h.is_empty() => format!("{h}.{domain}"),
+        _ => domain.to_string(),
+    };
+    !domain.is_empty()
+        && derived_host == hostname
+        && params.get("ip").map(String::as_str) == Some(ip)
+        && params.get("groupId").map(String::as_str) == Some(expected_group)
+        && params.get("key").is_some_and(|v| !v.is_empty())
+        && params.get("sig").is_some_and(|v| !v.is_empty())
+}
+
+#[derive(Debug, Deserialize)]
+struct DohAnswer {
+    #[serde(rename = "type")]
+    record_type: u16,
+    data: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DohResponse {
+    #[serde(default)]
+    #[serde(rename = "Answer")]
+    answer: Vec<DohAnswer>,
+}
+
+async fn resolve_doh_addresses(host: &str, record_type: &str) -> Result<Vec<IpAddr>, String> {
+    let want_type = match record_type {
+        "A" => 1u16,
+        "AAAA" => 28u16,
+        _ => return Err("Unsupported record type".into()),
+    };
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let res = client
+        .get("https://dns.google/resolve")
+        .query(&[("name", host), ("type", record_type)])
+        .send()
+        .await
+        .map_err(|e| format!("DNS lookup failed: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("DNS resolver returned HTTP {}", res.status()));
+    }
+    let body: DohResponse = res.json().await.map_err(|e| e.to_string())?;
+    let addrs = body
+        .answer
+        .into_iter()
+        .filter(|a| a.record_type == want_type)
+        .filter_map(|a| a.data.trim().parse::<IpAddr>().ok())
+        .collect();
+    Ok(addrs)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CloudflareIpsBody {
+    result: CloudflareIpsResult,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CloudflareIpsResult {
+    #[serde(default)]
+    ipv4_cidrs: Vec<String>,
+    #[serde(default)]
+    ipv6_cidrs: Vec<String>,
+}
+
+async fn fetch_cloudflare_cidrs(is_ipv4: bool) -> Result<Vec<String>, String> {
+    type CloudflareIpsCache = RwLock<Option<(DateTime<Utc>, CloudflareIpsResult)>>;
+    static CACHE: std::sync::OnceLock<CloudflareIpsCache> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(None));
+    {
+        let guard = cache.read().await;
+        if let Some((fetched_at, ref data)) = *guard {
+            if Utc::now().signed_duration_since(fetched_at).num_seconds() < 3600 {
+                return Ok(if is_ipv4 {
+                    data.ipv4_cidrs.clone()
+                } else {
+                    data.ipv6_cidrs.clone()
+                });
+            }
+        }
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let body: CloudflareIpsBody = client
+        .get("https://api.cloudflare.com/client/v4/ips")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let out = if is_ipv4 {
+        body.result.ipv4_cidrs.clone()
+    } else {
+        body.result.ipv6_cidrs.clone()
+    };
+    *cache.write().await = Some((Utc::now(), body.result));
+    Ok(out)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DnsStatusQuery {
+    pub host: String,
+}
+
+pub async fn get_dns_status(
+    AuthUser(_sess): AuthUser,
+    axum::extract::Query(query): axum::extract::Query<DnsStatusQuery>,
+) -> Result<Json<Value>, ApiErr> {
+    let hostname = query
+        .host
+        .trim()
+        .to_ascii_lowercase()
+        .trim_end_matches('.')
+        .to_string();
+    if !is_valid_fqdn(&hostname) {
+        return Err(err_json(StatusCode::BAD_REQUEST, "Invalid hostname"));
+    }
+    let (res_a, res_aaaa) = tokio::join!(
+        resolve_doh_addresses(&hostname, "A"),
+        resolve_doh_addresses(&hostname, "AAAA")
+    );
+    let resolves = res_a.as_ref().is_ok_and(|v| !v.is_empty())
+        || res_aaaa.as_ref().is_ok_and(|v| !v.is_empty());
+    if resolves {
+        return Ok(Json(json!({ "status": "resolved", "hostname": hostname })));
+    }
+    if res_a.is_err() || res_aaaa.is_err() {
+        return Err(err_json(StatusCode::BAD_GATEWAY, "DNS check unavailable"));
+    }
+    Ok(Json(json!({ "status": "missing", "hostname": hostname })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VerifyDomainsRequest {
+    #[serde(default)]
+    pub wildcard_domain: String,
+    #[serde(default)]
+    pub panel_domain: String,
+    pub server_public_ip: String,
+}
+
+pub async fn verify_domains(
+    AuthUser(_sess): AuthUser,
+    Json(body): Json<VerifyDomainsRequest>,
+) -> Result<Json<Value>, ApiErr> {
+    let wildcard = body.wildcard_domain.trim().to_ascii_lowercase();
+    let wildcard = wildcard.strip_prefix("*.").unwrap_or(&wildcard).trim_end_matches('.');
+    let panel = body.panel_domain.trim().to_ascii_lowercase();
+    let panel = panel.trim_end_matches('.');
+    let ip_str = body.server_public_ip.trim();
+
+    let probe = &Uuid::new_v4().simple().to_string()[..12];
+    if !wildcard.is_empty() && !is_valid_fqdn(&format!("{probe}.{wildcard}")) {
+        return Err(err_json(StatusCode::BAD_REQUEST, "Enter a valid Apps domain."));
+    }
+    if !panel.is_empty() && !is_valid_fqdn(panel) {
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            "Enter a valid Upberth panel domain.",
+        ));
+    }
+    if wildcard.is_empty() && panel.is_empty() {
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            "Enter a domain or choose Skip for now.",
+        ));
+    }
+    let expected_ip: IpAddr = ip_str
+        .parse()
+        .map_err(|_| err_json(StatusCode::BAD_REQUEST, "Enter a valid server IP address."))?;
+    let record_type = if expected_ip.is_ipv4() { "A" } else { "AAAA" };
+
+    let mut checks: Vec<(String, String)> = Vec::new();
+    if !wildcard.is_empty() {
+        checks.push((format!("*.{wildcard}"), format!("{probe}.{wildcard}")));
+    }
+    if !panel.is_empty() {
+        checks.push((panel.to_string(), panel.to_string()));
+    }
+
+    let mut mismatches: Vec<(String, Vec<IpAddr>)> = Vec::new();
+    for (label, query_host) in checks {
+        let addresses = resolve_doh_addresses(&query_host, record_type)
+            .await
+            .map_err(|_| err_json(StatusCode::BAD_GATEWAY, "Could not check public DNS. Try again."))?;
+        if addresses.is_empty() || !addresses.iter().all(|a| *a == expected_ip) {
+            mismatches.push((label, addresses));
+        }
+    }
+
+    let has_non_empty_mismatch = mismatches.iter().any(|(_, a)| !a.is_empty());
+    let cf_cidrs = if has_non_empty_mismatch {
+        fetch_cloudflare_cidrs(expected_ip.is_ipv4()).await.ok()
+    } else {
+        None
+    };
+
+    let failures: Vec<String> = mismatches
+        .iter()
+        .filter(|(_, addrs)| {
+            let Some(ref cidrs) = cf_cidrs else {
+                return true;
+            };
+            addrs.is_empty()
+                || !addrs
+                    .iter()
+                    .all(|a| cidrs.iter().any(|cidr| ip_in_cidr(*a, cidr)))
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+
+    if !failures.is_empty() {
+        return Err(err_json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "DNS is not ready for {}. Check the {record_type} record points to {expected_ip}, then try again.",
+                failures.join(", ")
+            ),
+        ));
+    }
+
+    Ok(Json(json!({ "proxied": !mismatches.is_empty() })))
+}
+
+pub async fn get_domain_connect_status(
+    AuthUser(_sess): AuthUser,
+    State(state): State<AppState>,
+) -> Json<Value> {
+    let url = format!("{}/v1/status", state.config.domain_connect_signer_url);
+    let enabled = match reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_millis(2500))
+        .build()
+    {
+        Ok(client) => match client.get(url).send().await {
+            Ok(resp) if resp.status().is_success() => resp
+                .json::<Value>()
+                .await
+                .ok()
+                .and_then(|v| v.get("enabled").and_then(Value::as_bool))
+                .unwrap_or(false),
+            _ => false,
+        },
+        Err(_) => false,
+    };
+    Json(json!({ "enabled": enabled }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DomainConnectDraft {
+    pub hostname: String,
+    pub ip: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DomainConnectSignRequest {
+    pub service: String,
+    pub draft: Option<DomainConnectDraft>,
+}
+
+pub async fn sign_domain_connect(
+    AuthUser(sess): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<DomainConnectSignRequest>,
+) -> Result<Json<Value>, ApiErr> {
+    if crate::team_store::role_rank(&sess.workspace.role) < crate::team_store::role_rank("admin") {
+        return Err(err_json(
+            StatusCode::FORBIDDEN,
+            "This action requires an admin role or higher",
+        ));
+    }
+    let service = body.service.as_str();
+    if service != "wildcard" && service != "panel" {
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            "Choose a DNS record to connect.",
+        ));
+    }
+    let settings = state
+        .domains
+        .get(sess.workspace.id)
+        .await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .into_public();
+
+    let (hostname, ip) = match body.draft {
+        Some(d) => (
+            d.hostname.trim().to_ascii_lowercase(),
+            d.ip.trim().to_string(),
+        ),
+        None => {
+            let saved_host = if service == "wildcard" {
+                settings.wildcard_domain.unwrap_or_default()
+            } else {
+                settings.panel_domain.unwrap_or_default()
+            };
+            (saved_host, settings.server_public_ip.unwrap_or_default())
+        }
+    };
+    if !is_valid_fqdn(&hostname) || ip.parse::<IpAddr>().is_err() {
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            "Enter a valid domain and server IP first.",
+        ));
+    }
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let sign_url = format!("{}/v1/sign", state.config.domain_connect_signer_url);
+    let resp = client
+        .post(sign_url)
+        .json(&json!({ "service": service, "hostname": hostname, "ip": ip }))
+        .send()
+        .await
+        .map_err(|_| {
+            err_json(
+                StatusCode::BAD_GATEWAY,
+                "Could not prepare Cloudflare approval. Try again or download the zone file.",
+            )
+        })?;
+    let status = resp.status();
+    let result: Value = resp.json().await.map_err(|_| {
+        err_json(
+            StatusCode::BAD_GATEWAY,
+            "The Upberth signing service returned an invalid response.",
+        )
+    })?;
+    if !status.is_success() {
+        let msg = result
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("The Upberth signing service is unavailable.");
+        return Err(err_json(
+            StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY),
+            msg,
+        ));
+    }
+    let approval_url = result.get("url").and_then(Value::as_str).unwrap_or("");
+    if !is_cloudflare_approval_url(approval_url, service, &hostname, &ip) {
+        return Err(err_json(
+            StatusCode::BAD_GATEWAY,
+            "The signing service returned an invalid Cloudflare approval URL.",
+        ));
+    }
+    Ok(Json(json!({ "url": approval_url })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -644,6 +1101,26 @@ mod tests {
             build_wildcard_host("tiwder-app", "*.apps.example.com"),
             "tiwder-app.apps.example.com"
         );
+    }
+
+    #[test]
+    fn validates_fqdn_cidr_and_cloudflare_approval_urls() {
+        assert!(is_valid_fqdn("apps.example.com"));
+        assert!(!is_valid_fqdn("localhost"));
+        assert!(!is_valid_fqdn("-bad.example.com"));
+
+        assert!(ip_in_cidr("104.21.10.5".parse().unwrap(), "104.16.0.0/13"));
+        assert!(!ip_in_cidr("1.2.3.4".parse().unwrap(), "104.16.0.0/13"));
+        assert!(ip_in_cidr(
+            "2606:4700:4700::1111".parse().unwrap(),
+            "2606:4700::/32"
+        ));
+
+        let valid_url = "https://dash.cloudflare.com/domainconnect/v2/domainTemplates/providers/upberth.nxdus.com/services/panel/apply?domain=example.com&host=upberth&ip=1.2.3.4&groupId=ipv4&key=k1&sig=s1";
+        assert!(is_cloudflare_approval_url(valid_url, "panel", "upberth.example.com", "1.2.3.4"));
+        assert!(!is_cloudflare_approval_url(valid_url, "wildcard", "upberth.example.com", "1.2.3.4"));
+        assert!(!is_cloudflare_approval_url("https://evil.example.com/domainconnect", "panel", "upberth.example.com", "1.2.3.4"));
+        assert!(!is_cloudflare_approval_url(&format!("{valid_url}#frag"), "panel", "upberth.example.com", "1.2.3.4"));
     }
 
     #[tokio::test]
@@ -705,6 +1182,7 @@ mod tests {
                 compose_path: None,
                 inline_compose_yaml: None,
                 inline_compose_files_json: None,
+                compose_port_overrides_json: None,
                 healthcheck_path: None,
                 container_port: 4545,
                 webhook_secret: None,
