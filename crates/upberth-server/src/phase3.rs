@@ -67,6 +67,10 @@ pub struct CreateServiceRequest {
     pub host_port: Option<u16>,
     pub image: Option<String>,
     pub database_name: Option<String>,
+    #[serde(default)]
+    pub force_override: bool,
+    #[serde(default)]
+    pub override_reason: Option<String>,
 }
 
 pub async fn list_services(
@@ -111,6 +115,24 @@ pub async fn create_service(
         .host_port
         .unwrap_or_else(|| body.kind.default_port())
         .max(1);
+    if let Some(node_id) = body.node_id {
+        crate::ports::enforce_port_candidates(
+            &state,
+            &sess,
+            node_id,
+            &[crate::ports::NodePortCandidate {
+                port: host_port,
+                protocol: "tcp".into(),
+                host_ip: "127.0.0.1".into(),
+                label: Some(body.name.clone()),
+            }],
+            &crate::ports::PortExclusion::default(),
+            body.force_override,
+            body.override_reason.as_deref(),
+            "create_service",
+        )
+        .await?;
+    }
     let image = body
         .image
         .filter(|s| !s.trim().is_empty())
@@ -212,6 +234,7 @@ pub async fn create_service(
             let _ = state.ops.update_service_status(id, "failed").await;
         }
     }
+    state.emit_event("services", Some(sess.workspace.id), body.node_id, Some(id));
 
     Ok((StatusCode::CREATED, Json(created)))
 }
@@ -284,6 +307,10 @@ pub struct UpdateServiceRequest {
     pub host_port: Option<u16>,
     pub database_name: Option<String>,
     pub node_id: Option<Option<Uuid>>,
+    #[serde(default)]
+    pub force_override: bool,
+    #[serde(default)]
+    pub override_reason: Option<String>,
 }
 
 pub async fn update_service(
@@ -336,6 +363,30 @@ pub async fn update_service(
         None => existing.record.database_name.clone(),
     };
     let node_id = body.node_id.unwrap_or(existing.record.node_id);
+    if let Some(nid) = node_id {
+        if host_port != existing.record.host_port || node_id != existing.record.node_id {
+            crate::ports::enforce_port_candidates(
+                &state,
+                &sess,
+                nid,
+                &[crate::ports::NodePortCandidate {
+                    port: host_port,
+                    protocol: "tcp".into(),
+                    host_ip: "127.0.0.1".into(),
+                    label: Some(name.clone()),
+                }],
+                &crate::ports::PortExclusion {
+                    service_id: Some(service_id),
+                    container_names: vec![existing.record.container_name.clone()],
+                    ..Default::default()
+                },
+                body.force_override,
+                body.override_reason.as_deref(),
+                "update_service",
+            )
+            .await?;
+        }
+    }
 
     let cred_aad = format!("{}:{}:svc_cred", sess.workspace.id, service_id);
     let password = state
@@ -397,6 +448,7 @@ pub async fn update_service(
             }),
         )
         .await;
+    state.emit_event("services", Some(sess.workspace.id), updated.node_id, Some(service_id));
 
     Ok(Json(updated))
 }
@@ -423,6 +475,29 @@ pub async fn service_container_action(
         ));
     };
 
+    if action == "redeploy" || action == "start" {
+        crate::ports::enforce_port_candidates(
+            &state,
+            &sess,
+            node_id,
+            &[crate::ports::NodePortCandidate {
+                port: svc.record.host_port,
+                protocol: "tcp".into(),
+                host_ip: "127.0.0.1".into(),
+                label: Some(svc.record.name.clone()),
+            }],
+            &crate::ports::PortExclusion {
+                service_id: Some(service_id),
+                container_names: vec![svc.record.container_name.clone()],
+                ..Default::default()
+            },
+            false,
+            None,
+            if action == "redeploy" { "service_redeploy" } else { "service_start" },
+        )
+        .await?;
+    }
+
     if action == "redeploy" {
         let cred_aad = format!("{}:{}:svc_cred", sess.workspace.id, service_id);
         let password = state
@@ -432,6 +507,7 @@ pub async fn service_container_action(
 
         let request_id = Uuid::new_v4();
         let _ = state.ops.update_service_status(service_id, "provisioning").await;
+        state.emit_event("services", Some(sess.workspace.id), Some(node_id), Some(service_id));
         let cmd = ServerMessage::ProvisionService(Box::new(ProvisionServiceCommand {
             request_id,
             service_id,
@@ -518,6 +594,7 @@ pub async fn service_container_action(
         };
         if let Some(status) = next_status {
             let _ = state.ops.update_service_status(service_id, status).await;
+            state.emit_event("services", Some(sess.workspace.id), Some(node_id), Some(service_id));
         }
     }
 
@@ -590,6 +667,7 @@ pub async fn delete_service(
     if !deleted {
         return Err(err_json(StatusCode::NOT_FOUND, "Managed service not found"));
     }
+    state.emit_event("services", Some(sess.workspace.id), None, Some(service_id));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -725,6 +803,7 @@ pub async fn create_backup_policy(
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
+    state.emit_event("alerts", Some(sess.workspace.id), None, Some(created.id));
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -830,6 +909,7 @@ pub async fn dispatch_backup_policy(
                 .ops
                 .finish_backup_run(run_id, false, 0, None, None, Some(&err))
                 .await;
+            state.emit_event("backups", Some(pws.record.workspace_id), svc.record.node_id, Some(run_id));
             return Ok(state
                 .ops
                 .get_backup_run(pws.record.workspace_id, run_id)
@@ -855,6 +935,7 @@ pub async fn dispatch_backup_policy(
                 .ops
                 .finish_backup_run(run_id, false, 0, None, None, Some(&err))
                 .await;
+            state.emit_event("backups", Some(pws.record.workspace_id), Some(node_id), Some(run_id));
         }
     } else {
         let _ = state
@@ -868,6 +949,7 @@ pub async fn dispatch_backup_policy(
                 Some("Service is not assigned to an online node"),
             )
             .await;
+        state.emit_event("backups", Some(pws.record.workspace_id), None, Some(run_id));
     }
 
     Ok(state
@@ -1529,6 +1611,7 @@ pub async fn create_alert_rule(
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
+    state.emit_event("alerts", Some(sess.workspace.id), None, Some(rule.id));
     Ok((StatusCode::CREATED, Json(rule)))
 }
 
@@ -1545,6 +1628,7 @@ pub async fn delete_alert_rule(
     if !deleted {
         return Err(err_json(StatusCode::NOT_FOUND, "Alert rule not found"));
     }
+    state.emit_event("alerts", Some(sess.workspace.id), None, Some(rule_id));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1680,6 +1764,7 @@ pub async fn create_notification_channel(
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
+    state.emit_event("alerts", Some(sess.workspace.id), None, Some(created.id));
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -1696,6 +1781,7 @@ pub async fn delete_notification_channel(
     if !deleted {
         return Err(err_json(StatusCode::NOT_FOUND, "Notification channel not found"));
     }
+    state.emit_event("alerts", Some(sess.workspace.id), None, Some(channel_id));
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1801,6 +1887,7 @@ pub async fn evaluate_metrics_alerts(
             if !matches!(result, Ok(true)) {
                 continue;
             }
+            state.emit_event("alerts", Some(rule.workspace_id), Some(node_id), rule.id.into());
 
             // Fire outbound notifications asynchronously
             let state_clone = state.clone();

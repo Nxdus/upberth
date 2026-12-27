@@ -8,6 +8,12 @@ import { AppTemplateLogo } from "@/components/app-template-logo"
 import { PageHeader } from "@/components/layout/page-header"
 import { TableCardSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
+import { PortConflictAlert } from "@/components/port-conflict-alert"
+import {
+  checkNodePorts,
+  type NodePortCheckResponse,
+  type PortConflictErrorPayload,
+} from "@/lib/ports"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -342,6 +348,10 @@ function ProvisionServiceDialog({
   const [port, setPort] = React.useState(
     ENGINE_BY_KIND[initialKind].defaultPort
   )
+  const [portCheck, setPortCheck] =
+    React.useState<NodePortCheckResponse | null>(null)
+  const [forceOverride, setForceOverride] = React.useState(false)
+  const [overrideReason, setOverrideReason] = React.useState("")
   const [submitting, setSubmitting] = React.useState(false)
   const selectedProject = projects.find(
     (project) => project.id === (projectOverride ?? initialProjectId)
@@ -357,7 +367,34 @@ function ProvisionServiceDialog({
   function selectEngine(nextKind: ManagedServiceKind) {
     setKind(nextKind)
     setPort(ENGINE_BY_KIND[nextKind].defaultPort)
+    setForceOverride(false)
   }
+
+  const parsedServicePort = Number(port)
+  const canCheckServicePort =
+    nodeId !== "none" &&
+    Number.isInteger(parsedServicePort) &&
+    parsedServicePort >= 1 &&
+    parsedServicePort <= 65535
+  React.useEffect(() => {
+    if (!canCheckServicePort) return
+    let active = true
+    const timer = window.setTimeout(() => {
+      void checkNodePorts(nodeId, [
+        { port: parsedServicePort, protocol: "tcp", host_ip: "127.0.0.1" },
+      ])
+        .then((res) => {
+          if (active) setPortCheck(res)
+        })
+        .catch(() => {})
+    }, 250)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [nodeId, parsedServicePort, canCheckServicePort])
+  const visiblePortCheck =
+    canCheckServicePort && portCheck?.node_id === nodeId ? portCheck : null
 
   async function handleCreateService(e: React.FormEvent) {
     e.preventDefault()
@@ -373,14 +410,29 @@ function ProvisionServiceDialog({
           project_id: projectId === "none" ? null : projectId,
           node_id: nodeId === "none" ? null : nodeId,
           host_port: Number(port) || undefined,
+          force_override: forceOverride,
+          override_reason: forceOverride ? overrideReason.trim() : undefined,
         }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
+        const errPayload = data as PortConflictErrorPayload
+        if (res.status === 409 && errPayload.conflicts?.length) {
+          setPortCheck({
+            node_id: nodeId,
+            online: true,
+            scan_fresh: true,
+            scan_warning: errPayload.scan_warning,
+            can_override: Boolean(errPayload.can_override),
+            ok: false,
+            conflicts: errPayload.conflicts,
+            suggestions: errPayload.suggestions ?? {},
+          })
+        }
         toast.add({
           type: "error",
           title: "Failed to provision service",
-          description: (data as { error?: string }).error,
+          description: errPayload.error,
         })
         return
       }
@@ -509,10 +561,28 @@ function ProvisionServiceDialog({
                   max={65535}
                   className="font-mono tabular-nums"
                   value={port}
-                  onChange={(e) => setPort(e.target.value)}
+                  onChange={(e) => {
+                    setPort(e.target.value)
+                    setForceOverride(false)
+                  }}
                 />
               </Field>
             </div>
+            {visiblePortCheck && (
+              <PortConflictAlert
+                conflicts={visiblePortCheck.conflicts}
+                scanWarning={visiblePortCheck.scan_warning}
+                canOverride={visiblePortCheck.can_override}
+                forceOverride={forceOverride}
+                overrideReason={overrideReason}
+                onForceOverrideChange={setForceOverride}
+                onOverrideReasonChange={setOverrideReason}
+                onPickPort={(p) => {
+                  setPort(String(p))
+                  setForceOverride(false)
+                }}
+              />
+            )}
           </FieldGroup>
 
           <DialogFooter>

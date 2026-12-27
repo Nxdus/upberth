@@ -573,6 +573,7 @@ pub async fn create_application(
                 .or_else(|| Some("docker-compose.yml".into())),
             inline_compose_yaml: None,
             inline_compose_files_json: None,
+            compose_port_overrides_json: None,
             healthcheck_path: body
                 .healthcheck_path
                 .filter(|s| !s.trim().is_empty())
@@ -942,6 +943,10 @@ pub struct CreateRouteRequest {
     pub tailscale_funnel: bool,
     #[serde(default)]
     pub tailscale_protocol: TailscaleProtocol,
+    #[serde(default)]
+    pub force_override: bool,
+    #[serde(default)]
+    pub override_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -953,6 +958,10 @@ pub struct UpdateRouteRequest {
     pub listen_port: Option<u16>,
     pub tailscale_funnel: Option<bool>,
     pub tailscale_protocol: Option<TailscaleProtocol>,
+    #[serde(default)]
+    pub force_override: bool,
+    #[serde(default)]
+    pub override_reason: Option<String>,
 }
 
 fn normalize_ts_path(path_prefix: &str) -> String {
@@ -1160,33 +1169,23 @@ pub async fn create_route(
                     }
                 };
                 let canonical_local_host = format!("local:{port}");
-                let workspace_apps = state
-                    .repo
-                    .list_applications(sess.workspace.id)
-                    .await
-                    .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-                for other_app in workspace_apps
-                    .into_iter()
-                    .filter(|a| a.node_id == app.node_id)
-                {
-                    let existing_routes = state
-                        .repo
-                        .list_routes(sess.workspace.id, other_app.id)
-                        .await
-                        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-                    if existing_routes.iter().any(|r| {
-                        (r.exposure_mode == RouteExposureMode::LocalPort
-                            && r.listen_port == Some(port))
-                            || r.host.eq_ignore_ascii_case(&canonical_local_host)
-                    }) {
-                        return Err(err_json(
-                            StatusCode::CONFLICT,
-                            format!(
-                                "LAN port {port} is already in use by another route on this node (application '{}')",
-                                other_app.name
-                            ),
-                        ));
-                    }
+                if let Some(node_id) = app.node_id {
+                    crate::ports::enforce_port_candidates(
+                        &state,
+                        &sess,
+                        node_id,
+                        &[crate::ports::NodePortCandidate {
+                            port,
+                            protocol: "tcp".into(),
+                            host_ip: "0.0.0.0".into(),
+                            label: Some(format!("LAN route for {}", app.name)),
+                        }],
+                        &crate::ports::PortExclusion::default(),
+                        body.force_override,
+                        body.override_reason.as_deref(),
+                        "create_lan_route",
+                    )
+                    .await?;
                 }
                 let host = if trimmed_host.is_empty() {
                     canonical_local_host
@@ -1285,6 +1284,36 @@ pub async fn create_route(
             },
         )
         .await?;
+        if let (Some(node_id), Some(lp)) = (app.node_id, resolved_listen_port) {
+            let bind_ip = state
+                .nodes
+                .read()
+                .await
+                .get(&node_id)
+                .and_then(|n| n.metrics.as_ref())
+                .and_then(|m| m.tailscale.as_ref())
+                .and_then(|ts| ts.tailscale_ip.clone())
+                .unwrap_or_else(|| "tailscale".into());
+            crate::ports::enforce_port_candidates(
+                &state,
+                &sess,
+                node_id,
+                &[crate::ports::NodePortCandidate {
+                    port: lp,
+                    protocol: "tcp".into(),
+                    host_ip: bind_ip,
+                    label: Some(format!("Tailscale route for {}", app.name)),
+                }],
+                &crate::ports::PortExclusion {
+                    skip_tailscale_routes: true,
+                    ..Default::default()
+                },
+                body.force_override,
+                body.override_reason.as_deref(),
+                "create_tailscale_route",
+            )
+            .await?;
+        }
     }
 
     let target_port = body.target_port.unwrap_or(app.container_port).max(1);
@@ -1385,11 +1414,37 @@ pub async fn update_route(
     let mut next_auto_https = body.auto_https.unwrap_or(existing.auto_https);
     let mut next_host = existing.host.clone();
 
-    if existing.exposure_mode == RouteExposureMode::LocalPort && next_listen_port == Some(0) {
-        return Err(err_json(
-            StatusCode::BAD_REQUEST,
-            "listen_port must be between 1 and 65535",
-        ));
+    if existing.exposure_mode == RouteExposureMode::LocalPort {
+        if let Some(lp) = next_listen_port {
+            if !(1024..=65535).contains(&lp) {
+                return Err(err_json(
+                    StatusCode::BAD_REQUEST,
+                    "listen_port must be between 1024 and 65535",
+                ));
+            }
+            if let Some(node_id) = app.node_id {
+                crate::ports::enforce_port_candidates(
+                    &state,
+                    &sess,
+                    node_id,
+                    &[crate::ports::NodePortCandidate {
+                        port: lp,
+                        protocol: "tcp".into(),
+                        host_ip: "0.0.0.0".into(),
+                        label: Some(format!("LAN route for {}", app.name)),
+                    }],
+                    &crate::ports::PortExclusion {
+                        route_id: Some(route_id),
+                        ..Default::default()
+                    },
+                    body.force_override,
+                    body.override_reason.as_deref(),
+                    "update_lan_route",
+                )
+                .await?;
+            }
+            next_host = format!("local:{lp}");
+        }
     }
 
     if existing.exposure_mode == RouteExposureMode::Tailscale {
@@ -1419,6 +1474,37 @@ pub async fn update_route(
             },
         )
         .await?;
+        if let Some(node_id) = app.node_id {
+            let bind_ip = state
+                .nodes
+                .read()
+                .await
+                .get(&node_id)
+                .and_then(|n| n.metrics.as_ref())
+                .and_then(|m| m.tailscale.as_ref())
+                .and_then(|ts| ts.tailscale_ip.clone())
+                .unwrap_or_else(|| "tailscale".into());
+            crate::ports::enforce_port_candidates(
+                &state,
+                &sess,
+                node_id,
+                &[crate::ports::NodePortCandidate {
+                    port: listen_port,
+                    protocol: "tcp".into(),
+                    host_ip: bind_ip,
+                    label: Some(format!("Tailscale route for {}", app.name)),
+                }],
+                &crate::ports::PortExclusion {
+                    route_id: Some(route_id),
+                    skip_tailscale_routes: true,
+                    ..Default::default()
+                },
+                body.force_override,
+                body.override_reason.as_deref(),
+                "update_tailscale_route",
+            )
+            .await?;
+        }
 
         let node_dns = get_node_tailscale_dns(&state, app.node_id).await;
         let stored_base = existing
@@ -1716,6 +1802,42 @@ pub async fn stream_deployment_logs(
             .interval(Duration::from_secs(15))
             .text("keep-alive"),
     ))
+}
+
+pub async fn stream_events(
+    AuthUser(sess): AuthUser,
+    State(state): State<AppState>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let workspace_id = sess.workspace.id;
+    let rx = state.subscribe_events();
+    let live_stream = BroadcastStream::new(rx).filter_map(move |item| {
+        ready(match item {
+            Ok(ev) if ev.workspace_id.is_none() || ev.workspace_id == Some(workspace_id) => {
+                let payload = serde_json::to_string(&ev).unwrap_or_default();
+                Some(Ok(Event::default().event("state_changed").data(payload)))
+            }
+            Ok(_) => None,
+            Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
+                let ev = crate::state::LiveEvent {
+                    topic: "all".into(),
+                    workspace_id: Some(workspace_id),
+                    node_id: None,
+                    resource_id: None,
+                    at: Utc::now(),
+                };
+                let payload = serde_json::to_string(&ev).unwrap_or_default();
+                Some(Ok(Event::default().event("state_changed").data(payload)))
+            }
+        })
+    });
+
+    let initial_comment = stream::once(ready(Ok(Event::default().comment("connected"))));
+
+    Sse::new(initial_comment.chain(live_stream)).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("keep-alive"),
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -2367,6 +2489,126 @@ pub async fn dispatch_application_deploy(
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default();
 
+    let compose_overrides =
+        crate::ports::parse_saved_compose_overrides(app.compose_port_overrides_json.as_deref());
+    let mut effective_inline_compose = app.inline_compose_yaml.clone();
+    let mut compose_override_yaml: Option<String> = None;
+
+    if app.build_strategy == BuildStrategy::Compose {
+        let env_map = crate::ports::load_app_env_map(state, app.workspace_id, app.id).await;
+        if let Some(ref inline_yaml) = app.inline_compose_yaml {
+            let parsed = crate::ports::parse_compose_published_ports(
+                inline_yaml,
+                &env_map,
+                &compose_overrides,
+            )
+            .unwrap_or_default();
+            let candidates: Vec<crate::ports::NodePortCandidate> = parsed
+                .into_iter()
+                .filter_map(|p| {
+                    p.effective_host_port.map(|hp| crate::ports::NodePortCandidate {
+                        port: hp,
+                        protocol: p.protocol,
+                        host_ip: p.host_ip.unwrap_or_else(|| "0.0.0.0".into()),
+                        label: Some(p.service),
+                    })
+                })
+                .collect();
+            if !candidates.is_empty() {
+                let reg = crate::ports::build_node_port_registry(
+                    state,
+                    app.workspace_id,
+                    node_id,
+                    "owner",
+                )
+                .await
+                .ok();
+                if let Some(r) = reg {
+                    let exclude = if opts.preview_pr_number.is_some() {
+                        crate::ports::PortExclusion {
+                            compose_project: compose_project.as_ref().map(|p| p.name.clone()),
+                            ..Default::default()
+                        }
+                    } else {
+                        crate::ports::PortExclusion {
+                            application_id: Some(app.id),
+                            compose_project: compose_project.as_ref().map(|p| p.name.clone()),
+                            ..Default::default()
+                        }
+                    };
+                    let (conflicts, suggestions) = crate::ports::check_candidates_against_registry(
+                        &r.response.entries,
+                        &candidates,
+                        &exclude,
+                    );
+                    if !conflicts.is_empty() {
+                        let extra_hint = if opts.preview_pr_number.is_some() {
+                            " (PR previews with fixed host ports conflict with production; consider using a domain route instead.)"
+                        } else {
+                            ""
+                        };
+                        let msg = format!("{}{extra_hint}", conflicts[0].message);
+                        let _ = state
+                            .repo
+                            .update_deployment_status(
+                                deployment.id,
+                                DeploymentPhase::Failed,
+                                None,
+                                None,
+                            )
+                            .await;
+                        state
+                            .publish_deploy_log(DeployLogChunk {
+                                deployment_id: deployment.id,
+                                sequence: 1,
+                                stream: LogStream::Stderr,
+                                line: format!("Deployment blocked: {msg}"),
+                                timestamp: Utc::now(),
+                            })
+                            .await;
+                        return Err((
+                            StatusCode::CONFLICT,
+                            Json(serde_json::json!({
+                                "error": msg,
+                                "code": "port_conflict",
+                                "conflicts": conflicts,
+                                "suggestions": suggestions,
+                            })),
+                        ));
+                    }
+                }
+            }
+            if !compose_overrides.is_empty() {
+                if let Ok(rewritten) = crate::ports::apply_compose_port_overrides_to_yaml(
+                    inline_yaml,
+                    &env_map,
+                    &compose_overrides,
+                ) {
+                    effective_inline_compose = Some(rewritten);
+                }
+            }
+        } else if !compose_overrides.is_empty() {
+            let mut by_svc: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for ov in &compose_overrides {
+                let proto_suffix = if ov.protocol.eq_ignore_ascii_case("udp") { "/udp" } else { "" };
+                let spec = match ov.host_ip.as_deref().filter(|s| !s.is_empty() && *s != "0.0.0.0") {
+                    Some(ip) if ip.contains(':') => format!("[{ip}]:{}:{}{proto_suffix}", ov.host_port, ov.container_port),
+                    Some(ip) => format!("{ip}:{}:{}{proto_suffix}", ov.host_port, ov.container_port),
+                    None => format!("{}:{}{proto_suffix}", ov.host_port, ov.container_port),
+                };
+                by_svc.entry(ov.service.clone()).or_default().push(spec);
+            }
+            let mut yaml_out = String::from("services:\n");
+            for (svc, ports) in by_svc {
+                yaml_out.push_str(&format!("  {svc}:\n    ports: !override\n"));
+                for p in ports {
+                    yaml_out.push_str(&format!("      - \"{p}\"\n"));
+                }
+            }
+            compose_override_yaml = Some(yaml_out);
+        }
+    }
+
     let cmd = ServerMessage::Deploy(Box::new(DeployCommand {
         deployment_id: deployment.id,
         application_id: app.id,
@@ -2378,8 +2620,9 @@ pub async fn dispatch_application_deploy(
         image: app.image.clone(),
         dockerfile_path: app.dockerfile_path.clone(),
         compose_path: app.compose_path.clone(),
-        inline_compose: app.inline_compose_yaml.clone(),
+        inline_compose: effective_inline_compose,
         inline_compose_files,
+        compose_override_yaml,
         base_dir: app.base_dir.clone(),
         compose_project,
         healthcheck_path: app.healthcheck_path.clone(),
@@ -2692,9 +2935,12 @@ pub async fn control_node_fans(
     State(state): State<AppState>,
     Json(action): Json<FanControlAction>,
 ) -> Result<Json<FanControlResponse>, ApiErr> {
+    let is_status = matches!(action, FanControlAction::Status);
+    if !is_status {
+        crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
+    }
     let request_id = Uuid::new_v4();
     let rx = state.register_pending_fan_control(request_id).await;
-    let is_status = matches!(action, FanControlAction::Status);
 
     state
         .send_to_node(
@@ -3844,10 +4090,15 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
+        assert_eq!(dup_body["code"], "port_conflict");
         assert!(dup_body["error"]
             .as_str()
             .unwrap()
-            .contains("LAN port 9090 is already in use"));
+            .contains("9090"));
+        assert!(dup_body["error"]
+            .as_str()
+            .unwrap()
+            .contains("already used"));
 
         // 3. LocalDomain succeeds with HTTP-only default
         let ld_res = app

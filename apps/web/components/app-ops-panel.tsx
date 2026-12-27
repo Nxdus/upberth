@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -104,6 +105,10 @@ export function AppOpsPanel({
       setVolRuns(data.runs ?? [])
     }
   }, [app.id])
+
+  useLiveInvalidation(["cron_jobs", "backups"], () => {
+    void refreshAll()
+  })
 
   React.useEffect(() => {
     let active = true

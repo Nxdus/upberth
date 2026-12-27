@@ -309,6 +309,81 @@ impl OpsStore {
         }
     }
 
+    /// Updates managed services assigned to `node_id` whose container state changed.
+    /// Returns `(workspace_id, service_id)` pairs for services whose status actually changed.
+    pub async fn reconcile_node_service_statuses(
+        &self,
+        node_id: Uuid,
+        container_statuses: &[(String, &'static str)],
+    ) -> Result<Vec<(Uuid, Uuid)>, String> {
+        if container_statuses.is_empty() {
+            return Ok(Vec::new());
+        }
+        let status_map: std::collections::HashMap<&str, &str> = container_statuses
+            .iter()
+            .map(|(name, status)| (name.as_str(), *status))
+            .collect();
+        let mut changed = Vec::new();
+
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, workspace_id, container_name, status
+                     FROM managed_services
+                     WHERE node_id = $1",
+                )
+                .bind(node_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+                for row in rows {
+                    let service_id: Uuid = row.get("id");
+                    let workspace_id: Uuid = row.get("workspace_id");
+                    let container_name: String = row.get("container_name");
+                    let current: String = row.get("status");
+                    let Some(&next) = status_map.get(container_name.as_str()) else {
+                        continue;
+                    };
+                    if current == "provisioning" && next != "running" {
+                        continue;
+                    }
+                    if current != next {
+                        sqlx::query(
+                            "UPDATE managed_services SET status = $2, updated_at = now() WHERE id = $1",
+                        )
+                        .bind(service_id)
+                        .bind(next)
+                        .execute(pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                        changed.push((workspace_id, service_id));
+                    }
+                }
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                for svc in guard.services.values_mut() {
+                    if svc.record.node_id != Some(node_id) {
+                        continue;
+                    }
+                    let Some(&next) = status_map.get(svc.record.container_name.as_str()) else {
+                        continue;
+                    };
+                    if svc.record.status == "provisioning" && next != "running" {
+                        continue;
+                    }
+                    if svc.record.status != next {
+                        svc.record.status = next.into();
+                        changed.push((svc.record.workspace_id, svc.record.id));
+                    }
+                }
+            }
+        }
+
+        Ok(changed)
+    }
+
     pub async fn list_services(&self, workspace_id: Uuid) -> Result<Vec<ManagedServiceRecord>, String> {
         match &self.backend {
             OpsBackend::Postgres(pool) => {

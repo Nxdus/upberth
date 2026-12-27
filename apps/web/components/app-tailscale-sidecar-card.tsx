@@ -12,6 +12,7 @@ import {
 
 import { RouteQrButton } from "@/components/route-qr-button"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -121,6 +122,21 @@ export function AppTailscaleSidecarCard({
       active = false
     }
   }, [app.id, applyView])
+
+  useLiveInvalidation(
+    ["sidecars", "nodes", "containers"],
+    () => {
+      void fetch(`/api/upberth/applications/${app.id}/tailscale-sidecar`, {
+        cache: "no-store",
+      })
+        .then((res) => (res.ok ? (res.json() as Promise<AppSidecarView>) : null))
+        .then((data) => {
+          if (data) applyView(data)
+        })
+        .catch(() => {})
+    },
+    { fallbackIntervalMs: 30_000 }
+  )
 
   const config = view?.config ?? null
   const status = view?.status ?? null

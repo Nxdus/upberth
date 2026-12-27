@@ -115,6 +115,8 @@ pub struct ApplicationRecord {
     pub inline_compose_yaml: Option<String>,
     #[serde(default)]
     pub inline_compose_files_json: Option<String>,
+    #[serde(default)]
+    pub compose_port_overrides_json: Option<String>,
     pub healthcheck_path: Option<String>,
     pub container_port: u16,
     pub has_webhook_secret: bool,

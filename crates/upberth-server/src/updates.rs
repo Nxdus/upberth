@@ -1294,6 +1294,7 @@ pub async fn get_system_updates(
                         .updates
                         .finish_run_by_request_id(job_id, status, msg, err)
                         .await;
+                    state.emit_event("system_updates", None, None, Some(job_id));
                 }
             }
         }

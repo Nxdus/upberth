@@ -535,6 +535,7 @@ pub async fn connect_github_pat(
     State(state): State<AppState>,
     Json(body): Json<ConnectPatRequest>,
 ) -> Result<(StatusCode, Json<GitHubConnectionPublic>), ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let token = body.token.trim();
     if token.is_empty() {
         return Err(err_json(
@@ -624,6 +625,7 @@ pub async fn delete_github_connection(
     Path(id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let deleted = state
         .github
         .delete(sess.workspace.id, id)
@@ -669,6 +671,7 @@ pub async fn create_github_app_manifest(
     State(state): State<AppState>,
     Json(body): Json<CreateManifestRequest>,
 ) -> Result<Json<CreateManifestResponse>, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let origin = body.frontend_origin.trim().trim_end_matches('/');
     if !(origin.starts_with("http://") || origin.starts_with("https://")) {
         return Err(err_json(
@@ -854,6 +857,7 @@ pub async fn exchange_github_app_manifest(
     State(state): State<AppState>,
     Json(body): Json<ExchangeManifestRequest>,
 ) -> Result<(StatusCode, Json<GitHubConnectionPublic>), ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let code = body.code.trim();
     if code.is_empty() {
         return Err(err_json(StatusCode::BAD_REQUEST, "code is required"));
@@ -989,6 +993,7 @@ pub async fn attach_github_app_installation(
     State(state): State<AppState>,
     Json(body): Json<AttachInstallationRequest>,
 ) -> Result<Json<GitHubConnectionPublic>, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let conn = state
         .github
         .get(sess.workspace.id, id)
@@ -1057,6 +1062,7 @@ pub async fn sync_github_app_installation(
     Path(id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<Json<GitHubConnectionPublic>, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let conn = state
         .github
         .get(sess.workspace.id, id)
@@ -1935,6 +1941,7 @@ mod tests {
                 compose_path: None,
                 inline_compose_yaml: None,
                 inline_compose_files_json: None,
+                compose_port_overrides_json: None,
                 healthcheck_path: None,
                 container_port: 3000,
                 webhook_secret: None,

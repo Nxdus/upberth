@@ -61,6 +61,11 @@ import {
   type SettingsSection,
 } from "@/components/settings-panel"
 import { StatusIndicator } from "@/components/status-indicator"
+import {
+  LiveEventsProvider,
+  useLiveInvalidation,
+  type LiveEventTopic,
+} from "@/components/live-events"
 import { UpberthLogo } from "@/components/upberth-logo"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -140,6 +145,7 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
   "registries",
   "domains",
   "keys",
+  "mcp",
   "audit",
   "system",
 ])
@@ -148,6 +154,7 @@ const VALID_NODE_SECTIONS = new Set<NodeDetailSection>([
   "general",
   "resources",
   "containers",
+  "ports",
   "proxy",
   "metrics",
   "cleanup",
@@ -295,6 +302,22 @@ export function DashboardShell({
       setAuth={setAuth}
     />
   )
+}
+
+const WORKSPACE_LIVE_TOPICS: readonly LiveEventTopic[] = [
+  "nodes",
+  "services",
+  "applications",
+  "deployments",
+  "alerts",
+  "system_updates",
+  "overview",
+  "settings",
+]
+
+function WorkspaceLiveSync({ onSync }: { onSync: () => void }) {
+  useLiveInvalidation(WORKSPACE_LIVE_TOPICS, onSync)
+  return null
 }
 
 function WorkspaceDashboard({
@@ -1010,7 +1033,9 @@ function WorkspaceDashboard({
   ]
 
   return (
-    <SidebarProvider
+    <LiveEventsProvider enabled={Boolean(auth.user)} workspaceId={workspaceId}>
+      <WorkspaceLiveSync onSync={() => void fetchWorkspaceData()} />
+      <SidebarProvider
       onClickCapture={(event) => {
         if (
           !hasUnsavedDomain ||
@@ -1925,5 +1950,6 @@ function WorkspaceDashboard({
         </DialogContent>
       </Dialog>
     </SidebarProvider>
+    </LiveEventsProvider>
   )
 }

@@ -100,6 +100,10 @@ pub struct NodeContainerActionRequest {
     pub action: String,
     #[serde(default)]
     pub remove_volumes: bool,
+    #[serde(default)]
+    pub force_override: bool,
+    #[serde(default)]
+    pub override_reason: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -158,11 +162,11 @@ fn normalize_host_path(path: &str) -> Option<String> {
     Some(normalized.to_string())
 }
 
-fn is_wildcard_ip(ip: Option<&str>) -> bool {
+pub(crate) fn is_wildcard_ip(ip: Option<&str>) -> bool {
     matches!(ip.unwrap_or("").trim(), "" | "0.0.0.0" | "::" | "[::]")
 }
 
-fn host_ips_overlap(a: Option<&str>, b: Option<&str>) -> bool {
+pub(crate) fn host_ips_overlap(a: Option<&str>, b: Option<&str>) -> bool {
     is_wildcard_ip(a) || is_wildcard_ip(b) || a.unwrap_or("") == b.unwrap_or("")
 }
 
@@ -499,7 +503,7 @@ pub fn check_action_allowed(
     })
 }
 
-async fn verify_node_in_workspace(
+pub(crate) async fn verify_node_in_workspace(
     state: &AppState,
     workspace_id: Uuid,
     node_id: Uuid,
@@ -524,7 +528,7 @@ async fn verify_node_in_workspace(
     ))
 }
 
-async fn build_ownership_index(
+pub(crate) async fn build_ownership_index(
     state: &AppState,
     workspace_id: Uuid,
     node_id: Uuid,
@@ -615,9 +619,17 @@ async fn build_ownership_index(
     Ok(index)
 }
 
-async fn fetch_raw_host_containers(
+pub(crate) async fn fetch_raw_host_containers(
     state: &AppState,
     node_id: Uuid,
+) -> Result<Vec<HostContainerInfo>, ApiErr> {
+    fetch_raw_host_containers_with_timeout(state, node_id, Duration::from_secs(20)).await
+}
+
+pub(crate) async fn fetch_raw_host_containers_with_timeout(
+    state: &AppState,
+    node_id: Uuid,
+    timeout: Duration,
 ) -> Result<Vec<HostContainerInfo>, ApiErr> {
     let request_id = Uuid::new_v4();
     let rx = state.register_pending_host_containers(request_id).await;
@@ -626,7 +638,7 @@ async fn fetch_raw_host_containers(
         .await
         .map_err(|e| err_json(StatusCode::SERVICE_UNAVAILABLE, e))?;
 
-    match tokio::time::timeout(Duration::from_secs(20), rx).await {
+    match tokio::time::timeout(timeout, rx).await {
         Ok(Ok(resp)) if resp.success => Ok(resp.containers),
         Ok(Ok(resp)) => Err(err_json(
             StatusCode::BAD_GATEWAY,
@@ -714,6 +726,40 @@ pub async fn control_node_containers(
 
     if let Err((code, msg)) = check_action_allowed(&sess.workspace.role, action, &targets) {
         return Err(err_json(code, msg));
+    }
+
+    if action == HostContainerControlAction::Start {
+        let mut candidates = Vec::new();
+        let mut container_names = Vec::new();
+        for t in &targets {
+            container_names.push(t.name.clone());
+            for p in &t.ports {
+                if let Some(hp) = p.host_port {
+                    candidates.push(crate::ports::NodePortCandidate {
+                        port: hp,
+                        protocol: p.protocol.clone(),
+                        host_ip: p.host_ip.clone().unwrap_or_else(|| "0.0.0.0".into()),
+                        label: Some(t.name.clone()),
+                    });
+                }
+            }
+        }
+        if !candidates.is_empty() {
+            crate::ports::enforce_port_candidates(
+                &state,
+                &sess,
+                node_id,
+                &candidates,
+                &crate::ports::PortExclusion {
+                    container_names,
+                    ..Default::default()
+                },
+                req.force_override,
+                req.override_reason.as_deref(),
+                "host_container_start",
+            )
+            .await?;
+        }
     }
 
     let request_id = Uuid::new_v4();

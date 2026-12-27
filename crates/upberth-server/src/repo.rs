@@ -150,6 +150,7 @@ pub struct CreateApplicationInput {
     pub compose_path: Option<String>,
     pub inline_compose_yaml: Option<String>,
     pub inline_compose_files_json: Option<String>,
+    pub compose_port_overrides_json: Option<String>,
     pub healthcheck_path: Option<String>,
     pub container_port: u16,
     pub webhook_secret: Option<EncryptedSecret>,
@@ -1852,7 +1853,7 @@ impl Repository {
                     "SELECT a.id, a.workspace_id, e.project_id, a.environment_id, a.node_id,
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
                             a.github_connection_id, a.github_repo_full_name,
-                            a.image, a.dockerfile_path, a.compose_path, a.inline_compose_yaml, a.inline_compose_files_json, a.healthcheck_path,
+                            a.image, a.dockerfile_path, a.compose_path, a.inline_compose_yaml, a.inline_compose_files_json, a.compose_port_overrides_json, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
                             a.active_deployment_id, a.memory_limit_mb, a.cpu_limit, a.pids_limit,
@@ -1896,7 +1897,7 @@ impl Repository {
                     "SELECT a.id, a.workspace_id, e.project_id, a.environment_id, a.node_id,
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
                             a.github_connection_id, a.github_repo_full_name,
-                            a.image, a.dockerfile_path, a.compose_path, a.inline_compose_yaml, a.inline_compose_files_json, a.healthcheck_path,
+                            a.image, a.dockerfile_path, a.compose_path, a.inline_compose_yaml, a.inline_compose_files_json, a.compose_port_overrides_json, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
                             a.active_deployment_id, a.memory_limit_mb, a.cpu_limit, a.pids_limit,
@@ -1936,7 +1937,7 @@ impl Repository {
                     "SELECT a.id, a.workspace_id, e.project_id, a.environment_id, a.node_id,
                             a.slug, a.name, a.build_strategy, a.git_repository, a.git_branch,
                             a.github_connection_id, a.github_repo_full_name,
-                            a.image, a.dockerfile_path, a.compose_path, a.inline_compose_yaml, a.inline_compose_files_json, a.healthcheck_path,
+                            a.image, a.dockerfile_path, a.compose_path, a.inline_compose_yaml, a.inline_compose_files_json, a.compose_port_overrides_json, a.healthcheck_path,
                             a.container_port, (a.webhook_secret_ciphertext IS NOT NULL) AS has_webhook_secret,
                             a.pr_previews_enabled, a.preview_base_domain,
                             a.webhook_secret_ciphertext, a.webhook_secret_nonce,
@@ -1985,9 +1986,9 @@ impl Repository {
                     "INSERT INTO applications (
                         workspace_id, environment_id, node_id, slug, name, build_strategy,
                         git_repository, git_branch, github_connection_id, github_repo_full_name,
-                        image, dockerfile_path, compose_path, inline_compose_yaml, inline_compose_files_json,
+                        image, dockerfile_path, compose_path, inline_compose_yaml, inline_compose_files_json, compose_port_overrides_json,
                         healthcheck_path, container_port, webhook_secret_ciphertext, webhook_secret_nonce
-                     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+                     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
                      RETURNING id, created_at",
                 )
                 .bind(input.workspace_id)
@@ -2005,6 +2006,7 @@ impl Repository {
                 .bind(&input.compose_path)
                 .bind(&input.inline_compose_yaml)
                 .bind(&input.inline_compose_files_json)
+                .bind(&input.compose_port_overrides_json)
                 .bind(&input.healthcheck_path)
                 .bind(i32::from(input.container_port))
                 .bind(ct)
@@ -2031,6 +2033,7 @@ impl Repository {
                     compose_path: input.compose_path,
                     inline_compose_yaml: input.inline_compose_yaml,
                     inline_compose_files_json: input.inline_compose_files_json,
+                    compose_port_overrides_json: input.compose_port_overrides_json,
                     healthcheck_path: input.healthcheck_path,
                     container_port: input.container_port,
                     has_webhook_secret: input.webhook_secret.is_some(),
@@ -2070,6 +2073,7 @@ impl Repository {
                     compose_path: input.compose_path,
                     inline_compose_yaml: input.inline_compose_yaml,
                     inline_compose_files_json: input.inline_compose_files_json,
+                    compose_port_overrides_json: input.compose_port_overrides_json,
                     healthcheck_path: input.healthcheck_path,
                     container_port: input.container_port,
                     has_webhook_secret: input.webhook_secret.is_some(),
@@ -2277,6 +2281,44 @@ impl Repository {
                 if let Some(dev) = gpu_device_path {
                     entry.record.gpu_device_path = dev;
                 }
+                Ok(Some(entry.record.clone()))
+            }
+        }
+    }
+
+    pub async fn set_application_compose_port_overrides(
+        &self,
+        workspace_id: Uuid,
+        app_id: Uuid,
+        overrides_json: Option<String>,
+    ) -> Result<Option<ApplicationRecord>, String> {
+        match &self.backend {
+            Backend::Postgres(pool) => {
+                let res = sqlx::query(
+                    "UPDATE applications
+                     SET compose_port_overrides_json = $3, updated_at = now()
+                     WHERE workspace_id = $1 AND id = $2",
+                )
+                .bind(workspace_id)
+                .bind(app_id)
+                .bind(&overrides_json)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+                if res.rows_affected() == 0 {
+                    return Ok(None);
+                }
+                self.get_application(workspace_id, app_id).await
+            }
+            Backend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let Some(entry) = guard.applications.get_mut(&app_id) else {
+                    return Ok(None);
+                };
+                if entry.record.workspace_id != workspace_id {
+                    return Ok(None);
+                }
+                entry.record.compose_port_overrides_json = overrides_json;
                 Ok(Some(entry.record.clone()))
             }
         }
@@ -4267,6 +4309,7 @@ fn row_to_application(r: sqlx::postgres::PgRow) -> ApplicationRecord {
         compose_path: r.get("compose_path"),
         inline_compose_yaml: r.get("inline_compose_yaml"),
         inline_compose_files_json: r.get("inline_compose_files_json"),
+        compose_port_overrides_json: r.get("compose_port_overrides_json"),
         healthcheck_path: r.get("healthcheck_path"),
         container_port: r.get::<i32, _>("container_port").clamp(1, 65535) as u16,
         has_webhook_secret: r.get("has_webhook_secret"),

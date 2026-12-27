@@ -10,6 +10,7 @@ import {
   KeyRoundIcon,
   type LucideIcon,
   PackageIcon,
+  PlugIcon,
   PlusIcon,
   SearchIcon,
   ShieldIcon,
@@ -21,6 +22,7 @@ import {
 import { DomainSetup } from "@/components/domain-setup"
 import { GitDeployKeysCard } from "@/components/git-deploy-keys-card"
 import { GitSourcesSection } from "@/components/git-sources-section"
+import { McpSettingsSection } from "@/components/mcp-settings-section"
 import { RegistriesSettingsSection } from "@/components/registries-settings-section"
 import { SecuritySettingsSection } from "@/components/security-settings-section"
 import { SystemUpdatesSection } from "@/components/system-updates-section"
@@ -29,6 +31,7 @@ import {
   TableRowsSkeleton,
 } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -121,6 +124,7 @@ export type SettingsSection =
   | "registries"
   | "domains"
   | "keys"
+  | "mcp"
   | "audit"
   | "system"
 
@@ -131,6 +135,7 @@ export const SETTINGS_SECTION_LABELS: Record<SettingsSection, string> = {
   registries: "Registries",
   domains: "Domains",
   keys: "API Keys & CLI",
+  mcp: "MCP & Agents",
   audit: "Audit Logs",
   system: "System & Versions",
 }
@@ -191,6 +196,7 @@ const NAV_ITEMS: Array<{
   },
   { id: "domains", label: SETTINGS_SECTION_LABELS.domains, icon: GlobeIcon },
   { id: "keys", label: SETTINGS_SECTION_LABELS.keys, icon: KeyRoundIcon },
+  { id: "mcp", label: SETTINGS_SECTION_LABELS.mcp, icon: PlugIcon },
   { id: "audit", label: SETTINGS_SECTION_LABELS.audit, icon: ShieldIcon },
   { id: "system", label: SETTINGS_SECTION_LABELS.system, icon: CpuIcon },
 ]
@@ -332,6 +338,10 @@ export function SettingsPanel({
       active = false
     }
   }, [loadSettings])
+
+  useLiveInvalidation(["settings"], () => {
+    void loadSettings()
+  })
 
   async function sendInvite(e: React.FormEvent) {
     e.preventDefault()
@@ -1017,6 +1027,11 @@ export function SettingsPanel({
           {/* DOMAINS */}
           {activeSection === "domains" && (
             <DomainSetup onDirtyChange={updateDomainDirty} />
+          )}
+
+          {/* MCP & AGENTS */}
+          {activeSection === "mcp" && (
+            <McpSettingsSection workspace={workspace} />
           )}
 
           {/* SYSTEM & VERSIONS */}

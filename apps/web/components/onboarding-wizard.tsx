@@ -21,6 +21,7 @@ import {
 import { AppTemplateLogo } from "@/components/app-template-logo"
 import { DomainSetup } from "@/components/domain-setup"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import { UpberthLogo } from "@/components/upberth-logo"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -230,6 +231,13 @@ export function OnboardingWizard({
       active = false
     }
   }, [step, primaryNode, proxyStatus, checkProxyStatus])
+
+  useLiveInvalidation(["settings", "nodes"], () => {
+    void loadGitConnections()
+    if (primaryNode && (step === "infra" || step === "ready")) {
+      void checkProxyStatus(primaryNode.node_id)
+    }
+  })
 
   async function handleGenerateEnroll(e: React.FormEvent) {
     e.preventDefault()

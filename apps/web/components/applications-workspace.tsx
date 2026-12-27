@@ -18,6 +18,7 @@ import { PageHeader } from "@/components/layout/page-header"
 import { StatusSkeleton, TableCardSkeleton } from "@/components/loading-states"
 import { ProjectEnvironmentsDialog } from "@/components/project-environments-dialog"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -196,9 +197,14 @@ async function fetchLatestDeploymentStatus(
   if (!response.ok) {
     return { status: "offline", statusLabel: "Stopped" }
   }
-  const deployments = (await response
-    .json()
-    .catch(() => [])) as DeploymentRecord[]
+  const payload = (await response.json().catch(() => [])) as
+    | DeploymentRecord[]
+    | { deployments?: DeploymentRecord[] }
+  const deployments = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.deployments)
+      ? payload.deployments
+      : []
   const latest = deployments[0]
   if (!latest) {
     return { status: "idle", statusLabel: "Not deployed" }
@@ -313,54 +319,61 @@ function useProjectAppTelemetry(apps: ApplicationRecord[], enabled: boolean) {
     )
     .join("|")
 
+  const appsRef = React.useRef(apps)
+  React.useEffect(() => {
+    appsRef.current = apps
+  }, [apps])
+
+  const controllerRef = React.useRef<AbortController | null>(null)
+  const refreshAll = React.useCallback(async () => {
+    if (!enabled || document.hidden) return
+    const currentApps = appsRef.current
+    if (currentApps.length === 0) return
+
+    controllerRef.current?.abort()
+    const controller = new AbortController()
+    controllerRef.current = controller
+    const { signal } = controller
+
+    const entries = await Promise.all(
+      currentApps.map(async (app) => {
+        try {
+          const data = await fetchAppTelemetry(app, signal)
+          return [app.id, data] as const
+        } catch {
+          return null
+        }
+      })
+    )
+    if (signal.aborted) return
+    setTelemetryById((prev) => {
+      const next = { ...prev }
+      for (const entry of entries) {
+        if (entry) next[entry[0]] = entry[1]
+      }
+      return next
+    })
+  }, [enabled])
+
   React.useEffect(() => {
     if (!enabled || apps.length === 0) return
-
-    let controller: AbortController | null = null
-
-    async function refreshAll() {
-      if (document.hidden) return
-      controller?.abort()
-      controller = new AbortController()
-      const { signal } = controller
-
-      const entries = await Promise.all(
-        apps.map(async (app) => {
-          try {
-            const data = await fetchAppTelemetry(app, signal)
-            return [app.id, data] as const
-          } catch {
-            return null
-          }
-        })
-      )
-      if (signal.aborted) return
-      setTelemetryById((prev) => {
-        const next = { ...prev }
-        for (const entry of entries) {
-          if (entry) next[entry[0]] = entry[1]
-        }
-        return next
-      })
-    }
-
     void refreshAll()
-    const timer = window.setInterval(() => {
-      void refreshAll()
-    }, 15_000)
-
-    const onFocus = () => {
-      void refreshAll()
-    }
-    window.addEventListener("focus", onFocus)
-
     return () => {
-      controller?.abort()
-      if (timer !== undefined) window.clearInterval(timer)
-      window.removeEventListener("focus", onFocus)
+      controllerRef.current?.abort()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, appSignature])
+  }, [enabled, appSignature, refreshAll])
+
+  useLiveInvalidation(
+    ["containers", "deployments", "applications", "nodes"],
+    () => {
+      void refreshAll()
+    },
+    {
+      enabled: enabled && apps.length > 0,
+      fallbackIntervalMs: 30_000,
+    }
+  )
 
   return telemetryById
 }

@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -181,6 +182,10 @@ export function NodeCleanupPanel({ node }: { node: NodeSnapshot }) {
       active = false
     }
   }, [loadPolicy])
+
+  useLiveInvalidation(["cleanup", "nodes"], () => {
+    void loadPolicy()
+  })
 
   async function handleSavePolicy(e: React.FormEvent) {
     e.preventDefault()

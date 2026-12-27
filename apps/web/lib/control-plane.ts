@@ -248,6 +248,8 @@ export async function runNodeContainerAction(
     target: HostContainerControlTarget
     action: HostContainerControlAction
     remove_volumes?: boolean
+    force_override?: boolean
+    override_reason?: string
   }
 ): Promise<HostContainerControlResponse> {
   const res = await fetch(`/api/upberth/nodes/${nodeId}/containers/action`, {
@@ -256,8 +258,22 @@ export async function runNodeContainerAction(
     body: JSON.stringify(payload),
   })
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string }
-    throw new Error(body.error ?? `Container action failed (${res.status})`)
+    const body = (await res.json().catch(() => ({}))) as {
+      error?: string
+      code?: string
+      can_override?: boolean
+      conflicts?: unknown[]
+      suggestions?: Record<string, number[]>
+    }
+    const err = new Error(
+      body.error ?? `Container action failed (${res.status})`
+    ) as Error & {
+      status?: number
+      payload?: typeof body
+    }
+    err.status = res.status
+    err.payload = body
+    throw err
   }
   return (await res.json()) as HostContainerControlResponse
 }

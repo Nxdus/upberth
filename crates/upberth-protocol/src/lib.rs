@@ -18,6 +18,7 @@ pub enum AgentMessage {
     ReconcileRoutesAck(ReconcileRoutesResult),
     ContainerActionResult(ContainerActionResponse),
     HostContainersResult(HostContainersResponse),
+    HostListeningPortsResult(HostListeningPortsResponse),
     HostContainerControlResult(HostContainerControlResponse),
     TerminalOutput(TerminalOutputEvent),
     TerminalClosed(TerminalClosedEvent),
@@ -32,6 +33,8 @@ pub enum AgentMessage {
     AgentUpdateResult(AgentUpdateResponse),
     ExecTaskResult(ExecTaskResponse),
     VolumeBackupResult(BackupRunResponse),
+    /// Additive container lifecycle update or full snapshot emitted by `upberth-agent`.
+    ContainerStatesSnapshot(ContainerStatesSnapshot),
 }
 
 /// Messages sent from `upberth-server` to a connected `upberth-agent`.
@@ -50,6 +53,7 @@ pub enum ServerMessage {
     },
     ContainerAction(ContainerActionCommand),
     ListHostContainers { request_id: Uuid },
+    ListHostListeningPorts { request_id: Uuid },
     HostContainerControl(HostContainerControlCommand),
     TerminalOpen(TerminalOpenCommand),
     TerminalInput(TerminalInputCommand),
@@ -269,6 +273,8 @@ pub struct DeployCommand {
     pub inline_compose: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inline_compose_files: Vec<InlineComposeFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compose_override_yaml: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_dir: Option<String>,
     pub healthcheck_path: Option<String>,
@@ -839,6 +845,37 @@ pub struct HostContainersResponse {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostListeningPort {
+    pub protocol: String,
+    pub local_ip: String,
+    pub port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HostListeningPortsResponse {
+    pub request_id: Uuid,
+    pub success: bool,
+    #[serde(default)]
+    pub ports: Vec<HostListeningPort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ComposePortOverride {
+    pub service: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_ip: Option<String>,
+    pub container_port: u16,
+    pub protocol: String,
+    pub host_port: u16,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum HostContainerControlAction {
@@ -1007,6 +1044,10 @@ pub struct ExecTaskCommand {
     pub run_id: Uuid,
     pub container_name: String,
     pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_bytes: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1015,6 +1056,16 @@ pub struct ExecTaskResponse {
     pub success: bool,
     pub exit_code: Option<i32>,
     pub output: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr: Option<String>,
+    #[serde(default)]
+    pub stdout_truncated: bool,
+    #[serde(default)]
+    pub stderr_truncated: bool,
+    #[serde(default)]
+    pub timed_out: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -1159,6 +1210,49 @@ pub struct ComposeService {
     pub ports: Vec<u16>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContainerStateSnapshot {
+    pub container_name: String,
+    /// Raw Docker container state (`running`, `restarting`, `exited`, `dead`, `created`, `paused`, etc.).
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub oom_killed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContainerStatesSnapshot {
+    pub node_id: Uuid,
+    #[serde(default)]
+    pub full_snapshot: bool,
+    #[serde(default)]
+    pub containers: Vec<ContainerStateSnapshot>,
+}
+
+/// Maps Docker container runtime state to Upberth's managed service status values.
+pub fn map_docker_state_to_service_status(
+    status: &str,
+    health: Option<&str>,
+    exit_code: Option<i32>,
+    oom_killed: bool,
+) -> &'static str {
+    let normalized_state = status.trim().to_ascii_lowercase();
+    let normalized_health = health.map(|h| h.trim().to_ascii_lowercase());
+
+    match normalized_state.as_str() {
+        "running" => match normalized_health.as_deref() {
+            Some("unhealthy") => "unhealthy",
+            _ => "running",
+        },
+        "restarting" => "restarting",
+        "exited" | "dead" if oom_killed || exit_code.unwrap_or(0) != 0 => "failed",
+        _ => "stopped",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1252,6 +1346,7 @@ mod tests {
             compose_path: None,
             inline_compose: None,
             inline_compose_files: vec![],
+            compose_override_yaml: None,
             base_dir: Some("apps/web".into()),
             healthcheck_path: Some("/health".into()),
             container_port: 3000,
@@ -1469,5 +1564,69 @@ mod tests {
         let ctrl_resp_parsed: AgentMessage =
             serde_json::from_str(&serde_json::to_string(&ctrl_resp).unwrap()).unwrap();
         assert_eq!(ctrl_resp, ctrl_resp_parsed);
+    }
+
+    #[test]
+    fn container_states_snapshot_round_trips_and_maps_service_status() {
+        let node_id = Uuid::new_v4();
+        let msg = AgentMessage::ContainerStatesSnapshot(ContainerStatesSnapshot {
+            node_id,
+            full_snapshot: true,
+            containers: vec![ContainerStateSnapshot {
+                container_name: "upberth-svc-pg-123".into(),
+                status: "running".into(),
+                health: Some("healthy".into()),
+                exit_code: Some(0),
+                oom_killed: false,
+            }],
+        });
+        let parsed: AgentMessage =
+            serde_json::from_str(&serde_json::to_string(&msg).unwrap()).unwrap();
+        assert_eq!(msg, parsed);
+
+        assert_eq!(
+            map_docker_state_to_service_status("running", Some("healthy"), Some(0), false),
+            "running"
+        );
+        assert_eq!(
+            map_docker_state_to_service_status("running", None, None, false),
+            "running"
+        );
+        assert_eq!(
+            map_docker_state_to_service_status("running", Some("starting"), None, false),
+            "running"
+        );
+        assert_eq!(
+            map_docker_state_to_service_status("running", Some("unhealthy"), None, false),
+            "unhealthy"
+        );
+        assert_eq!(
+            map_docker_state_to_service_status("restarting", None, Some(1), false),
+            "restarting"
+        );
+        assert_eq!(
+            map_docker_state_to_service_status("exited", None, Some(0), false),
+            "stopped"
+        );
+        assert_eq!(
+            map_docker_state_to_service_status("exited", None, Some(137), false),
+            "failed"
+        );
+        assert_eq!(
+            map_docker_state_to_service_status("exited", None, Some(0), true),
+            "failed"
+        );
+        assert_eq!(
+            map_docker_state_to_service_status("dead", None, None, true),
+            "failed"
+        );
+        assert_eq!(
+            map_docker_state_to_service_status("created", None, None, false),
+            "stopped"
+        );
+        assert_eq!(
+            map_docker_state_to_service_status("paused", None, None, false),
+            "stopped"
+        );
     }
 }

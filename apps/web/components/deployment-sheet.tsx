@@ -6,6 +6,7 @@ import { ArrowUpRightIcon, CopyIcon, RotateCcwIcon } from "lucide-react"
 
 import { TableCardSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -37,11 +38,11 @@ export function useDeploymentFetch<T>(url: string | null) {
     0
   )
   const [result, setResult] = React.useState<{
-    key: string
+    url: string
+    attempt: number
     data?: T
     error?: string
   }>()
-  const key = `${url ?? ""}#${attempt}`
   React.useEffect(() => {
     if (!url) return
     const controller = new AbortController()
@@ -54,16 +55,24 @@ export function useDeploymentFetch<T>(url: string | null) {
               : "The request failed"
           )
         const data = (await response.json()) as T
-        if (!controller.signal.aborted) setResult({ key, data })
+        if (!controller.signal.aborted)
+          setResult({ url, attempt, data })
       })
       .catch((error: Error) => {
-        if (!controller.signal.aborted) setResult({ key, error: error.message })
+        if (!controller.signal.aborted)
+          setResult((prev) => ({
+            url,
+            attempt,
+            data: prev?.url === url ? prev.data : undefined,
+            error: prev?.url === url && prev.data !== undefined ? undefined : error.message,
+          }))
       })
     return () => controller.abort()
-  }, [url, key])
+  }, [url, attempt])
+  const sameUrl = result?.url === url
   return {
-    data: result?.key === key ? result.data : undefined,
-    error: result?.key === key ? result.error : undefined,
+    data: sameUrl ? result.data : undefined,
+    error: sameUrl ? result.error : undefined,
     retry,
   }
 }
@@ -219,6 +228,7 @@ export function DeploymentDetailView({
   const { data, error, retry } = useDeploymentFetch<DeploymentRecord>(
     `/api/upberth/deployments/${encodeURIComponent(id)}`
   )
+  useLiveInvalidation(["deployments"], retry)
 
   if (error) {
     return (

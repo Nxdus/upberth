@@ -83,6 +83,7 @@ pub async fn create_deploy_key(
     State(state): State<AppState>,
     Json(body): Json<CreateGitDeployKeyRequest>,
 ) -> Result<(StatusCode, Json<GitDeployKeyPublic>), ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let name = body.name.trim().to_string();
     let private_key = body.private_key.trim().to_string();
     if name.is_empty() || private_key.is_empty() {
@@ -154,6 +155,7 @@ pub async fn delete_deploy_key(
     Path(id): Path<Uuid>,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     if let Some(pool) = &state.phase5.pool {
         let res = sqlx::query("DELETE FROM git_deploy_keys WHERE workspace_id = $1 AND id = $2")
             .bind(sess.workspace.id)
@@ -371,6 +373,7 @@ pub async fn migrate_application(
     State(state): State<AppState>,
     Json(body): Json<MigrateApplicationRequest>,
 ) -> Result<Json<MigrateApplicationResponse>, ApiErr> {
+    crate::phase3::require_infrastructure_editor(&sess.workspace.role)?;
     let app = state
         .repo
         .get_application(sess.workspace.id, app_id)

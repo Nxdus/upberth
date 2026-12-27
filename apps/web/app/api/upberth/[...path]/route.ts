@@ -25,6 +25,8 @@ async function proxy(
   if (contentType) headers.set("content-type", contentType)
   const accept = req.headers.get("accept")
   if (accept) headers.set("accept", accept)
+  const lastEventId = req.headers.get("last-event-id")
+  if (lastEventId) headers.set("last-event-id", lastEventId)
 
   if (path[0] === "webhooks" && path[1] === "github-app") {
     for (const name of ["x-github-event", "x-hub-signature-256"]) {
@@ -43,6 +45,7 @@ async function proxy(
       headers,
       body,
       cache: "no-store",
+      signal: req.signal,
     })
 
     const responseHeaders = new Headers()
@@ -54,6 +57,7 @@ async function proxy(
     if (upstreamType?.includes("text/event-stream")) {
       responseHeaders.set("cache-control", "no-cache, no-transform")
       responseHeaders.set("connection", "keep-alive")
+      responseHeaders.set("x-accel-buffering", "no")
     }
 
     const setCookies =

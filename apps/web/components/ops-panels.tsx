@@ -29,6 +29,7 @@ import {
 } from "@/components/loading-states"
 import { NodeMetricsGrid } from "@/components/node-metrics-chart"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import { UptimeChecksPanel } from "@/components/uptime-checks-panel"
 import {
   Alert,
@@ -229,26 +230,15 @@ export function BackupsPanel({
   }, [])
 
   React.useEffect(() => {
-    let active = true
-    let inFlight = false
-    const tick = async () => {
-      if (!active || inFlight || document.hidden) return
-      inFlight = true
-      try {
-        await loadData()
-      } finally {
-        inFlight = false
-      }
-    }
-    void tick()
-    const timer = window.setInterval(() => {
-      void tick()
-    }, 5_000)
-    return () => {
-      active = false
-      window.clearInterval(timer)
-    }
+    const timer = window.setTimeout(() => {
+      if (!document.hidden) void loadData()
+    }, 0)
+    return () => window.clearTimeout(timer)
   }, [loadData])
+
+  useLiveInvalidation(["backups", "services"], () => {
+    void loadData()
+  })
 
   function openCreateModal() {
     if (!canManage) return
@@ -1162,26 +1152,15 @@ export function ObservabilityPanel({
   )
 
   React.useEffect(() => {
-    let active = true
-    let inFlight = false
-    const tick = async () => {
-      if (!active || inFlight || document.hidden) return
-      inFlight = true
-      try {
-        await loadData()
-      } finally {
-        inFlight = false
-      }
-    }
-    void tick()
-    const timer = window.setInterval(() => {
-      void tick()
-    }, 5_000)
-    return () => {
-      active = false
-      window.clearInterval(timer)
-    }
+    const timer = window.setTimeout(() => {
+      if (!document.hidden) void loadData()
+    }, 0)
+    return () => window.clearTimeout(timer)
   }, [loadData])
+
+  useLiveInvalidation(["alerts", "nodes"], () => {
+    void loadData()
+  })
 
   async function addRule(e: React.FormEvent) {
     e.preventDefault()

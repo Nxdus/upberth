@@ -320,15 +320,36 @@ async fn run_pipeline(
                 .map(|project| project.name.clone())
                 .unwrap_or_else(|| format!("{}{preview_suffix}", cmd.app_slug));
 
-            let base_args = vec![
+            let mut base_args = vec![
                 "compose".to_string(),
                 "-p".to_string(),
                 project_name.clone(),
                 "-f".to_string(),
                 compose_file.to_string(),
+            ];
+            if let Some(override_yaml) = cmd
+                .compose_override_yaml
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let override_path = build_root.join("docker-compose.upberth-override.yml");
+                std::fs::write(&override_path, override_yaml)
+                    .map_err(|e| format!("Failed to write Compose port override file: {e}"))?;
+                emit_log(
+                    out_tx,
+                    cmd.deployment_id,
+                    seq,
+                    LogStream::System,
+                    "Applying Upberth Compose port overrides".to_string(),
+                );
+                base_args.push("-f".to_string());
+                base_args.push(override_path.to_string_lossy().to_string());
+            }
+            base_args.extend([
                 "--env-file".to_string(),
                 env_file.to_string_lossy().to_string(),
-            ];
+            ]);
             if cmd.no_cache && !is_inline {
                 let mut build_args = base_args.clone();
                 build_args.extend(["build".to_string(), "--no-cache".to_string()]);
@@ -1147,6 +1168,7 @@ mod tests {
             compose_path: None,
             inline_compose: None,
             inline_compose_files: vec![],
+            compose_override_yaml: None,
             base_dir: None,
             healthcheck_path: None,
             container_port: 80,
@@ -1212,6 +1234,7 @@ mod tests {
             compose_path: None,
             inline_compose: None,
             inline_compose_files: vec![],
+            compose_override_yaml: None,
             base_dir: None,
             healthcheck_path: None,
             container_port: 80,

@@ -15,6 +15,7 @@ import {
 import { PageHeader } from "@/components/layout/page-header"
 import { TableCardSkeleton } from "@/components/loading-states"
 import { StatusIndicator } from "@/components/status-indicator"
+import { useLiveInvalidation } from "@/components/live-events"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -228,6 +229,7 @@ function HistoryList({
   const { data, error, retry } = useDeploymentFetch<HistoryPage>(
     `/api/upberth/deployments/history?${params}`
   )
+  useLiveInvalidation(["deployments"], retry)
   const { data: envData } = useDeploymentFetch<{
     environments: EnvironmentRecord[]
   }>(
