@@ -1,5 +1,50 @@
 import { expect, test } from "@playwright/test"
 
+test("saves the healthcheck path in application settings without deploying", async ({
+  page,
+}) => {
+  const savedPaths: string[] = []
+  let deployRequests = 0
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      request.url().endsWith("/applications/storefront/deploy")
+    ) {
+      deployRequests += 1
+    }
+  })
+  await page.route("**/api/upberth/applications/storefront", async (route) => {
+    if (route.request().method() !== "PATCH") {
+      await route.continue()
+      return
+    }
+    const { healthcheck_path } = route.request().postDataJSON()
+    savedPaths.push(healthcheck_path)
+    await route.fulfill({ json: { healthcheck_path } })
+  })
+  await page.goto("/applications/catalog/storefront?tab=settings")
+
+  const path = page.getByLabel("Healthcheck Path", { exact: true })
+  const save = page.getByRole("button", { name: "Save Healthcheck Path" })
+  await expect(path).toHaveValue("/health")
+  await expect(save).toBeDisabled()
+
+  await path.fill("health")
+  await expect(save).toBeDisabled()
+  await expect(page.getByText("Enter a path starting with /.")).toBeVisible()
+
+  await path.fill("/")
+  await save.click()
+  await expect(page.getByText("Healthcheck path saved")).toBeVisible()
+  await expect(save).toBeDisabled()
+
+  await path.fill("")
+  await save.click()
+  await expect.poll(() => savedPaths).toEqual(["/", ""])
+  await expect(save).toBeDisabled()
+  expect(deployRequests).toBe(0)
+})
+
 test("opens an older failed release directly and restores selection on reload", async ({
   page,
   context,

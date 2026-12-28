@@ -43,6 +43,7 @@ import {
   type ComposeService,
 } from "@/components/app-detail/app-helpers"
 import { DomainBindingForm } from "@/components/app-detail/domain-binding-form"
+import { HealthcheckPathForm } from "@/components/app-detail/healthcheck-path-form"
 import { ApplicationMetrics } from "@/components/application-metrics"
 import {
   AppEnvPanel,
@@ -2392,6 +2393,15 @@ export function AppDetailPanel({
                       :{app.container_port}
                     </dd>
                   </dl>
+                  {!isCompose && (
+                    <HealthcheckPathForm
+                      key={`${app.id}:${app.healthcheck_path ?? ""}`}
+                      applicationId={app.id}
+                      currentPath={app.healthcheck_path}
+                      canManage={canDeploy}
+                      onSaved={onRefreshApps}
+                    />
+                  )}
                 </CardContent>
               </Card>
               <AppPortsAndNodeCard

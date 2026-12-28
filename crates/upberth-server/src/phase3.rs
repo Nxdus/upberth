@@ -320,6 +320,11 @@ pub async fn update_service(
     Json(body): Json<UpdateServiceRequest>,
 ) -> Result<Json<ManagedServiceRecord>, ApiErr> {
     require_infrastructure_editor(&sess.workspace.role)?;
+    let _domain_write = if body.node_id.is_some() {
+        Some(crate::service_domains::DOMAIN_WRITES.lock().await)
+    } else {
+        None
+    };
     let existing = state
         .ops
         .get_service_with_secrets(sess.workspace.id, service_id)
@@ -363,6 +368,13 @@ pub async fn update_service(
         None => existing.record.database_name.clone(),
     };
     let node_id = body.node_id.unwrap_or(existing.record.node_id);
+    if node_id != existing.record.node_id
+        && state.ops.list_service_domains(sess.workspace.id).await
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+            .iter().any(|domain| domain.service_id == service_id)
+    {
+        return Err(err_json(StatusCode::CONFLICT, "Remove the service domain before moving to another node"));
+    }
     if let Some(nid) = node_id {
         if host_port != existing.record.host_port || node_id != existing.record.node_id {
             crate::ports::enforce_port_candidates(
@@ -595,6 +607,9 @@ pub async fn service_container_action(
         if let Some(status) = next_status {
             let _ = state.ops.update_service_status(service_id, status).await;
             state.emit_event("services", Some(sess.workspace.id), Some(node_id), Some(service_id));
+            if status == "running" && svc.record.kind == ManagedServiceKind::Seaweedfs {
+                crate::service_domains::sync_provisioned_service(&state, node_id, service_id).await;
+            }
         }
     }
 
@@ -659,6 +674,13 @@ pub async fn delete_service(
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiErr> {
     require_infrastructure_editor(&sess.workspace.role)?;
+    let _domain_write = crate::service_domains::DOMAIN_WRITES.lock().await;
+    if state.ops.list_service_domains(sess.workspace.id).await
+        .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .iter().any(|domain| domain.service_id == service_id)
+    {
+        return Err(err_json(StatusCode::CONFLICT, "Remove the service domain before deleting the service"));
+    }
     let deleted = state
         .ops
         .delete_service(sess.workspace.id, service_id)

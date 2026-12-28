@@ -530,6 +530,8 @@ mod tests {
             path_prefix: "/".into(),
             upstream: format!("host.docker.internal:{echo_port}"),
             compose_target: None,
+            container_target: None,
+            service_bucket: None,
             auto_https: false,
             exposure_mode: RouteExposureMode::LocalPort,
             listen_port: Some(proxy_port),
@@ -725,10 +727,12 @@ mod tests {
     async fn tailscale_bridges_reuse_port_and_clean_up() {
         let route_id = Uuid::new_v4();
         let compose_ts_route = CaddyRouteSpec {
+            container_target: None,
             route_id,
             host: "homelab.tail123.ts.net".into(),
             path_prefix: "/".into(),
             upstream: "172.18.0.2:3000".into(),
+            service_bucket: None,
             compose_target: Some(ComposeRouteTarget {
                 application_id: Uuid::new_v4(),
                 project: ComposeProject {

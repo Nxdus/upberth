@@ -1432,6 +1432,8 @@ mod tests {
             path_prefix: path_prefix.into(),
             upstream: upstream.into(),
             compose_target: None,
+            container_target: None,
+            service_bucket: None,
             auto_https: true,
             exposure_mode: RouteExposureMode::Tailscale,
             listen_port,

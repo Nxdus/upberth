@@ -192,6 +192,7 @@ impl TelemetryCollector {
             compose: command_exists("docker", &["compose", "version"]),
             caddy: command_exists("caddy", &["version"]) || is_caddy_admin_listening(),
             tailscale: command_exists("tailscale", &["version"]),
+            service_domains: true,
         }
     }
 }

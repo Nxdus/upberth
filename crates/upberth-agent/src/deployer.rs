@@ -16,7 +16,7 @@ use tokio::{
     sync::mpsc,
 };
 use upberth_protocol::{
-    AgentMessage, BuildStrategy, CaddyRouteSpec, DeployCommand, DeployLogChunk, DeployStatusUpdate,
+    AgentMessage, BuildStrategy, DeployCommand, DeployLogChunk, DeployStatusUpdate,
     DeploymentPhase, LogStream, VolumeMountKind,
 };
 use uuid::Uuid;
@@ -122,10 +122,8 @@ async fn run_pipeline(
     write_env_file(&env_file, &cmd.runtime_env)?;
 
     let short_id = &cmd.deployment_id.to_string()[..8];
-    let preview_suffix = cmd
-        .preview_pr_number
-        .map(|n| format!("-pr{n}"))
-        .unwrap_or_default();
+    let container_name =
+        upberth_protocol::deployment_container_name(&cmd.app_slug, cmd.deployment_id, cmd.preview_pr_number);
     let result = match cmd.strategy {
         BuildStrategy::Dockerfile => {
             let repo_dir = clone_git_repo(cmd, &build_root, out_tx, seq).await?;
@@ -160,7 +158,6 @@ async fn run_pipeline(
 
             run_streaming("docker", &args, Some(&build_dir), cmd.deployment_id, out_tx, seq).await?;
 
-            let container_name = format!("{}{preview_suffix}-{short_id}", cmd.app_slug);
             start_and_cutover_container(
                 cmd,
                 &tag,
@@ -200,7 +197,6 @@ async fn run_pipeline(
             );
             run_streaming(builder, &args, Some(&build_dir), cmd.deployment_id, out_tx, seq).await?;
 
-            let container_name = format!("{}{preview_suffix}-{short_id}", cmd.app_slug);
             start_and_cutover_container(
                 cmd,
                 &tag,
@@ -271,7 +267,6 @@ async fn run_pipeline(
                 }
             }
 
-            let container_name = format!("{}{preview_suffix}-{short_id}", cmd.app_slug);
             start_and_cutover_container(
                 cmd,
                 image,
@@ -318,7 +313,10 @@ async fn run_pipeline(
                 .compose_project
                 .as_ref()
                 .map(|project| project.name.clone())
-                .unwrap_or_else(|| format!("{}{preview_suffix}", cmd.app_slug));
+                .unwrap_or_else(|| match cmd.preview_pr_number {
+                    Some(pr) => format!("{}-pr{pr}", cmd.app_slug),
+                    None => cmd.app_slug.clone(),
+                });
 
             let mut base_args = vec![
                 "compose".to_string(),
@@ -845,17 +843,29 @@ async fn start_and_cutover_container(
             None,
             Some(container_name.to_string()),
         );
-        let updated_routes: Vec<CaddyRouteSpec> = cmd
-            .routes
-            .iter()
-            .cloned()
-            .map(|mut r| {
-                if r.upstream.starts_with("127.0.0.1:") && r.compose_target.is_none() {
-                    r.upstream = format!("127.0.0.1:{host_port}");
-                }
-                r
-            })
-            .collect();
+        let mut updated_routes = cmd.routes.clone();
+        for route in &mut updated_routes {
+            if let Some(target) = route
+                .container_target
+                .as_ref()
+                .filter(|target| target.container_name == container_name)
+            {
+                // Verify the new container's ingress before replacing the working routes.
+                route.upstream = crate::compose::container_route_upstream(
+                    target,
+                    crate::caddy::PROXY_CONTAINER_NAME,
+                )
+                .await?
+                .ok_or_else(|| format!("Container {container_name} stopped before the route switch"))?;
+                route.container_target = None;
+            } else if route.upstream.starts_with("127.0.0.1:")
+                && route.compose_target.is_none()
+                && route.container_target.is_none()
+                && route.service_bucket.is_none()
+            {
+                route.upstream = format!("127.0.0.1:{host_port}");
+            }
+        }
         let res = reconcile_routes_with_tls(caddy_admin_url, &updated_routes, &cmd.tls_certs).await;
         if let Some(err) = res.error {
             emit_log(

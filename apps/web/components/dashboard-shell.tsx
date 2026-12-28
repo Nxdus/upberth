@@ -162,6 +162,7 @@ const VALID_NODE_SECTIONS = new Set<NodeDetailSection>([
 
 const VALID_SERVICE_SECTIONS = new Set<ServiceDetailSection>([
   "config",
+  "domains",
   "logs",
   "credentials",
   "backups",
