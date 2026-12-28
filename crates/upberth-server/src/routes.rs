@@ -17,8 +17,9 @@ use futures_util::{stream, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::BroadcastStream;
 use upberth_protocol::{
-    docker_network_name, BuildStrategy, CaddyRouteSpec, ContainerActionCommand,
-    ContainerActionKind, DeployCommand, DeployLogChunk, DeploymentPhase, FanControlAction,
+    deployment_container_name, docker_network_name, BuildStrategy, CaddyRouteSpec,
+    ContainerActionCommand, ContainerActionKind, ContainerRouteTarget, DeployCommand,
+    DeployLogChunk, DeploymentPhase, FanControlAction,
     FanControlCommand, FanControlResponse, LogStream, NodeCapabilities, ProxyAction,
     ProxyControlCommand, ProxyControlResponse, ReconcileRoutesCommand, ResourceLimits,
     RouteExposureMode, ServerMessage, TailscaleControlAction, TailscaleControlCommand,
@@ -1141,6 +1142,11 @@ pub async fn create_route(
         .ok_or_else(|| err_json(StatusCode::NOT_FOUND, "Application not found"))?;
 
     let exposure_mode = body.exposure_mode;
+    let _domain_write = if exposure_mode == RouteExposureMode::Domain {
+        Some(crate::service_domains::DOMAIN_WRITES.lock().await)
+    } else {
+        None
+    };
     let trimmed_host = body.host.trim();
     let (resolved_host, resolved_auto_https, resolved_listen_port, resolved_tailscale_funnel) =
         match exposure_mode {
@@ -1317,6 +1323,13 @@ pub async fn create_route(
     }
 
     let target_port = body.target_port.unwrap_or(app.container_port).max(1);
+    if exposure_mode == RouteExposureMode::Domain
+        && state.ops.list_service_domains(sess.workspace.id).await
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+            .iter().any(|domain| domain.host == resolved_host)
+    {
+        return Err(err_json(StatusCode::CONFLICT, "This domain is assigned to a managed service"));
+    }
     if app.build_strategy == BuildStrategy::Compose {
         let service = body
             .compose_service
@@ -2357,22 +2370,19 @@ pub async fn dispatch_application_deploy(
     } else {
         None
     };
+    let preview_pr_number = opts.preview_pr_number.and_then(|number| u32::try_from(number).ok());
+    let container_name = deployment_container_name(&app.slug, deployment.id, preview_pr_number);
     let mut routes = if let Some(node) = app.node_id {
-        let deploying = compose_project.as_ref()
-            .filter(|_| opts.preview_pr_number.is_none())
-            .map(|project| (app.id, project));
-        let mut routes = build_node_caddy_routes_with_compose(state, app.workspace_id, node, deploying)
-            .await.map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        if opts.preview_pr_number.is_none() && compose_project.is_none() {
-            let own_routes = state.repo.list_routes(app.workspace_id, app.id).await
-                .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-            for route in &mut routes {
-                if let Some(own) = own_routes.iter().find(|own| own.id == route.route_id) {
-                    route.upstream = format!("127.0.0.1:{}", own.target_port);
-                }
-            }
-        }
-        routes
+        let deploying = opts.preview_pr_number.is_none().then(|| {
+            let runtime = match &compose_project {
+                Some(project) => DeployingRuntime::Compose(project),
+                None => DeployingRuntime::Container(&container_name),
+            };
+            (app.id, runtime)
+        });
+        build_node_caddy_routes_for_deploy(state, app.workspace_id, node, deploying)
+            .await
+            .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
     } else {
         Vec::new()
     };
@@ -2384,6 +2394,12 @@ pub async fn dispatch_application_deploy(
             upstream: format!("127.0.0.1:{}", app.container_port),
             auto_https: true,
             compose_target: None,
+            container_target: compose_project.is_none().then(|| ContainerRouteTarget {
+                application_id: app.id,
+                container_name: container_name.clone(),
+                port: app.container_port,
+            }),
+            service_bucket: None,
             exposure_mode: RouteExposureMode::Domain,
             listen_port: None,
             tailscale_funnel: false,
@@ -2632,7 +2648,7 @@ pub async fn dispatch_application_deploy(
         routes,
         tls_certs: crate::domains::build_workspace_tls_certs(state, app.workspace_id).await,
         previous_container_name,
-        preview_pr_number: opts.preview_pr_number.and_then(|n| u32::try_from(n).ok()),
+        preview_pr_number,
         no_cache: opts.no_cache,
         volumes,
         resource_limits,
@@ -2985,14 +3001,27 @@ pub async fn build_node_caddy_routes(
     workspace_id: Uuid,
     node_id: Uuid,
 ) -> Result<Vec<CaddyRouteSpec>, String> {
-    build_node_caddy_routes_with_compose(state, workspace_id, node_id, None).await
+    build_node_caddy_routes_for_deploy(state, workspace_id, node_id, None).await
 }
 
-async fn build_node_caddy_routes_with_compose(
+#[derive(Clone, Copy)]
+enum DeployingRuntime<'a> {
+    Compose(&'a upberth_protocol::ComposeProject),
+    Container(&'a str),
+}
+
+fn is_domain_route(mode: RouteExposureMode) -> bool {
+    matches!(
+        mode,
+        RouteExposureMode::Domain | RouteExposureMode::LocalDomain
+    )
+}
+
+async fn build_node_caddy_routes_for_deploy(
     state: &AppState,
     workspace_id: Uuid,
     node_id: Uuid,
-    deploying: Option<(Uuid, &upberth_protocol::ComposeProject)>,
+    deploying: Option<(Uuid, DeployingRuntime<'_>)>,
 ) -> Result<Vec<CaddyRouteSpec>, String> {
     let mut specs = Vec::new();
 
@@ -3008,6 +3037,8 @@ async fn build_node_caddy_routes_with_compose(
                 upstream: api_upstream.clone(),
                 auto_https: domain_cfg.panel_auto_https,
                 compose_target: None,
+                container_target: None,
+                service_bucket: None,
                 exposure_mode: RouteExposureMode::Domain,
                 listen_port: None,
                 tailscale_funnel: false,
@@ -3020,6 +3051,8 @@ async fn build_node_caddy_routes_with_compose(
                 upstream: api_upstream,
                 auto_https: domain_cfg.panel_auto_https,
                 compose_target: None,
+                container_target: None,
+                service_bucket: None,
                 exposure_mode: RouteExposureMode::Domain,
                 listen_port: None,
                 tailscale_funnel: false,
@@ -3032,6 +3065,8 @@ async fn build_node_caddy_routes_with_compose(
                 upstream: web_upstream,
                 auto_https: domain_cfg.panel_auto_https,
                 compose_target: None,
+                container_target: None,
+                service_bucket: None,
                 exposure_mode: RouteExposureMode::Domain,
                 listen_port: None,
                 tailscale_funnel: false,
@@ -3044,7 +3079,10 @@ async fn build_node_caddy_routes_with_compose(
     let apps = state.repo.list_applications(workspace_id).await?;
     for app in apps.into_iter().filter(|a| a.node_id == Some(node_id)) {
         let app_routes = state.repo.list_routes(workspace_id, app.id).await?;
-        let project = if let Some((_, project)) = deploying.filter(|(id, _)| *id == app.id) {
+        let deploying = deploying
+            .filter(|(id, _)| *id == app.id)
+            .map(|(_, runtime)| runtime);
+        let project = if let Some(DeployingRuntime::Compose(project)) = deploying {
             Some(project.clone())
         } else if app_routes.iter().any(|route| route.compose_service.is_some()) {
             crate::compose::active_project(state, &app).await?
@@ -3053,8 +3091,44 @@ async fn build_node_caddy_routes_with_compose(
         } else {
             None
         };
+        let uses_container = |route: &RouteRecord| {
+            app.build_strategy != BuildStrategy::Compose
+                && route.compose_service.is_none()
+                && route.target_port == app.container_port
+                && is_domain_route(route.exposure_mode)
+        };
+        let container_name = if let Some(DeployingRuntime::Container(name)) = deploying {
+            Some(name.to_owned())
+        } else if let Some(id) = app
+            .active_deployment_id
+            .filter(|_| app_routes.iter().any(uses_container))
+        {
+            state
+                .repo
+                .get_deployment(workspace_id, id)
+                .await?
+                .filter(|deployment| deployment.node_id.or(app.node_id) == Some(node_id))
+                .and_then(|deployment| deployment.container_name)
+        } else {
+            None
+        };
         for mut r in app_routes {
             resolve_live_tailscale_host(&mut r, node_dns.as_deref());
+            let container_target = container_name
+                .as_ref()
+                .filter(|_| uses_container(&r))
+                .map(|name| ContainerRouteTarget {
+                    application_id: app.id,
+                    container_name: name.clone(),
+                    port: r.target_port,
+                });
+            let upstream_host = if matches!(deploying, Some(DeployingRuntime::Container(_)))
+                && !is_domain_route(r.exposure_mode)
+            {
+                "127.0.0.1"
+            } else {
+                "host.docker.internal"
+            };
             let compose_target = match r.compose_service {
                 Some(service) => {
                     let Some(project) = project.clone() else { continue };
@@ -3071,8 +3145,10 @@ async fn build_node_caddy_routes_with_compose(
                 route_id: r.id,
                 host: r.host,
                 path_prefix: r.path_prefix,
-                upstream: format!("host.docker.internal:{}", r.target_port),
+                upstream: format!("{upstream_host}:{}", r.target_port),
                 compose_target,
+                container_target,
+                service_bucket: None,
                 auto_https: r.auto_https,
                 exposure_mode: r.exposure_mode,
                 listen_port: r.listen_port,
@@ -3082,6 +3158,7 @@ async fn build_node_caddy_routes_with_compose(
         }
     }
 
+    specs.extend(crate::service_domains::route_specs(state, workspace_id, node_id).await?);
     Ok(specs)
 }
 
@@ -3258,6 +3335,132 @@ mod tests {
             },
             Repository::in_memory(),
         )
+    }
+
+    #[tokio::test]
+    async fn caddy_reconcile_targets_the_active_container_and_preserves_explicit_host_ports() {
+        let state = test_state();
+        let session = state
+            .repo
+            .bootstrap_admin_and_workspace("owner@upberth.dev", "Owner", "unused", "Main")
+            .await
+            .unwrap();
+        let workspace_id = session.workspace.id;
+        let project = state
+            .repo
+            .create_project(workspace_id, "Example", "")
+            .await
+            .unwrap();
+        let node_id = uuid::Uuid::new_v4();
+        let app = state
+            .repo
+            .create_application(crate::repo::CreateApplicationInput {
+                workspace_id,
+                project_id: project.id,
+                environment_id: project.default_environment_id,
+                node_id: Some(node_id),
+                slug: "example".into(),
+                name: "Example".into(),
+                build_strategy: upberth_protocol::BuildStrategy::Dockerfile,
+                git_repository: None,
+                git_branch: None,
+                github_connection_id: None,
+                github_repo_full_name: None,
+                image: None,
+                dockerfile_path: None,
+                compose_path: None,
+                inline_compose_yaml: None,
+                inline_compose_files_json: None,
+                compose_port_overrides_json: None,
+                healthcheck_path: Some("/".into()),
+                container_port: 3000,
+                webhook_secret: None,
+            })
+            .await
+            .unwrap();
+        for (host, port) in [("app.example.com", 3000), ("relay.example.com", 43005)] {
+            state
+                .repo
+                .create_route(
+                    workspace_id,
+                    app.id,
+                    host,
+                    "/",
+                    port,
+                    true,
+                    None,
+                    upberth_protocol::RouteExposureMode::Domain,
+                    None,
+                    false,
+                    upberth_protocol::TailscaleProtocol::Https,
+                )
+                .await
+                .unwrap();
+        }
+
+        for container in ["example-11111111", "example-22222222"] {
+            let deployment = state
+                .repo
+                .create_deployment(
+                    workspace_id,
+                    app.id,
+                    Some(node_id),
+                    None,
+                    None,
+                    None,
+                    None,
+                    vec![],
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            let cutover_routes = super::build_node_caddy_routes_for_deploy(
+                &state,
+                workspace_id,
+                node_id,
+                Some((app.id, super::DeployingRuntime::Container(container))),
+            )
+            .await
+            .unwrap();
+            let candidate = cutover_routes
+                .iter()
+                .find(|route| route.host == "app.example.com")
+                .unwrap();
+            assert_eq!(
+                candidate.container_target.as_ref().unwrap().container_name,
+                container
+            );
+
+            state
+                .repo
+                .update_deployment_status(
+                    deployment.id,
+                    upberth_protocol::DeploymentPhase::Running,
+                    Some("upberth/example:test"),
+                    Some(container),
+                )
+                .await
+                .unwrap();
+
+            let routes = super::build_node_caddy_routes(&state, workspace_id, node_id)
+                .await
+                .unwrap();
+            let managed = routes
+                .iter()
+                .find(|route| route.host == "app.example.com")
+                .unwrap();
+            let target = managed.container_target.as_ref().unwrap();
+            assert_eq!(target.container_name, container);
+            assert_eq!(target.port, 3000);
+            let relay = routes
+                .iter()
+                .find(|route| route.host == "relay.example.com")
+                .unwrap();
+            assert_eq!(relay.upstream, "host.docker.internal:43005");
+            assert!(relay.container_target.is_none());
+        }
     }
 
     #[tokio::test]
@@ -3729,6 +3932,7 @@ mod tests {
                         compose: true,
                         caddy: true,
                         tailscale: false,
+                        service_domains: false,
                     },
                 },
                 tx,
@@ -3950,6 +4154,7 @@ mod tests {
                         compose: true,
                         caddy: false,
                         tailscale: true,
+                        service_domains: false,
                     },
                 },
                 tx,
@@ -4326,6 +4531,7 @@ mod tests {
                         compose: true,
                         caddy: true,
                         tailscale: false,
+                        service_domains: false,
                     },
                 },
                 tx,

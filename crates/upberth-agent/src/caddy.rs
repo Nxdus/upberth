@@ -233,6 +233,37 @@ fn needs_caddy_bridge(route: &CaddyRouteSpec) -> bool {
 }
 
 fn build_host_route_json(route: &CaddyRouteSpec) -> Value {
+    let proxy = json!({
+        "handler": "reverse_proxy",
+        "upstreams": [{ "dial": route.upstream }]
+    });
+    if let Some(target) = &route.service_bucket {
+        return json!({
+            "@id": format!("upberth-route-{}", route.route_id),
+            "match": [{ "host": [route.host] }],
+            "handle": [{
+                "handler": "subroute",
+                "routes": [
+                    {
+                        "match": [{
+                            "method": ["GET", "HEAD"],
+                            "path_regexp": {
+                                "pattern": format!(r"^/{}/[^/].*$", target.bucket.replace('.', r"\."))
+                            },
+                            "not": [{
+                                "path_regexp": { "pattern": r"(^|/)\.{1,2}(/|$)|%" }
+                            }],
+                            "expression": r#"{http.request.uri.query} == """#
+                        }],
+                        "handle": [proxy],
+                        "terminal": true
+                    },
+                    { "handle": [{ "handler": "static_response", "status_code": 404 }] }
+                ]
+            }],
+            "terminal": true
+        });
+    }
     let mut matcher = json!({
         "host": [route.host]
     });
@@ -244,14 +275,7 @@ fn build_host_route_json(route: &CaddyRouteSpec) -> Value {
     json!({
         "@id": format!("upberth-route-{}", route.route_id),
         "match": [matcher],
-        "handle": [
-            {
-                "handler": "reverse_proxy",
-                "upstreams": [
-                    { "dial": route.upstream }
-                ]
-            }
-        ],
+        "handle": [proxy],
         "terminal": true
     })
 }
@@ -626,7 +650,18 @@ pub async fn reconcile_routes_with_tls(
     tls_certs: &[CustomTlsCert],
 ) -> ReconcileRoutesResult {
     let base = admin_url.trim_end_matches('/');
+    let service_errors = std::sync::Mutex::new(std::collections::HashMap::new());
+    let service_errors = &service_errors;
     let resolved: Vec<_> = futures_util::future::join_all(routes.iter().cloned().map(|mut route| async move {
+        if let Some(target) = &route.service_bucket {
+            match crate::compose::service_bucket_upstream(route.route_id, &target.container_name, PROXY_CONTAINER_NAME).await {
+                Ok(upstream) => route.upstream = upstream,
+                Err(error) => {
+                    service_errors.lock().unwrap().insert(route.route_id, error);
+                    return None;
+                }
+            }
+        }
         if let Some(target) = &route.compose_target {
             match crate::compose::route_upstream(target, PROXY_CONTAINER_NAME).await {
                 Ok(Some(upstream)) => route.upstream = upstream,
@@ -636,6 +671,18 @@ pub async fn reconcile_routes_with_tls(
                 }
                 Err(err) => {
                     warn!(host = %route.host, %err, "Could not resolve Compose route");
+                    return None;
+                }
+            }
+        } else if let Some(target) = &route.container_target {
+            match crate::compose::container_route_upstream(target, PROXY_CONTAINER_NAME).await {
+                Ok(Some(upstream)) => route.upstream = upstream,
+                Ok(None) => {
+                    warn!(host = %route.host, container = %target.container_name, "Application container is stopped");
+                    return None;
+                }
+                Err(err) => {
+                    warn!(host = %route.host, %err, "Could not resolve application route");
                     return None;
                 }
             }
@@ -750,6 +797,8 @@ pub async fn reconcile_routes_with_tls(
     let ts_outcome = crate::tailscale::reconcile_tailscale_routes(&ts_routes).await;
     let ts_applied = ts_outcome.applied;
     errors.extend(ts_outcome.errors);
+    let mut route_errors = ts_outcome.route_errors;
+    route_errors.extend(service_errors.lock().unwrap().drain());
 
     ReconcileRoutesResult {
         request_id: None,
@@ -760,7 +809,7 @@ pub async fn reconcile_routes_with_tls(
         } else {
             Some(errors.join("; "))
         },
-        route_errors: ts_outcome.route_errors,
+        route_errors,
     }
 }
 
@@ -784,6 +833,8 @@ mod tests {
             host: host.into(),
             path_prefix: path_prefix.into(),
             compose_target: None,
+            container_target: None,
+            service_bucket: None,
             upstream: upstream.into(),
             auto_https,
             exposure_mode,
@@ -791,6 +842,31 @@ mod tests {
             tailscale_funnel,
             tailscale_protocol: upberth_protocol::TailscaleProtocol::Https,
         }
+    }
+
+    #[test]
+    fn public_service_domain_matches_only_reads_in_one_bucket() {
+        let mut route = sample_route(
+            "storage.example.com",
+            "/",
+            "172.30.0.2:8333",
+            true,
+            RouteExposureMode::Domain,
+            None,
+            false,
+        );
+        route.service_bucket = Some(upberth_protocol::ServiceBucketTarget {
+            container_name: "storage".into(),
+            bucket: "public.files".into(),
+        });
+        let config = build_host_route_json(&route);
+        assert_eq!(config["match"][0]["host"], json!(["storage.example.com"]));
+        let routes = &config["handle"][0]["routes"];
+        let reads = &routes[0]["match"][0];
+        assert_eq!(reads["method"], json!(["GET", "HEAD"]));
+        assert_eq!(reads["path_regexp"]["pattern"], r"^/public\.files/[^/].*$");
+        assert_eq!(reads["expression"], r#"{http.request.uri.query} == """#);
+        assert_eq!(routes[1]["handle"][0]["status_code"], 404);
     }
 
     #[test]

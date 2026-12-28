@@ -252,6 +252,14 @@ async fn handle_agent_socket(socket: WebSocket, state: AppState, bound_node_id: 
                             state
                                 .emit_node_event("services", node_id, Some(res.service_id))
                                 .await;
+                            if res.success {
+                                let state = state.clone();
+                                tokio::spawn(async move {
+                                    crate::service_domains::sync_provisioned_service(
+                                        &state, node_id, res.service_id,
+                                    ).await;
+                                });
+                            }
                         } else {
                             state.emit_event("services", None, None, Some(res.service_id));
                         }

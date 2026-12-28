@@ -460,9 +460,22 @@ pub async fn update_domain_settings(
         .await
         .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
+    let _domain_write = if body.panel_domain.is_some() {
+        Some(crate::service_domains::DOMAIN_WRITES.lock().await)
+    } else {
+        None
+    };
     if let Some(raw) = body.panel_domain.as_deref() {
         row.panel_domain =
             normalize_domain(raw).map_err(|e| err_json(StatusCode::BAD_REQUEST, e))?;
+        if let Some(host) = &row.panel_domain {
+            if state.ops.list_service_domains(sess.workspace.id).await
+                .map_err(|e| err_json(StatusCode::INTERNAL_SERVER_ERROR, e))?
+                .iter().any(|domain| &domain.host == host)
+            {
+                return Err(err_json(StatusCode::CONFLICT, "This domain is assigned to a managed service"));
+            }
+        }
     }
     if let Some(v) = body.panel_auto_https {
         row.panel_auto_https = v;

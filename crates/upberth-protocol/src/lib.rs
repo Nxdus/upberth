@@ -93,6 +93,8 @@ pub struct NodeCapabilities {
     pub caddy: bool,
     #[serde(default)]
     pub tailscale: bool,
+    #[serde(default)]
+    pub service_domains: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -311,6 +313,15 @@ pub struct DeployCommand {
     pub gpu_passthrough: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_device_path: Option<String>,
+}
+
+pub fn deployment_container_name(app_slug: &str, deployment_id: Uuid, preview: Option<u32>) -> String {
+    let deployment = deployment_id.simple().to_string();
+    let short_id = &deployment[..8];
+    match preview {
+        Some(pr) => format!("{app_slug}-pr{pr}-{short_id}"),
+        None => format!("{app_slug}-{short_id}"),
+    }
 }
 
 /// Sidecar configuration file written alongside an inline Compose stack template.
@@ -532,6 +543,10 @@ pub struct CaddyRouteSpec {
     pub upstream: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compose_target: Option<ComposeRouteTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_bucket: Option<ServiceBucketTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_target: Option<ContainerRouteTarget>,
     pub auto_https: bool,
     #[serde(default)]
     pub exposure_mode: RouteExposureMode,
@@ -541,6 +556,19 @@ pub struct CaddyRouteSpec {
     pub tailscale_funnel: bool,
     #[serde(default)]
     pub tailscale_protocol: TailscaleProtocol,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ServiceBucketTarget {
+    pub container_name: String,
+    pub bucket: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContainerRouteTarget {
+    pub application_id: Uuid,
+    pub container_name: String,
+    pub port: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1274,6 +1302,7 @@ mod tests {
                 compose: true,
                 caddy: true,
                 tailscale: true,
+                service_domains: false,
             },
         });
 
@@ -1358,6 +1387,8 @@ mod tests {
                 path_prefix: "/".into(),
                 upstream: "127.0.0.1:41234".into(),
                 compose_target: None,
+                container_target: None,
+                service_bucket: None,
                 auto_https: true,
                 exposure_mode: RouteExposureMode::Domain,
                 listen_port: None,

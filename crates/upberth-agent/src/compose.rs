@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::process::Command;
-use upberth_protocol::{ComposeProject, ComposeRouteTarget, ComposeService};
+use upberth_protocol::{ComposeProject, ComposeRouteTarget, ComposeService, ContainerRouteTarget};
+use uuid::Uuid;
 
 struct Container {
     id: String,
@@ -162,8 +163,59 @@ pub async fn route_upstream(
         return Ok(None);
     };
 
-    let application = target.application_id.simple().to_string();
-    let name = format!("upberth-ingress-{application}");
+    ingress_upstream(target.application_id, "application", &container.id, target.port, proxy).await.map(Some)
+}
+
+pub async fn service_bucket_upstream(
+    service_id: Uuid,
+    container_name: &str,
+    proxy: &str,
+) -> Result<String, String> {
+    let container_id = docker(&["inspect", "--format", "{{.Id}}", container_name]).await?;
+    ingress_upstream(service_id, "service", container_id.trim(), 8333, proxy).await
+}
+
+pub async fn container_route_upstream(
+    target: &ContainerRouteTarget,
+    proxy: &str,
+) -> Result<Option<String>, String> {
+    let result = docker(&[
+        "inspect",
+        "--type",
+        "container",
+        "--format",
+        r#"{{.Id}} {{.State.Running}} {{index .Config.Labels "upberth.app"}}"#,
+        "--",
+        &target.container_name,
+    ])
+    .await?;
+    let mut fields = result.split_whitespace();
+    let (Some(container_id), Some(running), Some(application_id)) =
+        (fields.next(), fields.next(), fields.next())
+    else {
+        return Err("Could not inspect the application container".into());
+    };
+    if application_id.parse::<Uuid>() != Ok(target.application_id) {
+        return Err("Container is not owned by this application".into());
+    }
+    if running != "true" {
+        return Ok(None);
+    }
+    ingress_upstream(target.application_id, "application", container_id, target.port, proxy)
+        .await
+        .map(Some)
+}
+
+async fn ingress_upstream(
+    owner_id: Uuid,
+    owner_kind: &str,
+    container_id: &str,
+    port: u16,
+    proxy: &str,
+) -> Result<String, String> {
+    let owner = owner_id.simple().to_string();
+    let label = format!("upberth.ingress.{owner_kind}");
+    let name = format!("upberth-ingress-{owner}");
     let _guard = NETWORK_CHANGES.lock().await;
     let network = match inspect_network(&name).await {
         Ok(network) => network,
@@ -176,7 +228,7 @@ pub async fn route_upstream(
                 "--driver",
                 "bridge",
                 "--label",
-                &format!("upberth.ingress.application={application}"),
+                &format!("{label}={owner}"),
                 &name,
             ])
             .await?;
@@ -184,15 +236,15 @@ pub async fn route_upstream(
         }
         Err(error) => return Err(error),
     };
-    if network.labels.get("upberth.ingress.application") != Some(&application) {
+    if network.labels.get(&label) != Some(&owner) {
         return Err(format!(
-            "Docker network {name} is not owned by this application"
+            "Docker network {name} is not owned by this {owner_kind}"
         ));
     }
 
     let endpoints = network.containers.unwrap_or_default();
-    if !endpoints.contains_key(&container.id) {
-        docker(&["network", "connect", &name, &container.id]).await?;
+    if !endpoints.contains_key(container_id) {
+        docker(&["network", "connect", &name, container_id]).await?;
     }
     if !endpoints.values().any(|endpoint| endpoint.name == proxy) {
         docker(&["network", "connect", &name, proxy]).await?;
@@ -202,9 +254,9 @@ pub async fn route_upstream(
     let ip = network
         .containers
         .as_ref()
-        .and_then(|endpoints| endpoints.get(&container.id))
+        .and_then(|endpoints| endpoints.get(container_id))
         .and_then(|endpoint| endpoint.address.split_once('/'))
         .and_then(|(address, _)| address.parse::<std::net::Ipv4Addr>().ok())
         .ok_or_else(|| format!("Could not resolve container address on {name}"))?;
-    Ok(Some(format!("{ip}:{}", target.port)))
+    Ok(format!("{ip}:{port}"))
 }

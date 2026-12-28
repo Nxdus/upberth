@@ -16,6 +16,7 @@ pub mod oauth;
 pub mod ops_store;
 pub mod phase2;
 pub mod phase3;
+mod service_domains;
 pub mod phase4;
 pub mod phase5_git;
 pub mod phase5_ops;
@@ -355,6 +356,10 @@ pub fn build_api_router(state: AppState) -> Router {
         .route(
             "/api/v1/services/{id}/connection",
             get(phase3::get_service_connection),
+        )
+        .route(
+            "/api/v1/services/{id}/domain",
+            get(service_domains::get).put(service_domains::put).delete(service_domains::delete),
         )
         .route(
             "/api/v1/services/{id}/container/{action}",

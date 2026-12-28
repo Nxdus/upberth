@@ -111,10 +111,13 @@ import type {
 import type { NodeSnapshot } from "@/lib/control-plane"
 import { cn } from "@/lib/utils"
 
-export type ServiceDetailSection = "config" | "logs" | "credentials" | "backups"
+import { ServiceDomainsPanel } from "@/components/service-domains-panel"
+
+export type ServiceDetailSection = "config" | "domains" | "logs" | "credentials" | "backups"
 
 export const SERVICE_SECTION_LABELS: Record<ServiceDetailSection, string> = {
   config: "Configuration",
+  domains: "Domains",
   logs: "Runtime Logs",
   credentials: "Credentials",
   backups: "Backups",
@@ -122,6 +125,7 @@ export const SERVICE_SECTION_LABELS: Record<ServiceDetailSection, string> = {
 
 const SERVICE_SECTIONS: ServiceDetailSection[] = [
   "config",
+  "domains",
   "logs",
   "credentials",
   "backups",
@@ -588,6 +592,10 @@ export function ServiceDetailPanel({
             ))}
           </TabsList>
         </div>
+
+        <TabsContent value="domains">
+          <ServiceDomainsPanel service={service} canManage={canManage} />
+        </TabsContent>
 
         {/* CONFIGURATION */}
         <TabsContent value="config" className="flex flex-col gap-5">

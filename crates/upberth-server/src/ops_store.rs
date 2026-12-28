@@ -34,6 +34,13 @@ pub struct ManagedServiceWithSecrets {
     pub connection_uri: EncryptedSecret,
 }
 
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct ServiceDomain {
+    pub service_id: Uuid,
+    pub host: String,
+    pub bucket: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackupPolicyRecord {
     pub id: Uuid,
@@ -202,6 +209,7 @@ struct MemoryServiceLink {
 #[derive(Default)]
 struct MemoryOps {
     services: HashMap<Uuid, ManagedServiceWithSecrets>,
+    service_domains: HashMap<Uuid, ServiceDomain>,
     service_links: Vec<MemoryServiceLink>,
     policies: HashMap<Uuid, BackupPolicyRecord>,
     policy_creds: HashMap<Uuid, EncryptedSecret>,
@@ -517,6 +525,82 @@ impl OpsStore {
         }
     }
 
+    pub async fn list_service_domains(&self, workspace_id: Uuid) -> Result<Vec<ServiceDomain>, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => sqlx::query_as(
+                "SELECT service_id, host, bucket FROM service_domains WHERE workspace_id = $1",
+            )
+            .bind(workspace_id)
+            .fetch_all(pool)
+            .await
+            .map_err(|e| e.to_string()),
+            OpsBackend::Memory(mem) => {
+                let guard = mem.read().await;
+                Ok(guard.service_domains.values().filter(|domain| {
+                    guard.services.get(&domain.service_id).is_some_and(|service| {
+                        service.record.workspace_id == workspace_id
+                    })
+                }).cloned().collect())
+            }
+        }
+    }
+
+    pub async fn save_service_domain(
+        &self, workspace_id: Uuid, domain: ServiceDomain,
+    ) -> Result<bool, String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                let result = sqlx::query(
+                    "INSERT INTO service_domains (service_id, workspace_id, host, bucket)
+                     SELECT id, workspace_id, $3, $4 FROM managed_services
+                     WHERE workspace_id = $1 AND id = $2
+                     ON CONFLICT (service_id) DO UPDATE SET host = EXCLUDED.host, bucket = EXCLUDED.bucket",
+                )
+                .bind(workspace_id)
+                .bind(domain.service_id)
+                .bind(domain.host)
+                .bind(domain.bucket)
+                .execute(pool)
+                .await;
+                match result {
+                    Ok(result) => Ok(result.rows_affected() > 0),
+                    Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Ok(false),
+                    Err(error) => Err(error.to_string()),
+                }
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let owned = guard.services.get(&domain.service_id)
+                    .is_some_and(|service| service.record.workspace_id == workspace_id);
+                if !owned || guard.service_domains.values().any(|other| {
+                    other.host == domain.host && other.service_id != domain.service_id
+                }) {
+                    return Ok(false);
+                }
+                guard.service_domains.insert(domain.service_id, domain);
+                Ok(true)
+            }
+        }
+    }
+
+    pub async fn delete_service_domain(&self, workspace_id: Uuid, service_id: Uuid) -> Result<(), String> {
+        match &self.backend {
+            OpsBackend::Postgres(pool) => {
+                sqlx::query("DELETE FROM service_domains WHERE workspace_id = $1 AND service_id = $2")
+                    .bind(workspace_id).bind(service_id).execute(pool).await.map_err(|e| e.to_string())?;
+            }
+            OpsBackend::Memory(mem) => {
+                let mut guard = mem.write().await;
+                if guard.services.get(&service_id).is_some_and(|service| {
+                    service.record.workspace_id == workspace_id
+                }) {
+                    guard.service_domains.remove(&service_id);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub async fn delete_service(&self, workspace_id: Uuid, service_id: Uuid) -> Result<bool, String> {
         match &self.backend {
             OpsBackend::Postgres(pool) => {
@@ -539,6 +623,7 @@ impl OpsStore {
                     .unwrap_or(false);
                 if belongs {
                     guard.services.remove(&service_id);
+                    guard.service_domains.remove(&service_id);
                     guard.service_links.retain(|l| l.service_id != service_id);
                     return Ok(true);
                 }

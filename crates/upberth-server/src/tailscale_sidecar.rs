@@ -563,6 +563,7 @@ mod tests {
                         compose: true,
                         caddy: true,
                         tailscale: true,
+                        service_domains: false,
                     },
                 },
                 tx,
